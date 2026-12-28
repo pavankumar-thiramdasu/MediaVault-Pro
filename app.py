@@ -1,13 +1,9 @@
 import os
-import sys
 import json
 import socket
 import sqlite3
 import secrets
 import base64
-import argparse
-import threading
-import webbrowser
 import subprocess
 import urllib.parse
 import urllib.request
@@ -176,40 +172,6 @@ def detect_tailscale_ip():
         pass
     return None
 
-
-def detect_tailscale_dns():
-    """Detects Tailscale MagicDNS hostname (e.g. laptop.tailxxxx.ts.net) if available."""
-    try:
-        out = subprocess.check_output(["tailscale", "status", "--json"], stderr=subprocess.DEVNULL, timeout=2)
-        data = json.loads(out.decode("utf-8"))
-        dns_name = data.get("Self", {}).get("DNSName", "").rstrip(".")
-        if dns_name:
-            return dns_name
-    except Exception:
-        pass
-    return None
-
-
-def start_tailscale_serve(port):
-    """Runs `tailscale serve --bg <port>` to expose the local server on your Tailnet."""
-    try:
-        subprocess.run(
-            ["tailscale", "serve", "--bg", str(port)],
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=8,
-        )
-        return True, f"tailscale serve --bg {port} enabled!"
-    except FileNotFoundError:
-        return False, "Tailscale CLI not found in PATH."
-    except subprocess.CalledProcessError as e:
-        err = e.stderr.decode("utf-8", errors="ignore").strip()
-        return False, err or "Failed to run tailscale serve."
-    except Exception as e:
-        return False, str(e)
-
-
 def mal_api_request(url, method="GET", token="", form_data=None):
     """Performs a server-side HTTP request to MyAnimeList API (no CORS restrictions)."""
     headers = {
@@ -310,7 +272,6 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 "db_path": os.path.abspath(DB_FILE),
                 "lan_ip": detect_lan_ip(),
                 "tailscale_ip": detect_tailscale_ip(),
-                "tailscale_dns": detect_tailscale_dns(),
             })
             return
 
@@ -355,17 +316,6 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/settings":
             update_settings(data)
             self.send_json({"success": True})
-            return
-
-        # Enable `tailscale serve --bg <PORT>` from the Web UI
-        if parsed.path == "/api/tailscale-serve":
-            ok, msg = start_tailscale_serve(PORT)
-            self.send_json({
-                "success": ok,
-                "message": msg,
-                "tailscale_dns": detect_tailscale_dns(),
-                "port": PORT,
-            }, 200 if ok else 400)
             return
 
         # Pull Anime & Manga Lists from MyAnimeList (Server-side Proxy)
@@ -530,42 +480,21 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="MediaVault Pro - Local SQLite, LAN & Tailscale Server")
-    parser.add_argument("--lan", action="store_true", help="Serve on 0.0.0.0 for Local Wi-Fi & Tailscale (enabled by default)")
-    parser.add_argument("--tailscale", action="store_true", help="Automatically run 'tailscale serve --bg <port>' on startup")
-    parser.add_argument("--port", type=int, default=8080, help="Port to serve on (default: 8080 to match MAL OAuth redirect)")
-    parser.add_argument("--no-browser", action="store_true", help="Do not auto-open index.html in the default browser")
-    args = parser.parse_args()
-
-    PORT = args.port
     init_sqlite_db()
     lan_ip = detect_lan_ip()
     ts_ip = detect_tailscale_ip()
-    ts_dns = detect_tailscale_dns()
 
-    if args.tailscale:
-        ok, ts_msg = start_tailscale_serve(PORT)
-        print(f"[Tailscale Serve] {ts_msg}")
-
-    local_url = f"http://localhost:{PORT}/index.html"
-
-    print("=" * 68)
-    print("  MediaVault Pro - Python SQLite, Wi-Fi & Tailscale Server Running!")
-    print("=" * 68)
-    print(f"  Local SQLite DB     : {os.path.abspath(DB_FILE)}")
-    print(f"  Laptop Browser URL  : {local_url}  (Auto-opening...)")
-    print(f"  Same Wi-Fi (LAN)    : http://{lan_ip}:{PORT}")
+    print("=" * 65)
+    print("  MediaVault Pro - Python SQLite & Tailscale Server Running!")
+    print("=" * 65)
+    print(f"  Local SQLite DB   : {os.path.abspath(DB_FILE)}")
+    print(f"  Laptop Access     : http://localhost:{PORT}/index.html")
+    print(f"  Same Wi-Fi Access : http://{lan_ip}:{PORT}")
     if ts_ip:
-        print(f"  Tailscale Direct IP : http://{ts_ip}:{PORT}  (Works immediately!)")
-    if ts_dns:
-        print(f"  Tailscale Serve URL : https://{ts_dns}  (via: tailscale serve --bg {PORT})")
+        print(f"  Tailscale VPN URL : http://{ts_ip}:{PORT}  (Mobile / Tablet Anywhere!)")
     else:
-        print(f"  Tailscale Serve Cmd : tailscale serve --bg {PORT}  (or run: python app.py --tailscale)")
-    print("=" * 68)
-
-    # Automatically open index.html in the default desktop browser
-    if not args.no_browser:
-        threading.Timer(0.8, lambda: webbrowser.open(local_url)).start()
+        print("  Tailscale VPN URL : Connect Tailscale on this laptop for 100.x.y.z IP")
+    print("=" * 65)
 
     server = ThreadingHTTPServer(("0.0.0.0", PORT), MediaVaultHandler)
     try:

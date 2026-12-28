@@ -289,18 +289,9 @@
                     <h5 class="font-bold text-slate-200 flex items-center gap-1.5">
                         <i data-lucide="terminal" class="w-4 h-4 text-indigo-400"></i> How to Host on Your Laptop (SQLite + Tailscale + Wi-Fi):
                     </h5>
-                    <p class="text-slate-400">1. Run <code class="text-emerald-400 font-mono">python app.py</code> (or <code class="text-emerald-400 font-mono">python app.py --lan --tailscale</code>). It automatically opens <code class="text-slate-200">index.html</code> in your browser and serves on <code class="text-slate-200">0.0.0.0:8080</code>.</p>
-                    <p class="text-slate-400">2. <b>Two ways to use Tailscale on Mobile/Tablet:</b></p>
-                    <ul class="list-disc list-inside text-slate-400 pl-2 space-y-1">
-                        <li><b>Direct Tailscale IP (No extra command needed):</b> Because <code class="text-slate-200">app.py</code> binds to <code class="text-slate-200">0.0.0.0</code>, you can immediately open <code class="text-indigo-300 font-mono">http://100.x.y.z:8080</code> on your phone!</li>
-                        <li><b>Tailscale Serve Background Proxy:</b> Run <code class="text-indigo-300 font-mono">tailscale serve --bg 8080</code> in CMD (or click the button below) to serve over HTTPS MagicDNS.</li>
-                    </ul>
-                    <div class="pt-2 flex items-center justify-between gap-2 border-t border-slate-800/80">
-                        <span id="ts-serve-dns-label" class="text-[11px] text-slate-400 font-mono truncate">Command: tailscale serve --bg 8080</span>
-                        <button onclick="enableTailscaleServeFromUI()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shrink-0 transition-all">
-                            Run tailscale serve --bg
-                        </button>
-                    </div>
+                    <p class="text-slate-400">1. Save <code class="text-slate-200">app.py</code> and <code class="text-slate-200">index.html</code> in the same folder on your laptop.</p>
+                    <p class="text-slate-400">2. Run <code class="text-emerald-400 font-mono">python app.py</code> in your terminal. It automatically creates <code class="text-slate-200">mediavault.db</code> (SQLite) and listens on all network interfaces (<code class="text-slate-200">0.0.0.0:8080</code>).</p>
+                    <p class="text-slate-400">3. Scan either QR code above with your mobile phone or tablet to read/update your vault live!</p>
                 </div>
             </div>
         </div>
@@ -393,7 +384,7 @@
                                 1-Click MAL OAuth Login
                             </button>
                         </div>
-                        <a href="https://myanimelist.net/apiconfig" target="_blank" class="text-xs text-indigo-400 hover:underline">
+                        <a href="https://myanimelist.net/apiconfig/edit/" target="_blank" class="text-xs text-indigo-400 hover:underline">
                             Open MAL API Console ↗
                         </a>
                     </div>
@@ -968,13 +959,6 @@
                     tsInput.value = tsUrl;
                     lanInput.value = lanUrl;
 
-                    const dnsLabel = document.getElementById('ts-serve-dns-label');
-                    if (dnsLabel) {
-                        dnsLabel.innerText = info.tailscale_dns
-                            ? `MagicDNS: https://${info.tailscale_dns} (tailscale serve --bg ${info.port})`
-                            : `Command: tailscale serve --bg ${info.port}`;
-                    }
-
                     if (info.tailscale_ip) {
                         tsQr.innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(tsUrl)}" class="w-32 h-32 rounded-xl border-4 border-white shadow-md" alt="Tailscale QR">`;
                     } else {
@@ -992,26 +976,6 @@
             lanInput.value = 'Run python app.py to detect Local Wi-Fi IP (192.168.x.x:8080)';
             tsQr.innerHTML = `<div class="w-28 h-28 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[11px] text-slate-500">Start python app.py first</div>`;
             lanQr.innerHTML = `<div class="w-28 h-28 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[11px] text-slate-500">Start python app.py first</div>`;
-        }
-
-        async function enableTailscaleServeFromUI() {
-            if (!usePythonSQLite) {
-                showToast('Run python app.py in CMD first!', 'error');
-                return;
-            }
-            showToast('Running tailscale serve --bg...', 'info');
-            try {
-                const res = await fetch('/api/tailscale-serve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-                const data = await res.json();
-                if (res.ok && data.success) {
-                    showToast(data.message, 'success');
-                    openNetworkModal();
-                } else {
-                    showToast(data.message || 'Could not start tailscale serve', 'error');
-                }
-            } catch (e) {
-                showToast('Error calling tailscale serve endpoint', 'error');
-            }
         }
 
         function closeNetworkModal() {
