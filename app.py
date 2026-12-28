@@ -1,3 +1,16 @@
+# ==============================================================================
+# MediaVault Pro v5.1 — HTTP/HTTPS API Router & Multi-User Application Server
+# ==============================================================================
+# [DEV NOTE - How Web Servers & API Routers Work]:
+# In web development (and when you later connect a React frontend), this file is
+# your "Controller / API Router". The browser sends HTTP requests (GET, POST,
+# DELETE) with a JSON body and an 'X-Session-Token' header. This router:
+#   1. Verifies security headers (Anti-CSRF 'X-Requested-With: MediaVault').
+#   2. Resolves the current logged-in user via the in-memory SESSION_CACHE.
+#   3. Calls the appropriate function in db.py or oauth_sync.py.
+#   4. Returns a clean JSON response (e.g., {"success": True, ...}).
+# ==============================================================================
+
 import os
 import ssl
 import json
@@ -14,6 +27,7 @@ from db import (
     authenticate_user,
     get_user_by_session,
     revoke_session,
+    invalidate_session_cache,
     list_all_users_for_admin,
     list_shared_users,
     get_all_items,
@@ -32,6 +46,15 @@ from db import (
     create_rolling_backup,
     get_security_logs,
     log_security_event,
+    log_error,
+    get_error_logs,
+    clear_error_logs,
+    redact_secrets,
+    add_user_notification,
+    get_user_notifications,
+    delete_user_notification,
+    clear_user_notifications,
+    mark_reminder_action,
     DB_LOCK,
     get_db_connection,
 )
@@ -71,9 +94,21 @@ MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB cap for POST payloads
 
 class MediaVaultHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
-        print(f"[MediaVault] {self.address_string()} - {format % args}")
+        """
+        [DEV NOTE - Safe Access Logging]:
+        Overrides BaseHTTPRequestHandler's default console logger so any OAuth
+        codes or session tokens in query strings are automatically redacted.
+        """
+        safe_line = redact_secrets(format % args)
+        print(f"[MediaVault] {self.address_string()} - {safe_line}")
 
     def is_authorized_api_call(self):
+        """
+        [DEV NOTE - Anti-CSRF Protection]:
+        Browsers prevent cross-origin websites from attaching custom headers like
+        'X-Requested-With' without a CORS preflight check. Requiring this header
+        protects all API endpoints from Cross-Site Request Forgery (CSRF).
+        """
         return self.headers.get("X-Requested-With") == "MediaVault"
 
     def get_current_user(self):
@@ -95,6 +130,9 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    # ==========================================================================
+    # HTTP GET ROUTES (Read Data, OAuth Redirects & Static Assets)
+    # ==========================================================================
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
@@ -142,12 +180,13 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 </html>
                 """
             else:
+                safe_err_html = redact_secrets(err_msg)
                 html_out = f"""
                 <html>
                 <head><title>Authentication Failed</title></head>
                 <body style="background:#0f172a; color:#f8fafc; font-family:sans-serif; text-align:center; padding-top:50px;">
                     <h2 style="color:#f87171;">Authentication Failed</h2>
-                    <p style="color:#cbd5e1; font-size:13px; max-width:480px; margin:12px auto;">{err_msg}</p>
+                    <p style="color:#cbd5e1; font-size:13px; max-width:480px; margin:12px auto;">{safe_err_html}</p>
                     <script>setTimeout(() => window.close(), 4000);</script>
                 </body>
                 </html>
@@ -195,6 +234,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 "settings": get_user_settings(user["id"]),
                 "shared_users": list_shared_users(user["id"]),
                 "catalog_stats": get_catalog_stats(),
+                "notifications": get_user_notifications(user["id"], limit=50),
                 "oauth_providers_ready": {
                     "mal": bool(srv_cfg.get("mal_client_id")),
                     "anilist": bool(srv_cfg.get("anilist_client_id")),
@@ -256,6 +296,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 if user["role"] == "admin":
                     resp["all_users"] = list_all_users_for_admin()
                     resp["security"] = get_security_logs(35)
+                    resp["error_logs"] = get_error_logs(35)
                 self.send_json(resp)
                 return
 
@@ -281,11 +322,25 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 self.send_json(get_release_calendar_and_alerts(user["id"]))
                 return
 
+            # Per-User Perishable App & Sync Activity Notifications
+            if parsed.path == "/api/notifications":
+                self.send_json({
+                    "notifications": get_user_notifications(user["id"], limit=50)
+                })
+                return
+
             if parsed.path == "/api/admin/security-logs":
                 if user["role"] != "admin":
                     self.send_json({"error": "Admin privileges required."}, 403)
                     return
                 self.send_json(get_security_logs(50))
+                return
+
+            if parsed.path == "/api/admin/error-logs":
+                if user["role"] != "admin":
+                    self.send_json({"error": "Admin privileges required."}, 403)
+                    return
+                self.send_json({"error_logs": get_error_logs(50)})
                 return
 
         if parsed.path == "/favicon.ico":
@@ -331,6 +386,9 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
 
         self.send_error(404, "Not Found")
 
+    # ==========================================================================
+    # HTTP POST ROUTES (Mutations, Auth, Sync & Notification Actions)
+    # ==========================================================================
     def do_POST(self):
         if not self.is_authorized_api_call():
             self.send_json({"error": "Forbidden: Missing X-Requested-With header"}, 403)
@@ -371,6 +429,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 "settings": get_user_settings(uid),
                 "shared_users": list_shared_users(uid),
                 "catalog_stats": get_catalog_stats(),
+                "notifications": get_user_notifications(uid, limit=50),
                 "oauth_providers_ready": {
                     "mal": bool(srv_cfg.get("mal_client_id")),
                     "anilist": bool(srv_cfg.get("anilist_client_id")),
@@ -419,10 +478,52 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                     log_security_event(user["id"], user["username"], "PASSWORD_CHANGED", client_ip)
                 conn.commit()
                 conn.close()
+            invalidate_session_cache(user_id=user["id"])
             self.send_json({"success": True})
             return
 
-        # 4. Selective Sharing
+        # 4. Per-User Perishable App Notifications (Add, Delete Single, Clear All)
+        if parsed.path == "/api/notifications":
+            action = data.get("action", "add")
+            if action == "add":
+                add_user_notification(
+                    user["id"],
+                    title=data.get("title", "App Notification"),
+                    message=data.get("message", ""),
+                    badge=data.get("badge", "INFO"),
+                    thumbnail=data.get("thumbnail", ""),
+                )
+            elif action == "delete" and data.get("id"):
+                delete_user_notification(user["id"], data["id"])
+            elif action == "clear":
+                clear_user_notifications(user["id"])
+            self.send_json({
+                "success": True,
+                "notifications": get_user_notifications(user["id"], limit=50),
+            })
+            return
+
+        # 5. Season & Airing Reminder Actions ('checked' hides +Add button, 'dismissed' closes alert)
+        if parsed.path == "/api/reminders/action":
+            rem_key = str(data.get("reminder_key") or "").strip()
+            action = str(data.get("action") or "checked").strip()
+            if rem_key:
+                mark_reminder_action(user["id"], rem_key, action=action)
+            cal_data = get_release_calendar_and_alerts(user["id"])
+            self.send_json({"success": True, **cal_data})
+            return
+
+        # 6. Admin Error Logs Management (Clear Redacted Error Logs)
+        if parsed.path == "/api/admin/error-logs":
+            if user["role"] != "admin":
+                self.send_json({"error": "Admin privileges required."}, 403)
+                return
+            if data.get("action") == "clear":
+                clear_error_logs()
+            self.send_json({"success": True, "error_logs": get_error_logs(50)})
+            return
+
+        # 7. Selective Sharing
         if parsed.path == "/api/items/share":
             update_items_sharing(
                 user["id"],
@@ -434,20 +535,32 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.send_json({"success": True})
             return
 
-        # 5. Cross-Provider Vault Deduplication
+        # 8. Cross-Provider Vault Deduplication
         if parsed.path == "/api/items/deduplicate":
             merged_count = deduplicate_user_vault(user["id"])
+            add_user_notification(
+                user["id"],
+                "Vault Deduplication",
+                f"Merged {merged_count} duplicate entries across providers.",
+                badge="VAULT",
+            )
             self.send_json({"success": True, "merged": merged_count})
             return
 
-        # 6. Prefetch & Index Central Catalog Metadata
+        # 9. Prefetch & Index Central Catalog Metadata
         if parsed.path == "/api/catalog/prefetch":
             pages = int(data.get("pages") or 2)
             count = prefetch_central_catalog(pages=min(max(pages, 1), 4))
+            add_user_notification(
+                user["id"],
+                "Catalog Prefetch Complete",
+                f"Cached {count} trending titles into local SQLite catalog.",
+                badge="CATALOG",
+            )
             self.send_json({"success": True, "cached": count, "stats": get_catalog_stats()})
             return
 
-        # 7. Admin Manual Database Snapshot Backup
+        # 10. Admin Manual Database Snapshot Backup
         if parsed.path == "/api/admin/backup":
             if user["role"] != "admin":
                 self.send_json({"error": "Admin privileges required."}, 403)
@@ -457,7 +570,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.send_json({"success": bool(bpath), "backup_path": bpath})
             return
 
-        # 8. Admin User Management
+        # 11. Admin User Management
         if parsed.path == "/api/admin/users":
             if user["role"] != "admin":
                 self.send_json({"error": "Admin privileges required."}, 403)
@@ -511,6 +624,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                         cur.execute("DELETE FROM sessions WHERE user_id = ?", (target_id,))
                     conn.commit()
                     conn.close()
+                invalidate_session_cache(user_id=target_id)
                 log_security_event(user["id"], user["username"], "ADMIN_TOGGLE_LOCK", client_ip, f"Target {target_id} lock={lock_val}")
                 self.send_json({"success": True, "users": list_all_users_for_admin()})
                 return
@@ -530,6 +644,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                     )
                     conn.commit()
                     conn.close()
+                invalidate_session_cache(user_id=target_id)
                 log_security_event(user["id"], user["username"], "ADMIN_RESET_PASSWORD", client_ip, f"Target {target_id}")
                 self.send_json({"success": True, "users": list_all_users_for_admin()})
                 return
@@ -543,15 +658,18 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                     cur = conn.cursor()
                     cur.execute("DELETE FROM media WHERE user_id = ?", (target_id,))
                     cur.execute("DELETE FROM user_settings WHERE user_id = ?", (target_id,))
+                    cur.execute("DELETE FROM user_notifications WHERE user_id = ?", (target_id,))
+                    cur.execute("DELETE FROM dismissed_reminders WHERE user_id = ?", (target_id,))
                     cur.execute("DELETE FROM sessions WHERE user_id = ?", (target_id,))
                     cur.execute("DELETE FROM users WHERE id = ?", (target_id,))
                     conn.commit()
                     conn.close()
+                invalidate_session_cache(user_id=target_id)
                 log_security_event(user["id"], user["username"], "ADMIN_DELETED_USER", client_ip, f"Deleted {target_id}")
                 self.send_json({"success": True, "users": list_all_users_for_admin()})
                 return
 
-        # 9. Admin Server-Wide OAuth App Credentials Setup
+        # 12. Admin Server-Wide OAuth App Credentials Setup
         if parsed.path == "/api/admin/oauth-config":
             if user["role"] != "admin":
                 self.send_json({"error": "Only Admin can update Server OAuth App Credentials."}, 403)
@@ -570,7 +688,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             })
             return
 
-        # 10. Disconnect a user's OAuth Token
+        # 13. Disconnect a user's OAuth Token
         if parsed.path == "/api/oauth/disconnect":
             provider = str(data.get("provider") or "").lower()
             if provider in ("mal", "anilist", "simkl", "trakt"):
@@ -579,7 +697,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.send_json({"success": True, "settings": get_user_settings(user["id"])})
             return
 
-        # 11. Save Media Items
+        # 14. Save Media Items
         if parsed.path == "/api/items":
             if isinstance(data, list):
                 save_items_batch(user["id"], data)
@@ -589,7 +707,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 self.send_json({"success": True, "count": 1})
             return
 
-        # 12. Clone Shared Items
+        # 15. Clone Shared Items
         if parsed.path == "/api/items/clone":
             items_to_clone = data.get("items", [])
             if not isinstance(items_to_clone, list) or not items_to_clone:
@@ -602,13 +720,13 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.send_json({"success": True, "count": len(items_to_clone)})
             return
 
-        # 13. Save Per-User Settings
+        # 16. Save Per-User Settings
         if parsed.path == "/api/settings":
             update_user_settings(user["id"], data)
             self.send_json({"success": True, "settings": get_user_settings(user["id"])})
             return
 
-        # 14. Tailscale Serve Control
+        # 17. Tailscale Serve Control
         if parsed.path == "/api/tailscale-serve":
             if user["role"] != "admin":
                 self.send_json({"error": "Only administrators can change Tailscale Serve settings."}, 403)
@@ -624,7 +742,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             }, 200 if ok else 400)
             return
 
-        # 15. Provider Pull & Push Endpoints (AniList, MAL, Simkl, Trakt)
+        # 18. Provider Pull & Push Endpoints (AniList, MAL, Simkl, Trakt)
         try:
             if parsed.path == "/api/anilist/pull":
                 count = pull_from_anilist(user["id"], data.get("token"))
@@ -662,7 +780,8 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 return
 
         except Exception as e:
-            self.send_json({"error": str(e)}, 400)
+            log_error("API_SYNC_ENDPOINT", f"Error on {parsed.path}", str(e), user_id=user["id"])
+            self.send_json({"error": redact_secrets(str(e))}, 400)
             return
 
         self.send_error(404, "Endpoint not found")
@@ -683,20 +802,19 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             return
         self.send_error(404, "Not found")
 
+
 def background_catalog_sync_loop():
-    """Background thread that refreshes the local AniList catalog cache every 24 hours automatically."""
+    """Background daemon that refreshes the local AniList catalog cache every 24 hours."""
     while True:
         try:
-            print("[Background Sync] Starting scheduled 24-hour AniList catalog prefetch...")
-            count = prefetch_central_catalog(pages=3)
-            print(f"[Background Sync] Successfully cached {count} titles in background.")
+            prefetch_central_catalog(pages=3)
         except Exception as e:
-            print(f"[Background Sync Error] {e}")
-        # Sleep for 24 hours (86400 seconds)
+            log_error("BG_CATALOG_SYNC", "Scheduled 24h catalog prefetch error", str(e))
         threading.Event().wait(86400)
 
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="MediaVault Pro v5.0 - Multi-User SQLite, Catalog Cache & Release Calendar Server")
+    parser = argparse.ArgumentParser(description="MediaVault Pro v5.1 - Multi-User SQLite, Smart Reminders & Delta Sync Server")
     parser.add_argument("--lan", action="store_true", help="Enable HTTPS serving over Wi-Fi & Tailscale IP")
     parser.add_argument("--tailscale", action="store_true", help="Automatically start 'tailscale serve --bg <port>'")
     parser.add_argument("--port", type=int, default=8080, help="Port to serve on (default: 8080)")
@@ -706,6 +824,7 @@ if __name__ == "__main__":
     PORT = args.port
     LAN_MODE = bool(args.lan)
     os.makedirs("static", exist_ok=True)
+    os.makedirs("logs", exist_ok=True)
     init_sqlite_db()
 
     lan_ip = detect_lan_ip()
@@ -721,7 +840,7 @@ if __name__ == "__main__":
                 ssl_ctx.load_cert_chain(certfile=CERT_FILE, keyfile=KEY_FILE)
                 HTTPS_ENABLED = True
             except Exception as e:
-                print(f"[HTTPS Warning] Could not load SSL certificate: {e}")
+                log_error("SSL_INIT", "Could not load SSL certificate", str(e))
 
     if args.tailscale:
         ok, ts_msg = start_tailscale_serve(PORT)
@@ -731,9 +850,10 @@ if __name__ == "__main__":
     local_url = f"http://localhost:{PORT}/index.html"
 
     print("=" * 74)
-    print("  MediaVault Pro v5.0 - Local Catalog Cache, Calendar & Multi-User Server")
+    print("  MediaVault Pro v5.1 - Smart Reminders, Session Cache & Multi-User Server")
     print("=" * 74)
     print(f"  Local SQLite DB        : {os.path.abspath(DB_FILE)}")
+    print("  Redacted Error Logs    : ./logs/mediavault_errors.log (and Admin UI)")
     print("  Default Admin Login    : username: admin | password: admin123")
     print(f"  Laptop Browser URL     : {local_url}")
     print("=" * 74)
@@ -745,7 +865,7 @@ if __name__ == "__main__":
 
     # Start background prefetch daemon thread 5 seconds after server boot
     threading.Timer(5.0, lambda: threading.Thread(target=background_catalog_sync_loop, daemon=True).start()).start()
-    
+
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MediaVault Pro v5.0 — Anime, Manga, Movies, TV & K-Drama</title>
+    <title>MediaVault Pro v5.1 — Anime, Manga, Movies, TV & K-Drama</title>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -39,8 +39,8 @@
 </head>
 <body class="min-h-screen flex antialiased selection:bg-indigo-500 selection:text-white overflow-x-hidden">
 
-    <!-- Toast Notification Container -->
-    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+    <!-- Always-Visible Toast Container (z-[100] floats above all z-50 modals!) -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 pointer-events-none"></div>
 
     <!-- Lock Screen / Multi-User Login Modal Overlay -->
     <div id="auth-lock-overlay" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-950/95 backdrop-blur-md p-4">
@@ -88,7 +88,7 @@
                     <h1 class="text-base font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent truncate leading-tight">
                         MediaVault
                     </h1>
-                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v5.0 Local Vault</p>
+                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v5.1 Local Vault</p>
                 </div>
             </div>
 
@@ -221,7 +221,7 @@
             <div class="flex items-center justify-between gap-2">
                 <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Database</span>
                 <span id="db-mode-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                    SQLite v5.0
+                    SQLite v5.1
                 </span>
             </div>
         </div>
@@ -255,16 +255,24 @@
                     <div class="relative flex-1">
                         <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400"></i>
                         <input type="text" id="search-input" oninput="handleSearch(this.value)" 
-                               placeholder="Search Anime, Manga, Movies, TV Shows, K-Dramas..." 
+                               placeholder="Search titles, alternate titles, genres, or personal notes..." 
                                class="w-full pl-10 pr-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
                     </div>
                 </div>
 
-                <div class="flex flex-wrap items-center justify-between sm:justify-end gap-2.5">
-                    <!-- Notification Bell Button -->
-                    <button onclick="openNotificationsModal()" class="relative p-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300" title="Notifications & Sequel Alerts">
-                        <i data-lucide="bell" class="w-4 h-4 text-amber-400"></i>
-                        <span id="notif-badge-count" class="absolute -top-1 -right-1 px-1.5 py-0.2 bg-red-600 text-[9px] font-bold text-white rounded-full hidden">0</span>
+                <div class="flex flex-wrap items-center justify-between sm:justify-end gap-2">
+                    <!-- 1. Dedicated Season & Airing Reminders Button (Amber Bell) -->
+                    <button onclick="openNotificationsModalView('reminders')" class="relative px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5" title="Season & Airing Reminders">
+                        <i data-lucide="bell-ring" class="w-4 h-4 text-amber-400"></i>
+                        <span class="hidden lg:inline text-[11px] font-semibold text-amber-300">Reminders</span>
+                        <span id="reminder-badge-count" class="px-1.5 py-0.2 bg-amber-500 text-[9px] font-bold text-slate-950 rounded-full hidden">0</span>
+                    </button>
+
+                    <!-- 2. Dedicated Perishable App & Sync Activity Inbox Button (Indigo Inbox) -->
+                    <button onclick="openNotificationsModalView('system')" class="relative px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5" title="App & Sync Activity Notifications">
+                        <i data-lucide="inbox" class="w-4 h-4 text-indigo-400"></i>
+                        <span class="hidden lg:inline text-[11px] font-semibold text-indigo-300">Activity</span>
+                        <span id="notif-badge-count" class="px-1.5 py-0.2 bg-indigo-600 text-[9px] font-bold !text-white rounded-full hidden">0</span>
                     </button>
 
                     <div class="flex items-center space-x-1.5">
@@ -294,12 +302,6 @@
                 </div>
             </div>
 
-            <!-- Horizontal Status Filter Tabs & Smart Tag Pills
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1 border-b border-slate-800/80">
-                <div class="flex items-center space-x-1.5 overflow-x-auto pb-1" id="status-tabs-container"></div>
-                <div class="flex items-center space-x-1 overflow-x-auto pb-1 shrink-0" id="tag-filters-container"></div>
-            </div> -->
-
             <!-- Horizontal Status Filter Tabs & Smart Tag Pills -->
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1 border-b border-slate-800/80">
                 <div class="flex items-center space-x-1.5 overflow-x-auto pb-1" id="status-tabs-container"></div>
@@ -327,44 +329,55 @@
                 </div>
                 <div id="genre-pills-container" class="flex items-center gap-1.5 overflow-x-auto pb-1 pt-0.5"></div>
             </div>
-
         </section>
 
         <!-- Main Content Container -->
         <main class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 flex-1 w-full" id="content-container"></main>
     </div>
 
-    <!-- Notifications & Sequel Alerts Modal
+    <!-- Dual Separated Notifications & Season Reminders Modal -->
     <div id="notifications-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
-            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+        <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
+            <div class="bg-slate-950 p-4 border-b border-slate-800 flex flex-wrap justify-between items-center gap-2">
                 <div class="flex items-center space-x-2">
                     <i data-lucide="bell" class="w-5 h-5 text-amber-400"></i>
-                    <h3 class="text-lg font-bold text-white">Notifications, Airing & Sequel Alerts</h3>
+                    <h3 class="text-base sm:text-lg font-bold text-white">Season Reminders & App Activity Center</h3>
                 </div>
-                <button onclick="closeNotificationsModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+                <div class="flex items-center gap-1.5">
+                    <button id="notif-tab-all" onclick="switchNotificationsTab('all')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 !text-white shadow">All</button>
+                    <button id="notif-tab-reminders" onclick="switchNotificationsTab('reminders')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-slate-400 hover:text-white border border-slate-800">🗓️ Season Reminders</button>
+                    <button id="notif-tab-system" onclick="switchNotificationsTab('system')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-slate-400 hover:text-white border border-slate-800">⚡ App Activity</button>
+                    <button onclick="closeNotificationsModal()" class="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 ml-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+                </div>
             </div>
-            <div id="notifications-list" class="p-6 space-y-3 overflow-y-auto flex-1"></div>
-        </div>
-    </div> -->
 
-    <!-- Notifications & Sequel Alerts Modal -->
-    <div id="notifications-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
-            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
-                <div class="flex items-center space-x-2">
-                    <i data-lucide="bell" class="w-5 h-5 text-amber-400"></i>
-                    <h3 class="text-lg font-bold text-white">Notifications & Sync Activity Center</h3>
+            <div class="p-6 space-y-6 overflow-y-auto flex-1">
+                <!-- Panel 1: Smart Sequel & Airing Reminders -->
+                <div id="reminders-section-wrapper" class="space-y-3">
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                        <h4 class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                            <i data-lucide="bell-ring" class="w-4 h-4"></i> New Season Alerts & Currently Airing Reminders
+                        </h4>
+                        <span class="text-[11px] text-slate-400">Checks your vault before asking to add Season 2</span>
+                    </div>
+                    <div id="modal-reminders-list" class="space-y-2.5"></div>
                 </div>
-                <div class="flex items-center gap-2">
-                    <button onclick="clearAllNotifications()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold">Clear All</button>
-                    <button onclick="closeNotificationsModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+
+                <!-- Panel 2: Perishable App & Sync Activity Notifications -->
+                <div id="system-notifs-section-wrapper" class="space-y-3">
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                        <h4 class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
+                            <i data-lucide="inbox" class="w-4 h-4"></i> Perishable App & Sync Activity Notifications
+                        </h4>
+                        <button onclick="clearAllAppNotifications()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[11px] font-semibold">
+                            Clear All Activity
+                        </button>
+                    </div>
+                    <div id="modal-system-notifs-list" class="space-y-2.5"></div>
                 </div>
             </div>
-            <div id="notifications-list" class="p-6 space-y-3 overflow-y-auto flex-1"></div>
         </div>
     </div>
-
 
     <!-- Weekly Release Calendar Modal -->
     <div id="calendar-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
@@ -382,7 +395,7 @@
         </div>
     </div>
 
-    <!-- Users, Selective List Sharing & Admin User Management Modal -->
+    <!-- Users, Selective List Sharing, Security Audit & Redacted Error Logs Modal -->
     <div id="users-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
         <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
             <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
@@ -443,7 +456,7 @@
                 <div id="admin-management-section" class="hidden bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-4">
                     <div class="flex items-center justify-between border-b border-slate-800 pb-2">
                         <h4 class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                            <i data-lucide="shield-alert" class="w-4 h-4"></i> Admin User Management & Security Audit Logs
+                            <i data-lucide="shield-alert" class="w-4 h-4"></i> Admin User Management, Security & Error Logs
                         </h4>
                         <button onclick="triggerAdminDBSnapshot()" class="px-3 py-1 bg-amber-600 hover:bg-amber-500 !text-white rounded-lg text-xs font-semibold">
                             Create DB Snapshot Backup
@@ -459,16 +472,25 @@
                         <button type="submit" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-xl text-xs font-semibold">+ Create User</button>
                     </form>
                     <div id="admin-users-list" class="space-y-2 pt-2"></div>
+
                     <div class="pt-3 border-t border-slate-800 space-y-2">
                         <p class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Recent Security Audit Logs</p>
-                        <div id="admin-security-logs-list" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
+                        <div id="admin-security-logs-list" class="space-y-1.5 max-h-36 overflow-y-auto"></div>
+                    </div>
+
+                    <div class="pt-3 border-t border-slate-800 space-y-2">
+                        <div class="flex items-center justify-between">
+                            <p class="text-[11px] font-bold text-rose-400 uppercase tracking-wider">Silent Redacted Application Error Logs (logs/mediavault_errors.log)</p>
+                            <button onclick="clearAdminErrorLogs()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[10px] font-semibold">Clear Error Logs</button>
+                        </div>
+                        <div id="admin-error-logs-list" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
                     </div>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- Unified 1-Click OAuth & Multi-Platform Sync Modal (AniList, MAL, Simkl, Trakt) -->
+    <!-- Unified 1-Click OAuth & Multi-Platform Sync Modal (With Live Inline Sync Banner) -->
     <div id="anilist-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
         <div class="bg-slate-900 border border-slate-800 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[92vh]">
             <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
@@ -479,7 +501,15 @@
                 <button onclick="closeAniListModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
             </div>
 
-            <div class="p-6 space-y-6 overflow-y-auto flex-1">
+            <div class="p-6 space-y-5 overflow-y-auto flex-1">
+                <!-- Live Sync Status Banner Inside Modal (Visible while modal stays open!) -->
+                <div id="sync-modal-live-status" class="hidden px-4 py-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2">
+                    <span id="sync-modal-live-status-text">Ready to sync...</span>
+                    <button onclick="openNotificationsModalView('system')" class="px-2.5 py-1 bg-slate-900/80 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold shrink-0">
+                        View Activity Center ↗
+                    </button>
+                </div>
+
                 <p class="text-xs text-slate-400">
                     Connect your accounts with <strong>1-Click OAuth</strong>. Your tokens are securely saved to your personal SQLite profile.
                 </p>
@@ -533,7 +563,7 @@
                                 <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Pull List
                             </button>
                             <button onclick="pushAllToMAL()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5">
-                                <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i> Push List
+                                <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i> Smart Delta Push
                             </button>
                         </div>
                     </div>
@@ -642,73 +672,6 @@
         </div>
     </div>
 
-    <!-- Tailscale & Local Wi-Fi Mobile Access Modal
-    <div id="network-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
-            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
-                <div class="flex items-center space-x-2">
-                    <i data-lucide="smartphone" class="w-5 h-5 text-emerald-400"></i>
-                    <h3 class="text-lg font-bold text-white">Mobile, Tablet & Tailscale VPN Access</h3>
-                </div>
-                <button onclick="closeNetworkModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
-            </div>
-            <div class="p-6 space-y-5 overflow-y-auto flex-1">
-                <div class="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between">
-                    <div class="flex items-center space-x-2.5">
-                        <i data-lucide="database" class="w-5 h-5 text-emerald-400 shrink-0"></i>
-                        <div>
-                            <p id="sqlite-status-title" class="text-xs font-bold text-emerald-400">Python SQLite Server v5.0 Connected</p>
-                            <p id="sqlite-status-desc" class="text-[11px] text-slate-400">Running on port 8080 with centralized metadata caching.</p>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
-                        <div class="space-y-1">
-                            <span id="lan-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">Requires --lan</span>
-                            <h4 class="text-xs font-bold text-white pt-1">Same Wi-Fi (HTTPS)</h4>
-                        </div>
-                        <div class="flex items-center gap-1.5">
-                            <input type="text" id="lan-url-input" readonly value="Disabled" class="flex-1 px-2 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-emerald-300">
-                            <button onclick="copyToClipboard(document.getElementById('lan-url-input').value)" class="px-2 py-1.5 bg-slate-800 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
-                        </div>
-                    </div>
-
-                    <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
-                        <div class="space-y-1">
-                            <span id="ts-ip-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">Tailscale IP</span>
-                            <h4 class="text-xs font-bold text-white pt-1">Tailscale IP (HTTPS)</h4>
-                        </div>
-                        <div class="flex items-center gap-1.5">
-                            <input type="text" id="tailscale-url-input" readonly value="Disabled" class="flex-1 px-2 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-indigo-300">
-                            <button onclick="copyToClipboard(document.getElementById('tailscale-url-input').value)" class="px-2 py-1.5 bg-slate-800 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
-                        </div>
-                    </div>
-
-                    <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
-                        <div class="space-y-1">
-                            <span id="ts-serve-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">Not Hosting</span>
-                            <h4 class="text-xs font-bold text-white pt-1">Tailscale Serve (.ts.net)</h4>
-                        </div>
-                        <div class="flex items-center gap-1.5">
-                            <input type="text" id="ts-serve-url-input" readonly value="Not hosting" class="flex-1 px-2 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-sky-300">
-                            <button onclick="copyToClipboard(document.getElementById('ts-serve-url-input').value)" class="px-2 py-1.5 bg-slate-800 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 text-xs flex items-center justify-between gap-2">
-                    <span id="ts-serve-dns-label" class="text-[11px] text-slate-400 font-mono truncate">Command: tailscale serve --bg 8080</span>
-                    <div class="flex items-center gap-2 shrink-0">
-                        <button onclick="toggleTailscaleServeFromUI('start')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold">Start tailscale serve --bg</button>
-                        <button onclick="toggleTailscaleServeFromUI('stop')" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold">Stop</button>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div> -->
-
     <!-- Tailscale & Local Wi-Fi Mobile Access Modal -->
     <div id="network-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
         <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[92vh]">
@@ -723,7 +686,6 @@
             </div>
 
             <div class="p-6 space-y-5 overflow-y-auto flex-1">
-                <!-- Server Status Banner -->
                 <div id="sqlite-status-banner" class="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between">
                     <div class="flex items-center space-x-3">
                         <i data-lucide="database" class="w-5 h-5 text-emerald-400 shrink-0"></i>
@@ -734,80 +696,52 @@
                     </div>
                 </div>
 
-                <!-- 3 Hosting Mode Cards with QR Boxes -->
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                    <!-- 1. Same Wi-Fi (HTTPS) -->
                     <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
                         <div class="space-y-1.5">
                             <span id="lan-badge" class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">DISABLED (RUN --LAN)</span>
                             <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
                                 <i data-lucide="wifi" class="w-3.5 h-3.5 text-emerald-400"></i> Same Wi-Fi (HTTPS)
                             </h4>
-                            <p class="text-[11px] text-slate-400 leading-relaxed">
-                                Served over HTTPS only when started with <code class="text-slate-200">python app.py --lan</code>.
-                            </p>
                         </div>
                         <div id="lan-qr-box" class="flex justify-center items-center py-2 min-h-[148px]"></div>
                         <div class="flex items-center gap-1.5">
                             <input type="text" id="lan-url-input" readonly value="Run: python app.py --lan" class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-emerald-300">
-                            <button onclick="copyToClipboard(document.getElementById('lan-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs" title="Copy URL">
-                                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
-                            </button>
+                            <button onclick="copyToClipboard(document.getElementById('lan-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
                         </div>
                     </div>
 
-                    <!-- 2. Tailscale IP (HTTPS) -->
                     <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
                         <div class="space-y-1.5">
                             <span id="ts-ip-badge" class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">DISABLED (RUN --LAN)</span>
                             <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
                                 <i data-lucide="shield" class="w-3.5 h-3.5 text-indigo-400"></i> Tailscale IP (HTTPS)
                             </h4>
-                            <p class="text-[11px] text-slate-400 leading-relaxed">
-                                Direct Tailscale IP (<code class="text-indigo-300">https://100.x.y.z:8080</code>) when <code class="text-slate-200">--lan</code> & Tailscale are running.
-                            </p>
                         </div>
                         <div id="tailscale-qr-box" class="flex justify-center items-center py-2 min-h-[148px]"></div>
                         <div class="flex items-center gap-1.5">
                             <input type="text" id="tailscale-url-input" readonly value="Run: python app.py --lan" class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-indigo-300">
-                            <button onclick="copyToClipboard(document.getElementById('tailscale-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs" title="Copy URL">
-                                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
-                            </button>
+                            <button onclick="copyToClipboard(document.getElementById('tailscale-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
                         </div>
                     </div>
 
-                    <!-- 3. Tailscale Serve (.ts.net) -->
                     <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
                         <div class="space-y-1.5">
                             <span id="ts-serve-badge" class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">NOT HOSTING</span>
                             <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
                                 <i data-lucide="globe" class="w-3.5 h-3.5 text-sky-400"></i> Tailscale Serve (.ts.net)
                             </h4>
-                            <p class="text-[11px] text-slate-400 leading-relaxed">
-                                Active only when <code class="text-slate-200">tailscale serve --bg 8080</code> is hosting.
-                            </p>
                         </div>
                         <div id="ts-serve-qr-box" class="flex justify-center items-center py-2 min-h-[148px]"></div>
                         <div class="flex items-center gap-1.5">
                             <input type="text" id="ts-serve-url-input" readonly value="Not hosting" class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-sky-300">
-                            <button onclick="copyToClipboard(document.getElementById('ts-serve-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs" title="Copy URL">
-                                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
-                            </button>
+                            <button onclick="copyToClipboard(document.getElementById('ts-serve-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
                         </div>
                     </div>
                 </div>
 
-                <!-- How Your 3 Hosting Modes Work Guide + Tailscale Controls -->
                 <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 text-xs">
-                    <h4 class="font-bold text-white flex items-center gap-1.5">
-                        <i data-lucide="terminal" class="w-4 h-4 text-indigo-400"></i> How Your 3 Hosting Modes Work:
-                    </h4>
-                    <ul class="space-y-1.5 text-[11px] text-slate-400 list-disc list-inside leading-relaxed">
-                        <li><code class="text-slate-200">python app.py</code> — <strong class="text-slate-200">Laptop Only (127.0.0.1):</strong> Does not expose Wi-Fi or Tailscale IP.</li>
-                        <li><code class="text-emerald-400">python app.py --lan</code> — <strong class="text-slate-200">Wi-Fi & Tailscale IP over HTTPS:</strong> Serves <code class="text-emerald-300">https://192.168.x.x:8080</code> on same Wi-Fi and <code class="text-indigo-300">https://100.x.y.z:8080</code> on Tailscale. <em>(Note: On first visit with self-signed HTTPS, tap "Advanced → Proceed" in mobile browser).</em></li>
-                        <li><code class="text-sky-400">tailscale serve --bg 8080</code> — <strong class="text-slate-200">Tailscale HTTPS Domain:</strong> Serves <code class="text-sky-300">https://&lt;machine&gt;.&lt;tailnet&gt;.ts.net</code> with a trusted Let's Encrypt certificate.</li>
-                    </ul>
-                    <div class="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
                         <span id="ts-serve-dns-label" class="text-[11px] text-slate-400 font-mono truncate">Command: tailscale serve --bg 8080</span>
                         <div class="flex items-center gap-2 shrink-0">
                             <button onclick="toggleTailscaleServeFromUI('start')" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shadow">Start tailscale serve --bg</button>
@@ -864,7 +798,7 @@
         </div>
     </div>
 
-    <!-- Manual Edit / Add Entry Modal -->
+    <!-- Manual Edit / Add Entry Modal (With Personal Score & Notes) -->
     <div id="edit-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
         <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
             <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
@@ -913,7 +847,7 @@
                     <input type="url" id="edit-thumbnail" placeholder="https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div>
                         <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Status *</label>
                         <select id="edit-status" required class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white"></select>
@@ -923,9 +857,18 @@
                         <input type="number" min="0" id="edit-progress" value="0" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
                     </div>
                     <div>
-                        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Total Eps/Chaps</label>
+                        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Total Eps/Ch</label>
                         <input type="number" min="0" id="edit-total" placeholder="0" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
                     </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-amber-400 uppercase tracking-wider mb-1">★ Score (0-10)</label>
+                        <input type="number" min="0" max="10" id="edit-score" value="0" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500 focus:outline-none text-amber-300 font-bold">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-amber-400 uppercase tracking-wider mb-1">📝 Personal Notes / Episode Timestamp</label>
+                    <input type="text" id="edit-notes" placeholder="e.g., Paused Ep 4 at 14:20 • Waiting for dub..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500 focus:outline-none text-slate-200">
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -941,7 +884,7 @@
 
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Streaming / Reading Links</label>
-                    <textarea id="edit-links" rows="2" placeholder="Netflix: https://...&#10;Viki: https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200 font-mono text-xs"></textarea>
+                    <textarea id="edit-links" rows="2" placeholder="Netflix: https://...&#10;Crunchyroll: https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200 font-mono text-xs"></textarea>
                 </div>
 
                 <div>
@@ -966,14 +909,16 @@
                     <img id="detail-img" src="" class="w-28 h-40 object-cover rounded-xl shadow-lg border border-slate-700/50 shrink-0" onerror="this.src='https://placehold.co/200x300/1e293b/94a3b8?text=No+Cover'">
                     <div class="space-y-2 flex-1 min-w-0">
                         <div class="flex items-center space-x-2 flex-wrap gap-y-1">
-                            <span id="detail-type-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md"></span>
+                            <span id="detail-type-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-indigo-600/30 text-indigo-300"></span>
                             <span id="detail-status-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-slate-800 text-slate-300"></span>
+                            <span id="detail-score-badge" class="hidden px-2 py-0.5 text-xs font-bold rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40"></span>
                             <span id="detail-shared-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md"></span>
                         </div>
                         <div class="flex items-center gap-2">
                             <h2 id="detail-title" class="text-xl font-bold text-white leading-tight"></h2>
                             <button id="copy-title-btn" class="text-slate-400 hover:text-indigo-400 p-1" title="Copy Title"><i data-lucide="copy" class="w-4 h-4"></i></button>
                         </div>
+                        <p id="detail-notes-box" class="hidden text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-lg font-medium"></p>
                         <div id="detail-alt-container" class="space-y-1">
                             <p id="detail-alt-titles" class="text-xs text-slate-300 font-mono bg-slate-950/80 p-2 rounded-lg border border-slate-800/80 break-words"></p>
                         </div>
@@ -1103,7 +1048,8 @@
         </div>
     </div>
 
-    <!-- Split Modular Frontend Scripts -->
+    <!-- Split Modular Frontend Scripts (3 focused JS files in ./static/) -->
+    <script src="/static/app-notifications.js"></script>
     <script src="/static/app-core.js"></script>
     <script src="/static/app-sync.js"></script>
 </body>

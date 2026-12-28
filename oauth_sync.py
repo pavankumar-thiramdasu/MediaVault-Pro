@@ -1,3 +1,13 @@
+# ==============================================================================
+# MediaVault Pro v5.1 — OAuth 2.0 PKCE, Delta Sync & Smart Sequel Reminder Engine
+# ==============================================================================
+# [DEV NOTE - Architecture]:
+# This module handles all external API communication (AniList GraphQL, MyAnimeList
+# REST v2, Simkl, Trakt.tv, TVMaze, and iTunes). In a React + Backend architecture,
+# keeping third-party API calls on the Python backend avoids browser CORS errors
+# and keeps your OAuth client secrets hidden from the browser.
+# ==============================================================================
+
 import time
 import json
 import base64
@@ -19,6 +29,9 @@ from db import (
     upsert_catalog_items,
     search_local_catalog,
     log_security_event,
+    log_error,
+    get_user_reminder_states,
+    _normalize_title,
     DEFAULT_MAL_CLIENT_ID,
 )
 
@@ -29,10 +42,16 @@ LAST_OAUTH_USER_ID = "user-admin"
 LAST_OAUTH_PROVIDER = "mal"
 
 
-def http_json_request(url, method="GET", headers=None, json_body=None, form_body=None):
+def http_json_request(url, method="GET", headers=None, json_body=None, form_body=None, user_id=""):
+    """
+    [DEV NOTE - Unified HTTP Client]:
+    Wraps Python's urllib to send JSON or URL-encoded form payloads. If an HTTP
+    error occurs, it logs the redacted error silently to SQLite + logs/mediavault_errors.log
+    instead of dumping raw headers/tokens to the terminal.
+    """
     req_headers = {
         "Accept": "application/json",
-        "User-Agent": "MediaVaultPro/5.0 (Self-Hosted Local Tracker)",
+        "User-Agent": "MediaVaultPro/5.1 (Self-Hosted Local Tracker)",
         **(headers or {}),
     }
     data = None
@@ -50,8 +69,21 @@ def http_json_request(url, method="GET", headers=None, json_body=None, form_body
             return json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as e:
         err_body = e.read().decode("utf-8", errors="ignore")
-        print(f"\n[HTTP {e.code} Error] {method} {url} -> {err_body}")
+        log_error(
+            source=f"HTTP_{e.code}_{method}",
+            message=f"Request failed: {method} {url}",
+            details=err_body[:1000],
+            user_id=user_id,
+        )
         raise Exception(f"HTTP {e.code}: {err_body}") from e
+    except Exception as e:
+        log_error(
+            source=f"NET_ERR_{method}",
+            message=f"Network error: {method} {url}",
+            details=str(e),
+            user_id=user_id,
+        )
+        raise
 
 
 def get_effective_oauth_creds(user_id, provider):
@@ -74,9 +106,14 @@ def _resolve_active_token(user_id, provider, override_token=None):
 
 
 # ==============================================================================
-# OAUTH START & CALLBACK
+# OAUTH 2.0 START & CALLBACK (WITH PKCE)
 # ==============================================================================
 def build_oauth_authorize_url(user_id, provider, base_url):
+    """
+    [DEV NOTE - OAuth 2.0 + PKCE]:
+    Generates a one-time 'state' token (to prevent CSRF attacks) and a cryptographic
+    'code_verifier' (PKCE) stored in memory for the user's login handshake.
+    """
     global LAST_OAUTH_USER_ID, LAST_OAUTH_PROVIDER
     LAST_OAUTH_USER_ID = user_id
     LAST_OAUTH_PROVIDER = provider
@@ -186,7 +223,7 @@ def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://l
             }
             if client_secret:
                 form["client_secret"] = client_secret
-            token_data = http_json_request("https://myanimelist.net/v1/oauth2/token", "POST", form_body=form)
+            token_data = http_json_request("https://myanimelist.net/v1/oauth2/token", "POST", form_body=form, user_id=user_id)
 
         elif provider == "anilist":
             payload = {
@@ -196,7 +233,7 @@ def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://l
                 "redirect_uri": redirect_uri,
                 "code": code,
             }
-            token_data = http_json_request("https://anilist.co/api/v2/oauth/token", "POST", json_body=payload)
+            token_data = http_json_request("https://anilist.co/api/v2/oauth/token", "POST", json_body=payload, user_id=user_id)
 
         elif provider == "simkl":
             payload = {
@@ -208,7 +245,7 @@ def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://l
             }
             if client_secret:
                 payload["client_secret"] = client_secret
-            token_data = http_json_request("https://api.simkl.com/oauth2/token", "POST", json_body=payload)
+            token_data = http_json_request("https://api.simkl.com/oauth2/token", "POST", json_body=payload, user_id=user_id)
 
         elif provider == "trakt":
             payload = {
@@ -219,11 +256,11 @@ def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://l
                 "code_verifier": verifier,
             }
             try:
-                token_data = http_json_request("https://api.trakt.tv/oauth/token", "POST", json_body=payload)
+                token_data = http_json_request("https://api.trakt.tv/oauth/token", "POST", json_body=payload, user_id=user_id)
             except Exception:
                 if client_secret:
                     payload["client_secret"] = client_secret
-                    token_data = http_json_request("https://api.trakt.tv/oauth/token", "POST", json_body=payload)
+                    token_data = http_json_request("https://api.trakt.tv/oauth/token", "POST", json_body=payload, user_id=user_id)
                 else:
                     raise
 
@@ -232,7 +269,7 @@ def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://l
 
         access_token = (token_data.get("access_token") or "").strip()
         if not access_token:
-            return False, provider, f"No access_token returned: {token_data}"
+            return False, provider, "No access_token returned from provider."
 
         to_save = {f"{provider}_access_token": access_token}
         if token_data.get("refresh_token"):
@@ -245,8 +282,66 @@ def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://l
         return True, provider, None
 
     except Exception as e:
-        print(f"[{provider.upper()} OAuth Exception] {e}")
+        log_error(f"OAUTH_{provider.upper()}", "OAuth callback token exchange failed", str(e), user_id=user_id)
         return False, provider, str(e)
+
+
+# ==============================================================================
+# HELPER: BUILD SEQUEL ALERT JSON FROM ANILIST RELATION EDGES
+# ==============================================================================
+def _extract_sequel_alert(rel_edges, user_anilist_ids, user_mal_ids, user_norm_titles):
+    """
+    [DEV NOTE - Graph Traversal for Sequels]:
+    Inspects AniList's 'relations.edges' for a SEQUEL node that is currently
+    RELEASING or NOT_YET_RELEASED. Even if the sequel is already in the user's
+    list, we store its metadata so the reminder engine can verify whether to
+    show '+ Add to List' OR switch to an 'Airing Now in Your List' reminder.
+    """
+    best_sequel = None
+    relations_simple = []
+
+    for edge in rel_edges or []:
+        rel_type = edge.get("relationType")
+        rnode = edge.get("node") or {}
+        if not rnode:
+            continue
+        t_obj = rnode.get("title") or {}
+        rt_title = t_obj.get("english") or t_obj.get("romaji") or t_obj.get("native") or ""
+        r_ani_id = rnode.get("id")
+        r_mal_id = rnode.get("idMal")
+        r_status = rnode.get("status") or ""
+
+        relations_simple.append({
+            "relationType": rel_type,
+            "id": r_ani_id,
+            "idMal": r_mal_id,
+            "title": rt_title,
+            "status": r_status,
+            "seasonYear": rnode.get("seasonYear"),
+        })
+
+        if rel_type == "SEQUEL" and r_status in ("RELEASING", "NOT_YET_RELEASED"):
+            r_next = rnode.get("nextAiringEpisode") or {}
+            in_vault = (
+                (r_ani_id and r_ani_id in user_anilist_ids)
+                or (r_mal_id and r_mal_id in user_mal_ids)
+                or (_normalize_title(rt_title) in user_norm_titles)
+            )
+            cand = {
+                "anilistId": r_ani_id,
+                "malId": r_mal_id,
+                "title": rt_title,
+                "status": r_status,
+                "seasonYear": rnode.get("seasonYear") or "",
+                "nextEp": r_next.get("episode") or 1,
+                "airingAt": r_next.get("airingAt") or 0,
+                "alreadyInList": bool(in_vault),
+            }
+            # Prioritize sequels that are NOT in the vault yet or are actively RELEASING
+            if not best_sequel or (not in_vault and best_sequel.get("alreadyInList")) or r_status == "RELEASING":
+                best_sequel = cand
+
+    return (json.dumps(best_sequel) if best_sequel else ""), relations_simple
 
 
 # ==============================================================================
@@ -263,6 +358,7 @@ def pull_from_anilist(user_id, override_token=None):
         "POST",
         headers=headers,
         json_body={"query": "query { Viewer { id name } }"},
+        user_id=user_id,
     )
     anilist_uid = viewer_res.get("data", {}).get("Viewer", {}).get("id")
     if not anilist_uid:
@@ -273,7 +369,7 @@ def pull_from_anilist(user_id, override_token=None):
         MediaListCollection(userId: $userId, type: $type) {
             lists {
                 entries {
-                    status progress
+                    status progress score(format: POINT_10) notes
                     media {
                         id idMal
                         title { english romaji native }
@@ -285,7 +381,7 @@ def pull_from_anilist(user_id, override_token=None):
                                 relationType
                                 node {
                                     id idMal type status seasonYear
-                                    title { english romaji }
+                                    title { english romaji native }
                                     nextAiringEpisode { episode airingAt }
                                 }
                             }
@@ -298,26 +394,37 @@ def pull_from_anilist(user_id, override_token=None):
     """
     existing_items = get_all_items(user_id)
     user_anilist_ids = {i.get("anilistId") for i in existing_items if i.get("anilistId")}
-    synced_batch = []
-    catalog_batch = []
+    user_mal_ids = {i.get("malId") for i in existing_items if i.get("malId")}
+    user_norm_titles = {_normalize_title(i.get("title")) for i in existing_items if i.get("title")}
 
+    raw_collections = {}
     for mtype in ["ANIME", "MANGA"]:
         res = http_json_request(
             "https://graphql.anilist.co",
             "POST",
             headers=headers,
             json_body={"query": list_query, "variables": {"userId": anilist_uid, "type": mtype}},
+            user_id=user_id,
         )
         lists = res.get("data", {}).get("MediaListCollection", {}).get("lists", [])
-        item_type = "anime" if mtype == "ANIME" else "manga"
-
+        raw_collections[mtype] = lists
         for lst in lists:
             for e in lst.get("entries", []):
                 m = e.get("media") or {}
-                if not m:
-                    continue
-                user_anilist_ids.add(m.get("id"))
+                if m.get("id"):
+                    user_anilist_ids.add(m["id"])
+                if m.get("idMal"):
+                    user_mal_ids.add(m["idMal"])
+                t_obj = m.get("title") or {}
+                for cand_t in [t_obj.get("english"), t_obj.get("romaji")]:
+                    if cand_t:
+                        user_norm_titles.add(_normalize_title(cand_t))
 
+    synced_batch = []
+    catalog_batch = []
+
+    for mtype, lists in raw_collections.items():
+        item_type = "anime" if mtype == "ANIME" else "manga"
         for lst in lists:
             for e in lst.get("entries", []):
                 m = e.get("media") or {}
@@ -366,36 +473,15 @@ def pull_from_anilist(user_id, override_token=None):
                     except Exception:
                         airing_day = ""
 
-                sequel_alert = ""
                 rel_edges = (m.get("relations") or {}).get("edges") or []
-                relations_simple = []
-                for edge in rel_edges:
-                    rel_type = edge.get("relationType")
-                    rnode = edge.get("node") or {}
-                    if not rnode:
-                        continue
-                    rt_title = (rnode.get("title") or {}).get("english") or (rnode.get("title") or {}).get("romaji") or ""
-                    relations_simple.append({
-                        "relationType": rel_type,
-                        "id": rnode.get("id"),
-                        "idMal": rnode.get("idMal"),
-                        "title": rt_title,
-                        "status": rnode.get("status"),
-                        "seasonYear": rnode.get("seasonYear"),
-                    })
-                    if rel_type == "SEQUEL" and rnode.get("id") not in user_anilist_ids:
-                        r_st = rnode.get("status")
-                        if r_st in ("RELEASING", "NOT_YET_RELEASED"):
-                            r_next = rnode.get("nextAiringEpisode") or {}
-                            sequel_alert = json.dumps({
-                                "anilistId": rnode.get("id"),
-                                "malId": rnode.get("idMal"),
-                                "title": rt_title,
-                                "status": r_st,
-                                "seasonYear": rnode.get("seasonYear") or "",
-                                "nextEp": r_next.get("episode") or 1,
-                                "airingAt": r_next.get("airingAt") or 0,
-                            })
+                sequel_alert, relations_simple = _extract_sequel_alert(
+                    rel_edges, user_anilist_ids, user_mal_ids, user_norm_titles
+                )
+
+                remote_score = int(round(float(e.get("score") or 0)))
+                local_score = int(match.get("score") or 0) if match else 0
+                remote_notes = (e.get("notes") or "").strip()
+                local_notes = (match.get("notes") or "").strip() if match else ""
 
                 item_payload = {
                     **(match or {}),
@@ -409,6 +495,8 @@ def pull_from_anilist(user_id, override_token=None):
                     "status": mapped_st,
                     "progress": int(e.get("progress") or 0),
                     "total": int((m.get("episodes") if item_type == "anime" else m.get("chapters")) or (match.get("total") if match else 0) or 0),
+                    "score": remote_score or local_score,
+                    "notes": local_notes or remote_notes,
                     "genres": m.get("genres") or (match.get("genres") if match else []),
                     "description": m.get("description") or (match.get("description", "") if match else ""),
                     "is_shared": bool(match.get("is_shared", False)) if match else False,
@@ -434,15 +522,100 @@ def pull_from_anilist(user_id, override_token=None):
 
 
 # ==============================================================================
-# MAL PULL & PUSH (FORCED ENGLISH TITLES & SAFE MISSING ITEM SKIPPING)
+# MAL CROSS-ENRICHMENT VIA ANILIST PUBLIC GRAPHQL (SEQUELS & AIRING SCHEDULES)
+# ==============================================================================
+def _enrich_mal_items_with_anilist(batch_to_save, user_anilist_ids, user_mal_ids, user_norm_titles, user_id=""):
+    """
+    [DEV NOTE - Cross-API GraphQL Batching]:
+    MyAnimeList's user list endpoint does not include upcoming sequel IDs or exact
+    episode airing timestamps. Here we batch-query AniList's public GraphQL API
+    using 'idMal_in' (up to 50 MAL IDs per request) so MAL users automatically
+    receive Season 2 sequel notifications, AniList IDs, and airing schedules!
+    """
+    anime_items = [it for it in batch_to_save if it.get("type") == "anime" and it.get("malId")]
+    if not anime_items:
+        return
+
+    mal_id_list = [int(it["malId"]) for it in anime_items]
+    query = """
+    query ($malIds: [Int]) {
+        Page(page: 1, perPage: 50) {
+            media(idMal_in: $malIds, type: ANIME) {
+                id idMal status seasonYear
+                nextAiringEpisode { episode airingAt }
+                relations {
+                    edges {
+                        relationType
+                        node {
+                            id idMal type status seasonYear
+                            title { english romaji native }
+                            nextAiringEpisode { episode airingAt }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    """
+    enrichment_map = {}
+    for idx in range(0, len(mal_id_list), 50):
+        chunk = mal_id_list[idx:idx + 50]
+        try:
+            res = http_json_request(
+                "https://graphql.anilist.co",
+                "POST",
+                json_body={"query": query, "variables": {"malIds": chunk}},
+                user_id=user_id,
+            )
+            media_nodes = (res.get("data") or {}).get("Page", {}).get("media") or []
+            for m in media_nodes:
+                if m.get("idMal"):
+                    enrichment_map[int(m["idMal"])] = m
+            time.sleep(0.35)
+        except Exception as e:
+            log_error("MAL_ANILIST_ENRICH", "Batch sequel enrichment skipped", str(e), user_id=user_id)
+            break
+
+    for it in anime_items:
+        m = enrichment_map.get(int(it["malId"]))
+        if not m:
+            continue
+        if m.get("id") and not it.get("anilistId"):
+            it["anilistId"] = m["id"]
+            user_anilist_ids.add(m["id"])
+        if m.get("status"):
+            it["release_status"] = m["status"]
+        next_air = m.get("nextAiringEpisode") or {}
+        next_ep = int(next_air.get("episode") or 0)
+        next_at = int(next_air.get("airingAt") or 0)
+        if next_ep > 0:
+            it["next_airing_ep"] = next_ep
+        if next_at > 0:
+            it["next_airing_at"] = next_at
+            try:
+                it["airing_day"] = datetime.fromtimestamp(next_at, tz=timezone.utc).strftime("%A")
+            except Exception:
+                pass
+        rel_edges = (m.get("relations") or {}).get("edges") or []
+        seq_alert, _ = _extract_sequel_alert(rel_edges, user_anilist_ids, user_mal_ids, user_norm_titles)
+        if seq_alert:
+            it["sequel_alert"] = seq_alert
+
+
+# ==============================================================================
+# MAL PULL & SMART DELTA PUSH (FIXES HTTP 307 REDIRECT & RATE LIMITS)
 # ==============================================================================
 def pull_from_mal(user_id, override_token=None):
     token = _resolve_active_token(user_id, "mal", override_token)
     if not token:
         raise ValueError("Missing MAL Access Token. Click '1-Click Connect MAL' first.")
 
-    headers = {"Authorization": f"Bearer {token}", "User-Agent": "MediaVaultPro/5.0"}
+    headers = {"Authorization": f"Bearer {token}", "User-Agent": "MediaVaultPro/5.1"}
     existing_items = get_all_items(user_id)
+    user_anilist_ids = {i.get("anilistId") for i in existing_items if i.get("anilistId")}
+    user_mal_ids = {i.get("malId") for i in existing_items if i.get("malId")}
+    user_norm_titles = {_normalize_title(i.get("title")) for i in existing_items if i.get("title")}
+
     batch_to_save = []
     catalog_batch = []
 
@@ -451,16 +624,19 @@ def pull_from_mal(user_id, override_token=None):
             f"https://api.myanimelist.net/v2/users/@me/{mtype}list?"
             f"fields=list_status,num_episodes,num_chapters,genres,synopsis,alternative_titles,status,start_season,mean&limit=500"
         )
-        res = http_json_request(endpoint, "GET", headers=headers)
+        res = http_json_request(endpoint, "GET", headers=headers, user_id=user_id)
         for entry in res.get("data", []):
             node = entry.get("node", {})
             st = entry.get("list_status", {})
             mal_id = node.get("id")
-            raw_title = node.get("title", "Untitled")
+            if mal_id:
+                user_mal_ids.add(int(mal_id))
 
+            raw_title = node.get("title", "Untitled")
             alt_titles_obj = node.get("alternative_titles", {})
             english_title = alt_titles_obj.get("en", "").strip()
             preferred_title = english_title if english_title else raw_title
+            user_norm_titles.add(_normalize_title(preferred_title))
 
             raw_st = st.get("status", "")
             if mtype == "anime":
@@ -511,6 +687,8 @@ def pull_from_mal(user_id, override_token=None):
             mal_air_st = (node.get("status") or "").lower()
             rel_status = "RELEASING" if "currently" in mal_air_st else ("NOT_YET_RELEASED" if "not_yet" in mal_air_st else "FINISHED")
             s_year = int((node.get("start_season") or {}).get("year") or (match.get("season_year") if match else 0) or 0)
+            remote_score = int(st.get("score") or 0)
+            local_score = int(match.get("score") or 0) if match else 0
 
             item_obj = {
                 **(match or {}),
@@ -525,6 +703,7 @@ def pull_from_mal(user_id, override_token=None):
                 "status": vault_status,
                 "progress": progress,
                 "total": total,
+                "score": remote_score or local_score,
                 "genres": [g["name"] for g in node.get("genres", [])] if not (match and match.get("genres")) else match.get("genres"),
                 "description": node.get("synopsis", "") or (match.get("description", "") if match else ""),
                 "is_shared": bool(match.get("is_shared", False)) if match else False,
@@ -538,170 +717,61 @@ def pull_from_mal(user_id, override_token=None):
                 "mean_score": int(float(node.get("mean") or 0) * 10),
             })
 
+    # Enrich MAL anime items with AniList sequel & airing schedule intelligence
+    _enrich_mal_items_with_anilist(batch_to_save, user_anilist_ids, user_mal_ids, user_norm_titles, user_id=user_id)
+
     save_items_batch(user_id, batch_to_save)
     upsert_catalog_items(catalog_batch)
     deduplicate_user_vault(user_id)
     return len(batch_to_save)
 
 
-# def push_to_mal(user_id, items, override_token=None):
-#     token = _resolve_active_token(user_id, "mal", override_token)
-#     if not token:
-#         raise ValueError("Missing MAL Access Token.")
-
-#     headers = {
-#         "Authorization": f"Bearer {token}",
-#         "User-Agent": "MediaVaultPro/5.0",
-#         "Content-Type": "application/x-www-form-urlencoded",
-#     }
-#     synced = 0
-#     for item in items:
-#         mtype = item.get("type", "anime")
-#         if mtype not in ("anime", "manga"):
-#             continue
-#         mal_id = item.get("malId")
-#         title = item.get("title", "")
-
-#         if not mal_id and title:
-#             q = urllib.parse.quote(title[:60])
-#             try:
-#                 s_res = http_json_request(f"https://api.myanimelist.net/v2/{mtype}?q={q}&limit=1", "GET", headers={"Authorization": f"Bearer {token}", "User-Agent": "MediaVaultPro/5.0"})
-#                 nodes = s_res.get("data", [])
-#                 if nodes:
-#                     mal_id = nodes[0]["node"]["id"]
-#                     item["malId"] = mal_id
-#                     save_item(user_id, item)
-#             except Exception:
-#                 pass
-
-#         if not mal_id:
-#             print(f"[MAL Push Skip] Skipping '{title}' — No MAL ID found.")
-#             continue
-
-#         st = item.get("status", "")
-#         prog = int(item.get("progress") or 0)
-
-#         if mtype == "anime":
-#             mal_st = {
-#                 "Completed": "completed",
-#                 "On Hold": "on_hold",
-#                 "Dropped": "dropped",
-#                 "Plan to Watch": "plan_to_watch",
-#                 "Plan to Read": "plan_to_watch",
-#             }.get(st, "watching")
-#             form = {"status": mal_st, "num_watched_episodes": prog}
-#         else:
-#             mal_st = {
-#                 "Completed": "completed",
-#                 "On Hold": "on_hold",
-#                 "Dropped": "dropped",
-#                 "Plan to Read": "plan_to_read",
-#                 "Plan to Watch": "plan_to_read",
-#             }.get(st, "reading")
-#             form = {"status": mal_st, "num_chapters_read": prog}
-
-#         try:
-#             url = f"https://api.myanimelist.net/v2/{mtype}/{mal_id}/my_list_status"
-#             data_encoded = urllib.parse.urlencode(form).encode("utf-8")
-#             req = urllib.request.Request(url, data=data_encoded, headers=headers, method="PUT")
-#             with urllib.request.urlopen(req, timeout=20):
-#                 synced += 1
-#         except urllib.error.HTTPError as e:
-#             print(f"[MAL Push Skip] Skipped '{title}' (MAL ID {mal_id}): HTTP {e.code} (Item likely not present on MAL database).")
-
-#     return synced
-
-# def push_to_mal(user_id, items, override_token=None):
-    token = _resolve_active_token(user_id, "mal", override_token)
-    if not token:
-        raise ValueError("Missing MAL Access Token.")
-
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "User-Agent": "MediaVaultPro/5.0",
-        "Content-Type": "application/x-www-form-urlencoded",
-    }
-    synced = 0
-    for item in items:
-        mtype = item.get("type", "anime")
-        if mtype not in ("anime", "manga"):
-            continue
-        mal_id = item.get("malId")
-        title = item.get("title", "")
-
-        if not mal_id and title:
-            q = urllib.parse.quote(title[:60])
-            try:
-                s_res = http_json_request(f"https://api.myanimelist.net/v2/{mtype}?q={q}&limit=1", "GET", headers={"Authorization": f"Bearer {token}", "User-Agent": "MediaVaultPro/5.0"})
-                nodes = s_res.get("data", [])
-                if nodes:
-                    mal_id = nodes[0]["node"]["id"]
-                    item["malId"] = mal_id
-                    save_item(user_id, item)
-            except Exception:
-                pass
-
-        if not mal_id:
-            print(f"[MAL Push Skip] Skipping '{title}' — No MAL ID found.")
-            continue
-
-        st = item.get("status", "")
-        prog = int(item.get("progress") or 0)
-
-        if mtype == "anime":
-            mal_st = {
-                "Completed": "completed",
-                "On Hold": "on_hold",
-                "Dropped": "dropped",
-                "Plan to Watch": "plan_to_watch",
-                "Plan to Read": "plan_to_watch",
-            }.get(st, "watching")
-            form = {"status": mal_st, "num_watched_episodes": prog}
-        else:
-            mal_st = {
-                "Completed": "completed",
-                "On Hold": "on_hold",
-                "Dropped": "dropped",
-                "Plan to Read": "plan_to_read",
-                "Plan to Watch": "plan_to_read",
-            }.get(st, "reading")
-            form = {"status": mal_st, "num_chapters_read": prog}
-
-        try:
-            url = f"https://api.myanimelist.net/v2/{mtype}/{mal_id}/my_list_status"
-            data_encoded = urllib.parse.urlencode(form).encode("utf-8")
-            
-            # Try updating the item status directly (PUT)
-            req = urllib.request.Request(url, data=data_encoded, headers=headers, method="PUT")
-            try:
-                with urllib.request.urlopen(req, timeout=20):
-                    synced += 1
-            except urllib.error.HTTPError as put_err:
-                # If it fails with 307/404 because it's not in the user's list yet, add it first (POST)
-                if put_err.code in (307, 404, 400):
-                    add_req = urllib.request.Request(url, data=data_encoded, headers=headers, method="POST")
-                    with urllib.request.urlopen(add_req, timeout=20):
-                        synced += 1
-                else:
-                    raise put_err
-        except Exception as e:
-            print(f"[MAL Push Notice] Could not sync '{title}' (MAL ID {mal_id}): {e}")
-
-    return synced
-
 def push_to_mal(user_id, items, override_token=None):
+    """
+    [DEV NOTE - Smart Delta Push (Fixes MAL HTTP 307 Redirect)]:
+    Instead of firing 100+ blind PUT requests in a tight loop (which triggers MAL's
+    burst rate limiter and redirects excess calls to 307 error.json), we:
+    1. Fetch the user's existing MAL list in 1 GET request per media type.
+    2. Compare status & progress locally and immediately skip unchanged items.
+    3. Send paced PATCH/PUT requests (0.35s delay) only for items that changed.
+    """
     token = _resolve_active_token(user_id, "mal", override_token)
     if not token:
         raise ValueError("Missing MAL Access Token.")
 
-    headers = {
+    auth_headers = {
         "Authorization": f"Bearer {token}",
-        "User-Agent": "MediaVaultPro/5.0",
+        "User-Agent": "MediaVaultPro/5.1",
+    }
+    form_headers = {
+        **auth_headers,
         "Content-Type": "application/x-www-form-urlencoded",
     }
+
+    # Step 1: Fetch current remote MAL state for fast delta comparison (if pushing > 1 item)
+    remote_mal_state = {}
+    if len(items) > 1:
+        for mtype in ["anime", "manga"]:
+            try:
+                endpoint = f"https://api.myanimelist.net/v2/users/@me/{mtype}list?fields=list_status&limit=1000"
+                res = http_json_request(endpoint, "GET", headers=auth_headers, user_id=user_id)
+                for entry in res.get("data", []):
+                    nid = (entry.get("node") or {}).get("id")
+                    lst = entry.get("list_status") or {}
+                    if nid:
+                        rem_prog = int(lst.get("num_episodes_watched" if mtype == "anime" else "num_chapters_read") or 0)
+                        remote_mal_state[(mtype, int(nid))] = (
+                            lst.get("status", ""),
+                            rem_prog,
+                            int(lst.get("score") or 0),
+                        )
+            except Exception as e:
+                log_error("MAL_DELTA_PREFETCH", f"Could not prefetch {mtype} list", str(e), user_id=user_id)
+
     synced = 0
     skipped = 0
-    
+    failed = 0
+
     for item in items:
         mtype = item.get("type", "anime")
         if mtype not in ("anime", "manga"):
@@ -712,22 +782,28 @@ def push_to_mal(user_id, items, override_token=None):
         if not mal_id and title:
             q = urllib.parse.quote(title[:60])
             try:
-                s_res = http_json_request(f"https://api.myanimelist.net/v2/{mtype}?q={q}&limit=1", "GET", headers={"Authorization": f"Bearer {token}", "User-Agent": "MediaVaultPro/5.0"})
+                s_res = http_json_request(
+                    f"https://api.myanimelist.net/v2/{mtype}?q={q}&limit=1",
+                    "GET",
+                    headers=auth_headers,
+                    user_id=user_id,
+                )
                 nodes = s_res.get("data", [])
                 if nodes:
                     mal_id = nodes[0]["node"]["id"]
                     item["malId"] = mal_id
                     save_item(user_id, item)
+                time.sleep(0.3)
             except Exception:
                 pass
 
         if not mal_id:
             skipped += 1
-            print(f"[MAL Push Skip] Skipping '{title}' — No MAL ID found.")
             continue
 
         st = item.get("status", "")
         prog = int(item.get("progress") or 0)
+        score = int(item.get("score") or 0)
 
         if mtype == "anime":
             mal_st = {
@@ -748,29 +824,44 @@ def push_to_mal(user_id, items, override_token=None):
             }.get(st, "reading")
             form = {"status": mal_st, "num_chapters_read": prog}
 
-        try:
-            url = f"https://api.myanimelist.net/v2/{mtype}/{mal_id}/my_list_status"
-            data_encoded = urllib.parse.urlencode(form).encode("utf-8")
-            req = urllib.request.Request(url, data=data_encoded, headers=headers, method="PUT")
-            try:
-                with urllib.request.urlopen(req, timeout=20):
-                    synced += 1
-            except urllib.error.HTTPError as put_err:
-                if put_err.code in (307, 404, 400):
-                    add_req = urllib.request.Request(url, data=data_encoded, headers=headers, method="POST")
-                    with urllib.request.urlopen(add_req, timeout=20):
-                        synced += 1
-                else:
-                    raise put_err
-        except Exception as e:
-            skipped += 1
-            # print(f"[MAL Push Notice] Skipped '{title}': {e}")
-            print(f"[MAL Push Notice] Skipped '{skipped}'")
+        if 1 <= score <= 10:
+            form["score"] = score
 
-    print(f"\n========================================")
-    print(f"  MAL Push Summary: Pushed {synced} | Skipped {skipped}")
-    print(f"========================================\n")
-    return synced
+        # Step 2: Check if MAL already has identical status, progress, and score
+        existing_remote = remote_mal_state.get((mtype, int(mal_id)))
+        if existing_remote:
+            rem_st, rem_prog, rem_score = existing_remote
+            if rem_st == mal_st and rem_prog == prog and (score == 0 or rem_score == score):
+                skipped += 1
+                continue
+
+        # Step 3: Send paced PATCH (with PUT fallback) to update MAL
+        url = f"https://api.myanimelist.net/v2/{mtype}/{int(mal_id)}/my_list_status"
+        data_encoded = urllib.parse.urlencode(form).encode("utf-8")
+        try:
+            req = urllib.request.Request(url, data=data_encoded, headers=form_headers, method="PATCH")
+            with urllib.request.urlopen(req, timeout=20):
+                synced += 1
+            time.sleep(0.35)
+        except urllib.error.HTTPError as patch_err:
+            if patch_err.code in (307, 405, 429):
+                time.sleep(0.8)
+                try:
+                    put_req = urllib.request.Request(url, data=data_encoded, headers=form_headers, method="PUT")
+                    with urllib.request.urlopen(put_req, timeout=20):
+                        synced += 1
+                except Exception as retry_err:
+                    failed += 1
+                    log_error("MAL_PUSH_ITEM", f"Failed syncing '{title}' (MAL ID {mal_id})", str(retry_err), user_id=user_id)
+            else:
+                failed += 1
+                log_error("MAL_PUSH_HTTP", f"HTTP {patch_err.code} syncing '{title}' (MAL ID {mal_id})", str(patch_err), user_id=user_id)
+        except Exception as e:
+            failed += 1
+            log_error("MAL_PUSH_ERR", f"Error syncing '{title}' (MAL ID {mal_id})", str(e), user_id=user_id)
+
+    return {"synced": synced, "skipped": skipped, "failed": failed}
+
 
 # ==============================================================================
 # SIMKL PULL & PUSH
@@ -799,7 +890,7 @@ def pull_from_simkl(user_id, override_token=None):
 
     for endpoint_type, key_name in [("anime", "anime"), ("movies", "movies"), ("shows", "shows")]:
         url = f"https://api.simkl.com/sync/all-items/{endpoint_type}?extended=full"
-        res = http_json_request(url, "GET", headers=headers)
+        res = http_json_request(url, "GET", headers=headers, user_id=user_id)
         entries = res.get(key_name) or []
 
         for entry in entries:
@@ -846,6 +937,7 @@ def pull_from_simkl(user_id, override_token=None):
                 "status": v_status,
                 "progress": watched_cnt,
                 "total": total_eps,
+                "score": int(entry.get("user_rating") or (match.get("score") if match else 0) or 0),
                 "genres": media_obj.get("genres") or (match.get("genres", []) if match else []),
                 "description": media_obj.get("overview") or (match.get("description", "") if match else ""),
                 "is_shared": bool(match.get("is_shared", False)) if match else False,
@@ -891,13 +983,13 @@ def push_to_simkl(user_id, items, override_token=None):
         "Plan to Watch": "plantowatch",
     }
 
-    movies_payload = []
-    shows_payload = []
-    anime_payload = []
+    movies_payload, shows_payload, anime_payload = [], [], []
+    skipped = 0
 
     for item in items:
         v_type = item.get("type", "anime")
         if v_type == "manga":
+            skipped += 1
             continue
         ids = {}
         if item.get("simklId"):
@@ -909,11 +1001,7 @@ def push_to_simkl(user_id, items, override_token=None):
         if item.get("malId"):
             ids["mal"] = int(item["malId"])
 
-        if v_type == "movie":
-            to_status = movie_status_map.get(item.get("status"), "plantowatch")
-        else:
-            to_status = simkl_status_map.get(item.get("status"), "watching")
-
+        to_status = movie_status_map.get(item.get("status"), "plantowatch") if v_type == "movie" else simkl_status_map.get(item.get("status"), "watching")
         obj = {"title": item.get("title"), "to": to_status}
         if ids:
             obj["ids"] = ids
@@ -925,8 +1013,9 @@ def push_to_simkl(user_id, items, override_token=None):
         else:
             shows_payload.append(obj)
 
-    if not movies_payload and not shows_payload and not anime_payload:
-        return 0
+    total_to_sync = len(movies_payload) + len(shows_payload) + len(anime_payload)
+    if total_to_sync == 0:
+        return {"synced": 0, "skipped": skipped, "failed": 0}
 
     try:
         http_json_request(
@@ -934,18 +1023,19 @@ def push_to_simkl(user_id, items, override_token=None):
             "POST",
             headers=headers,
             json_body={"movies": movies_payload, "shows": shows_payload, "anime": anime_payload},
+            user_id=user_id,
         )
+        return {"synced": total_to_sync, "skipped": skipped, "failed": 0}
     except Exception as e:
         if "403" in str(e):
             raise ValueError(
                 "Simkl returned 403 (Insufficient Scope). Click 'Unlink' on Simkl and '1-Click Connect Simkl' once to grant media:write permission!"
             ) from e
         raise
-    return len(movies_payload) + len(shows_payload) + len(anime_payload)
 
 
 # ==============================================================================
-# TRAKT.TV PULL & PUSH (FIXED WATCHLIST & HISTORY)
+# TRAKT.TV PULL & PUSH
 # ==============================================================================
 def _trakt_request_with_refresh(user_id, url, method="GET", token=None, client_id=None, json_body=None):
     headers = {
@@ -955,13 +1045,13 @@ def _trakt_request_with_refresh(user_id, url, method="GET", token=None, client_i
         "Content-Type": "application/json",
     }
     try:
-        return http_json_request(url, method, headers=headers, json_body=json_body)
+        return http_json_request(url, method, headers=headers, json_body=json_body, user_id=user_id)
     except Exception as e:
         if "401" in str(e):
             new_tok = refresh_trakt_token(user_id)
             if new_tok:
                 headers["Authorization"] = f"Bearer {new_tok}"
-                return http_json_request(url, method, headers=headers, json_body=json_body)
+                return http_json_request(url, method, headers=headers, json_body=json_body, user_id=user_id)
             raise ValueError(
                 "Trakt token is unauthorized or expired. Click 'Unlink' under Trakt and '1-Click Connect Trakt'."
             ) from e
@@ -982,7 +1072,7 @@ def refresh_trakt_token(user_id):
     if client_secret:
         payload["client_secret"] = client_secret
     try:
-        token_data = http_json_request("https://api.trakt.tv/oauth/token", "POST", json_body=payload)
+        token_data = http_json_request("https://api.trakt.tv/oauth/token", "POST", json_body=payload, user_id=user_id)
         new_acc = (token_data.get("access_token") or "").strip()
         if new_acc:
             to_save = {"trakt_access_token": new_acc}
@@ -991,7 +1081,7 @@ def refresh_trakt_token(user_id):
             update_user_settings(user_id, to_save)
             return new_acc
     except Exception as e:
-        print(f"[Trakt Token Refresh Failed] {e}")
+        log_error("TRAKT_REFRESH", "Token refresh failed", str(e), user_id=user_id)
     return None
 
 
@@ -1004,7 +1094,6 @@ def pull_from_trakt(user_id, override_token=None):
     existing_items = get_all_items(user_id)
     batch = []
 
-    # 1. Pull Watched Shows & Movies
     try:
         watched_shows = _trakt_request_with_refresh(user_id, "https://api.trakt.tv/sync/watched/shows?extended=full", "GET", token=token, client_id=client_id)
         for entry in watched_shows if isinstance(watched_shows, list) else []:
@@ -1018,9 +1107,7 @@ def pull_from_trakt(user_id, override_token=None):
             genres = [g.title() for g in (show.get("genres") or [])]
             v_type = "anime" if "Anime" in genres else ("kdrama" if country == "kr" else "tv")
 
-            eps_watched = 0
-            for s in entry.get("seasons") or []:
-                eps_watched += len(s.get("episodes") or [])
+            eps_watched = sum(len(s.get("episodes") or []) for s in (entry.get("seasons") or []))
             total_eps = int(show.get("aired_episodes") or 0)
             v_status = "Completed" if (total_eps > 0 and eps_watched >= total_eps) else "Watching"
 
@@ -1043,13 +1130,12 @@ def pull_from_trakt(user_id, override_token=None):
                 "is_shared": bool(match.get("is_shared", False)) if match else False,
             })
     except Exception as e:
-        print(f"[Trakt Pull Watched Shows Error] {e}")
+        log_error("TRAKT_PULL_WATCHED", "Failed pulling watched shows", str(e), user_id=user_id)
 
-    # 2. Pull Watchlist (Plan to Watch)
     try:
         watchlist = _trakt_request_with_refresh(user_id, "https://api.trakt.tv/sync/watchlist/all?extended=full", "GET", token=token, client_id=client_id)
         for entry in watchlist if isinstance(watchlist, list) else []:
-            mtype = entry.get("type") # 'show' or 'movie'
+            mtype = entry.get("type")
             media_obj = entry.get("show") or entry.get("movie") or {}
             ids = media_obj.get("ids") or {}
             trakt_id = ids.get("trakt")
@@ -1059,7 +1145,7 @@ def pull_from_trakt(user_id, override_token=None):
             v_type = "movie" if mtype == "movie" else "tv"
 
             match = next((i for i in existing_items if i.get("traktId") == trakt_id or i.get("title", "").lower() == title.lower()), None)
-            if not any(b["traktId"] == trakt_id for b in batch):
+            if not any(b.get("traktId") == trakt_id for b in batch):
                 batch.append({
                     **(match or {}),
                     "id": match["id"] if match else f"trakt-{v_type}-{trakt_id}",
@@ -1078,7 +1164,7 @@ def pull_from_trakt(user_id, override_token=None):
                     "is_shared": False,
                 })
     except Exception as e:
-        print(f"[Trakt Pull Watchlist Error] {e}")
+        log_error("TRAKT_PULL_WATCHLIST", "Failed pulling watchlist", str(e), user_id=user_id)
 
     save_items_batch(user_id, batch)
     deduplicate_user_vault(user_id)
@@ -1093,10 +1179,13 @@ def push_to_trakt(user_id, items, override_token=None):
 
     watchlist_movies, watchlist_shows = [], []
     history_movies, history_shows = [], []
+    skipped = 0
+    failed = 0
 
     for item in items:
         v_type = item.get("type", "tv")
         if v_type == "manga":
+            skipped += 1
             continue
         ids = {}
         if item.get("traktId"):
@@ -1112,15 +1201,11 @@ def push_to_trakt(user_id, items, override_token=None):
 
         st = item.get("status", "Watching")
         if st in ("Plan to Watch", "Plan to Read", "Watching", "On Hold"):
-            if v_type == "movie":
-                watchlist_movies.append(entry)
-            else:
-                watchlist_shows.append(entry)
+            (watchlist_movies if v_type == "movie" else watchlist_shows).append(entry)
         elif st == "Completed":
-            if v_type == "movie":
-                history_movies.append(entry)
-            else:
-                history_shows.append(entry)
+            (history_movies if v_type == "movie" else history_shows).append(entry)
+        else:
+            skipped += 1
 
     synced = 0
     if watchlist_movies or watchlist_shows:
@@ -1135,7 +1220,8 @@ def push_to_trakt(user_id, items, override_token=None):
             )
             synced += len(watchlist_movies) + len(watchlist_shows)
         except Exception as e:
-            print(f"[Trakt Push Watchlist Skip] {e}")
+            failed += len(watchlist_movies) + len(watchlist_shows)
+            log_error("TRAKT_PUSH_WATCHLIST", "Failed pushing Trakt watchlist", str(e), user_id=user_id)
 
     if history_movies or history_shows:
         try:
@@ -1149,13 +1235,14 @@ def push_to_trakt(user_id, items, override_token=None):
             )
             synced += len(history_movies) + len(history_shows)
         except Exception as e:
-            print(f"[Trakt Push History Skip] {e}")
+            failed += len(history_movies) + len(history_shows)
+            log_error("TRAKT_PUSH_HISTORY", "Failed pushing Trakt history", str(e), user_id=user_id)
 
-    return synced
+    return {"synced": synced, "skipped": skipped, "failed": failed}
 
 
 # ==============================================================================
-# CENTRAL CATALOG PREFETCHER
+# CENTRAL CATALOG PREFETCHER & METADATA SEARCH
 # ==============================================================================
 def prefetch_central_catalog(pages=3):
     query = """
@@ -1173,7 +1260,7 @@ def prefetch_central_catalog(pages=3):
     """
     preferred_genres = ["Action", "Adventure", "Fantasy", "Comedy", "Romance", "Sci-Fi", "Slice of Life", "Shounen", "Shoujo"]
     catalog_batch = []
-    
+
     jobs = [
         ("ANIME", "anime", ["TRENDING_DESC", "POPULARITY_DESC"], preferred_genres, pages),
         ("MANGA", "manga", ["TRENDING_DESC", "POPULARITY_DESC"], preferred_genres, pages),
@@ -1196,7 +1283,7 @@ def prefetch_central_catalog(pages=3):
                     alts = [t for t in [t_obj.get("romaji"), t_obj.get("native"), t_obj.get("english")] if t and t != primary]
                     next_air = m.get("nextAiringEpisode") or {}
                     genres = m.get("genres") or []
-                    
+
                     catalog_batch.append({
                         "catalog_key": f"anilist-{item_type}-{m['id']}",
                         "type": item_type,
@@ -1216,7 +1303,7 @@ def prefetch_central_catalog(pages=3):
                     })
                 time.sleep(0.8)
             except Exception as e:
-                print(f"[Catalog Prefetch Warning] {e}")
+                log_error("CATALOG_PREFETCH", f"Prefetch warning on {mtype} p.{page_num}", str(e))
                 break
 
     return upsert_catalog_items(catalog_batch)
@@ -1232,7 +1319,7 @@ def search_metadata(user_id, query_str, media_type):
         simkl_type = "movies" if media_type == "movie" else ("anime" if media_type == "anime" else "tv")
         try:
             url = f"https://api.simkl.com/search/{simkl_type}?q={q_enc}&extended=full&client_id={simkl_cid}"
-            data = http_json_request(url, "GET")
+            data = http_json_request(url, "GET", user_id=user_id)
             fresh = []
             for item in (data if isinstance(data, list) else [])[:8]:
                 ids = item.get("ids") or {}
@@ -1259,7 +1346,7 @@ def search_metadata(user_id, query_str, media_type):
     if media_type == "movie":
         try:
             url = f"https://itunes.apple.com/search?term={q_enc}&media=movie&limit=6"
-            data = http_json_request(url, "GET")
+            data = http_json_request(url, "GET", user_id=user_id)
             fresh = []
             for m in data.get("results", []):
                 thumb = (m.get("artworkUrl100") or "").replace("100x100bb", "400x600bb")
@@ -1280,7 +1367,7 @@ def search_metadata(user_id, query_str, media_type):
     else:
         try:
             url = f"https://api.tvmaze.com/search/shows?q={q_enc}"
-            data = http_json_request(url, "GET")
+            data = http_json_request(url, "GET", user_id=user_id)
             fresh = []
             for row in (data if isinstance(data, list) else [])[:8]:
                 show = row.get("show") or {}
@@ -1307,81 +1394,200 @@ def search_metadata(user_id, query_str, media_type):
 
     return results
 
+
 # ==============================================================================
-# RELEASE CALENDAR & SEQUEL ALERTS (PASTE AT THE VERY BOTTOM OF oauth_sync.py)
+# SMART RELEASE CALENDAR & SEQUEL REMINDER ENGINE (WITH VAULT VERIFICATION)
 # ==============================================================================
+def _build_external_urls(mtype, anilist_id=None, mal_id=None, title=""):
+    """Constructs direct online links to view the entry on AniList and MyAnimeList."""
+    media_path = "manga" if mtype == "manga" else "anime"
+    q_title = urllib.parse.quote(title or "")
+    anilist_url = f"https://anilist.co/{media_path}/{anilist_id}" if anilist_id else f"https://anilist.co/search/{media_path}?search={q_title}"
+    mal_url = f"https://myanimelist.net/{media_path}/{mal_id}" if mal_id else f"https://myanimelist.net/{media_path}.php?q={q_title}"
+    return anilist_url, mal_url
+
+
 def get_release_calendar_and_alerts(user_id):
     """
-    Builds the user's personalized Weekly Release Calendar (for Watching / Plan to Watch)
-    and Smart Sequel & Upcoming Release Notifications.
+    [DEV NOTE - Smart Sequel & Airing Reminder Engine]:
+    1. Builds a lookup of all Season/Series IDs currently in the user's vault.
+    2. Checks the user's dismissed/checked reminder states from SQLite.
+    3. If a show in the user's vault is currently airing (RELEASING), creates an
+       'Airing in Your List' reminder (with no +Add button since it's already in the vault).
+    4. If Season 1 has a Sequel (Season 2) that is RELEASING or NOT_YET_RELEASED:
+       - Checks if Season 2 is already in the user's vault!
+       - If Season 2 is NOT in the vault -> Offers '+ Add to List' (unless already marked 'checked'),
+         plus direct links to View on AniList & View on MyAnimeList.
+       - If Season 2 IS in the vault and airing -> Ensures an 'Airing Now' reminder is shown
+         without the '+ Add to List' button.
     """
     items = get_all_items(user_id)
+    reminder_states = get_user_reminder_states(user_id)
     now_ts = int(time.time())
     days_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Upcoming / TBA"]
     calendar_by_day = {d: [] for d in days_order}
     alerts = []
+    seen_alert_keys = set()
+
+    # Build fast lookup maps of everything currently in the user's vault
+    vault_by_anilist = {int(i["anilistId"]): i for i in items if i.get("anilistId")}
+    vault_by_mal = {int(i["malId"]): i for i in items if i.get("malId")}
+    vault_by_title = {_normalize_title(i["title"]): i for i in items if i.get("title")}
 
     for item in items:
         next_at = int(item.get("next_airing_at") or 0)
         next_ep = int(item.get("next_airing_ep") or 0)
         rel_st = item.get("release_status") or ""
         st = item.get("status") or ""
+        mtype = item.get("type") or "anime"
+        prog = int(item.get("progress") or 0)
 
-        # 1. Populate Weekly Release Calendar for active/planned shows
+        # 1. Populate Weekly Release Calendar & "Currently Airing in Your List" Reminders
         if st in ("Watching", "Reading", "Plan to Watch", "Plan to Read") and (next_at > 0 or rel_st in ("RELEASING", "NOT_YET_RELEASED")):
             day_key = item.get("airing_day") if item.get("airing_day") in calendar_by_day else "Upcoming / TBA"
             calendar_by_day[day_key].append({
                 "id": item["id"],
                 "title": item["title"],
-                "type": item["type"],
+                "type": mtype,
                 "thumbnail": item.get("thumbnail", ""),
                 "status": st,
-                "progress": item.get("progress", 0),
+                "progress": prog,
                 "total": item.get("total", 0),
-                "nextEp": next_ep or (int(item.get("progress") or 0) + 1),
+                "nextEp": next_ep or (prog + 1),
                 "airingAt": next_at,
                 "releaseStatus": rel_st,
                 "seasonYear": item.get("season_year") or "",
             })
 
-            # If airing within the next 7 days, add an episode release alert
-            if next_at > now_ts and (next_at - now_ts) <= 7 * 86400:
-                hours_left = max(1, int((next_at - now_ts) // 3600))
-                time_str = f"in {hours_left // 24}d {hours_left % 24}h" if hours_left >= 24 else f"in {hours_left}h"
-                alerts.append({
-                    "kind": "episode",
-                    "itemId": item["id"],
-                    "title": item["title"],
-                    "type": item["type"],
-                    "thumbnail": item.get("thumbnail", ""),
-                    "badge": f"Ep {next_ep} {time_str}",
-                    "message": f"Episode {next_ep} of '{item['title']}' airs {time_str} ({day_key}).",
-                    "airingAt": next_at,
-                })
+            # Surface "Airing Now in Your List" reminder if RELEASING or airing within 7 days
+            is_airing_soon = next_at > now_ts and (next_at - now_ts) <= 7 * 86400
+            if rel_st == "RELEASING" or is_airing_soon:
+                rem_key = f"airing-{item['id']}-ep{next_ep or (prog + 1)}"
+                if reminder_states.get(rem_key) != "dismissed" and rem_key not in seen_alert_keys:
+                    seen_alert_keys.add(rem_key)
+                    ani_url, mal_url = _build_external_urls(mtype, item.get("anilistId"), item.get("malId"), item["title"])
 
-        # 2. Check Smart Sequel Alerts
+                    if next_at > now_ts:
+                        hours_left = max(1, int((next_at - now_ts) // 3600))
+                        time_str = f"in {hours_left // 24}d {hours_left % 24}h" if hours_left >= 24 else f"in {hours_left}h"
+                        badge_txt = f"Airing • Ep {next_ep} {time_str}"
+                        msg_txt = f"Currently airing in your list ({st}) — Ep {next_ep} airs {time_str} ({day_key})."
+                    else:
+                        badge_txt = "Airing Now • In Your List"
+                        msg_txt = f"Currently airing in your list ({st} • Progress: {prog}/{item.get('total') or '?'})."
+
+                    # Highlight if the user is behind on aired episodes
+                    if next_ep > 1 and prog < (next_ep - 1):
+                        behind_cnt = (next_ep - 1) - prog
+                        msg_txt = f"▶️ {behind_cnt} aired ep(s) ready to watch! " + msg_txt
+
+                    alerts.append({
+                        "reminderKey": rem_key,
+                        "kind": "airing",
+                        "inList": True,
+                        "canAdd": False,
+                        "isChecked": reminder_states.get(rem_key) == "checked",
+                        "itemId": item["id"],
+                        "anilistId": item.get("anilistId"),
+                        "malId": item.get("malId"),
+                        "anilistUrl": ani_url,
+                        "malUrl": mal_url,
+                        "title": item["title"],
+                        "type": mtype,
+                        "thumbnail": item.get("thumbnail", ""),
+                        "badge": badge_txt,
+                        "message": msg_txt,
+                        "airingAt": next_at or (now_ts + 86400),
+                    })
+
+        # 2. Smart Sequel Detection (Checks if Season 2 is already in your vault!)
         if item.get("sequel_alert"):
             try:
                 seq = json.loads(item["sequel_alert"])
-                if seq and seq.get("title"):
+                if not seq or not seq.get("title"):
+                    continue
+
+                seq_ani_id = int(seq["anilistId"]) if seq.get("anilistId") else None
+                seq_mal_id = int(seq["malId"]) if seq.get("malId") else None
+                seq_norm_title = _normalize_title(seq["title"])
+                seq_status = seq.get("status") or "UPCOMING"
+                seq_next_at = int(seq.get("airingAt") or 0)
+                seq_next_ep = int(seq.get("nextEp") or 1)
+
+                # Check if Season 2 is ALREADY in the user's vault
+                existing_seq_item = (
+                    (vault_by_anilist.get(seq_ani_id) if seq_ani_id else None)
+                    or (vault_by_mal.get(seq_mal_id) if seq_mal_id else None)
+                    or vault_by_title.get(seq_norm_title)
+                )
+
+                ani_url, mal_url = _build_external_urls(mtype, seq_ani_id, seq_mal_id, seq["title"])
+
+                if existing_seq_item:
+                    # Season 2 IS already in the user's list!
+                    # Do NOT ask to add it; if it's currently airing and wasn't added above, show an Airing reminder.
+                    if seq_status == "RELEASING":
+                        rem_key = f"airing-{existing_seq_item['id']}-ep{seq_next_ep}"
+                        if reminder_states.get(rem_key) != "dismissed" and rem_key not in seen_alert_keys:
+                            seen_alert_keys.add(rem_key)
+                            alerts.append({
+                                "reminderKey": rem_key,
+                                "kind": "airing",
+                                "inList": True,
+                                "canAdd": False,
+                                "isChecked": reminder_states.get(rem_key) == "checked",
+                                "itemId": existing_seq_item["id"],
+                                "anilistId": seq_ani_id,
+                                "malId": seq_mal_id,
+                                "anilistUrl": ani_url,
+                                "malUrl": mal_url,
+                                "title": existing_seq_item["title"],
+                                "type": mtype,
+                                "thumbnail": existing_seq_item.get("thumbnail") or item.get("thumbnail", ""),
+                                "badge": "New Season Airing • In List",
+                                "message": f"Sequel to '{item['title']}' is currently airing in your list ({existing_seq_item.get('status')})!",
+                                "airingAt": seq_next_at or now_ts,
+                            })
+                else:
+                    # Season 2 is NOT in the user's vault yet!
+                    rem_key = f"sequel-{seq_ani_id or seq_mal_id or seq_norm_title}"
+                    rem_state = reminder_states.get(rem_key, "")
+                    if rem_state == "dismissed" or rem_key in seen_alert_keys:
+                        continue
+                    seen_alert_keys.add(rem_key)
+
+                    is_checked = (rem_state == "checked")
+                    status_label = "Airing Now" if seq_status == "RELEASING" else "Upcoming / Announced"
+                    if seq_next_at > now_ts:
+                        hours_left = max(1, int((seq_next_at - now_ts) // 3600))
+                        t_str = f"in {hours_left // 24}d {hours_left % 24}h" if hours_left >= 24 else f"in {hours_left}h"
+                        status_label += f" (Ep {seq_next_ep} {t_str})"
+
                     alerts.append({
+                        "reminderKey": rem_key,
                         "kind": "sequel",
+                        "inList": False,
+                        # Once checked, the '+ Add to List' button is removed!
+                        "canAdd": not is_checked,
+                        "isChecked": is_checked,
                         "itemId": item["id"],
                         "parentTitle": item["title"],
-                        "anilistId": seq.get("anilistId"),
-                        "malId": seq.get("malId"),
+                        "anilistId": seq_ani_id,
+                        "malId": seq_mal_id,
+                        "anilistUrl": ani_url,
+                        "malUrl": mal_url,
                         "title": seq["title"],
-                        "type": item["type"],
+                        "type": mtype,
                         "thumbnail": item.get("thumbnail", ""),
-                        "badge": "New Season / Sequel",
-                        "message": f"Sequel to '{item['title']}' ({seq['title']}) is {seq.get('status', 'UPCOMING').replace('_', ' ').title()}!",
-                        "airingAt": int(seq.get("airingAt") or 0),
+                        "badge": f"New Season • { 'Airing Now' if seq_status == 'RELEASING' else 'Upcoming' }",
+                        "message": f"New season for '{item['title']}' is {status_label}! Not in your list yet.",
+                        "airingAt": seq_next_at or 9999999999,
                     })
-            except Exception:
-                pass
+            except Exception as e:
+                log_error("SEQUEL_ALERT_PARSE", f"Could not parse sequel_alert for {item.get('id')}", str(e), user_id=user_id)
 
     alerts.sort(key=lambda x: (0 if x["kind"] == "sequel" else 1, x.get("airingAt") or 9999999999))
     return {
         "calendar": calendar_by_day,
-        "alerts": alerts[:25],
+        "alerts": alerts[:35],
     }

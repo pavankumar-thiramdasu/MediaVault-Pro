@@ -1,5 +1,11 @@
 // ============================================================================
-// MediaVault Pro — Core UI, Multi-User, Calendar, Genres, Tags & Storage (app-core.js)
+// MediaVault Pro v5.1 — Core UI, Auth, Filters, Scores/Notes & Admin (app-core.js)
+// ============================================================================
+// [DEV NOTE - How This File Maps to React]:
+// In Vanilla JS, we hold application state in top-level variables (e.g., mediaItems,
+// currentType, currentStatusFilter) and call renderApp() when they change.
+// When you later upgrade to React, these variables become `useState(...)` hooks,
+// and renderApp() happens automatically whenever you call a state setter!
 // ============================================================================
 
 let isSidebarExpanded = false;
@@ -57,6 +63,8 @@ function getStatusesForType(type) {
     return type === 'manga' ? MANGA_STATUSES : WATCH_STATUSES;
 }
 
+// [DEV NOTE - Application State]:
+// In React, each of these will become: const [currentType, setCurrentType] = useState('anime');
 let currentType = 'anime';
 let currentViewMode = 'grid';
 let currentGroupBy = 'status';
@@ -67,13 +75,11 @@ let genreMatchMode = 'ALL'; // 'ALL' (AND) or 'ANY' (OR)
 let searchQuery = '';
 let searchDebounceTimer = null;
 const progressSaveTimers = {};
-const anilistDetailsCache = new Map();
 let mediaItems = [];
 let db = null;
 let usePythonSQLite = false;
 let activeDetailItem = null;
-let globalNotifications = [];
-let globalCalendarData = {};
+let activeNotifTab = 'all'; // 'all' | 'reminders' | 'system'
 
 // Multi-User & OAuth State
 let currentUser = null;
@@ -92,6 +98,16 @@ function setSessionToken(token) {
 }
 
 async function apiFetch(url, options = {}) {
+    // Normalize reminder action 'dismiss' -> 'dismissed' for backend compatibility
+    if (url === '/api/reminders/action' && options.body) {
+        try {
+            const parsed = JSON.parse(options.body);
+            if (parsed.action === 'dismiss') {
+                parsed.action = 'dismissed';
+                options.body = JSON.stringify(parsed);
+            }
+        } catch (e) {}
+    }
     const headers = {
         'X-Requested-With': 'MediaVault',
         'X-Session-Token': getSessionToken(),
@@ -136,16 +152,33 @@ function escapeJsString(str) {
     return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"');
 }
 
+// --- ALWAYS-VISIBLE TOASTS + LIVE MODAL SYNC STATUS BAR ---
 function showToast(message, type = 'info') {
     const container = document.getElementById('toast-container');
-    if (!container) return;
-    const toast = document.createElement('div');
-    const bg = type === 'success' ? 'bg-emerald-600' : (type === 'error' ? 'bg-red-600' : 'bg-indigo-600');
-    toast.className = `px-4 py-3 rounded-xl shadow-xl text-xs font-semibold !text-white transition-all transform translate-y-2 opacity-0 ${bg}`;
-    toast.innerHTML = escapeHtml(message);
-    container.appendChild(toast);
-    requestAnimationFrame(() => toast.classList.remove('translate-y-2', 'opacity-0'));
-    setTimeout(() => { toast.classList.add('opacity-0', 'translate-y-2'); setTimeout(() => toast.remove(), 300); }, 3500);
+    if (container) {
+        const toast = document.createElement('div');
+        const bg = type === 'success' ? 'bg-emerald-600 border-emerald-400/50' : (type === 'error' ? 'bg-red-600 border-red-400/50' : 'bg-indigo-600 border-indigo-400/50');
+        toast.className = `px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold !text-white transition-all transform translate-y-2 opacity-0 ${bg}`;
+        toast.innerHTML = escapeHtml(message);
+        container.appendChild(toast);
+        requestAnimationFrame(() => toast.classList.remove('translate-y-2', 'opacity-0'));
+        setTimeout(() => { toast.classList.add('opacity-0', 'translate-y-2'); setTimeout(() => toast.remove(), 300); }, 4000);
+    }
+
+    // Also update the inline Live Status Bar inside the OAuth/Sync Modal if it is open!
+    const syncBanner = document.getElementById('sync-modal-live-status');
+    const syncBannerText = document.getElementById('sync-modal-live-status-text');
+    if (syncBanner && syncBannerText) {
+        syncBanner.classList.remove('hidden', 'bg-indigo-500/15', 'border-indigo-500/30', 'text-indigo-300', 'bg-emerald-500/15', 'border-emerald-500/30', 'text-emerald-300', 'bg-red-500/15', 'border-red-500/30', 'text-red-300');
+        if (type === 'success') {
+            syncBanner.classList.add('bg-emerald-500/15', 'border-emerald-500/30', 'text-emerald-300');
+        } else if (type === 'error') {
+            syncBanner.classList.add('bg-red-500/15', 'border-red-500/30', 'text-red-300');
+        } else {
+            syncBanner.classList.add('bg-indigo-500/15', 'border-indigo-500/30', 'text-indigo-300');
+        }
+        syncBannerText.innerText = message;
+    }
 }
 
 function copyToClipboard(text) {
@@ -157,6 +190,68 @@ function copyToClipboard(text) {
     document.execCommand('copy');
     document.body.removeChild(el);
     showToast('Copied to clipboard!', 'success');
+}
+
+// --- SEPARATE TOP-BAR NOTIFICATION BADGES & TAB SWITCHER ---
+function refreshSeparateBadgeCounts() {
+    const remBadge = document.getElementById('reminder-badge-count');
+    const sysBadge = document.getElementById('notif-badge-count');
+    const remCount = (typeof globalReleaseAlerts !== 'undefined' && Array.isArray(globalReleaseAlerts)) ? globalReleaseAlerts.length : 0;
+    const sysCount = (typeof appSystemNotifications !== 'undefined' && Array.isArray(appSystemNotifications)) ? appSystemNotifications.length : 0;
+
+    if (remBadge) {
+        if (remCount > 0) {
+            remBadge.innerText = remCount;
+            remBadge.classList.remove('hidden');
+        } else {
+            remBadge.classList.add('hidden');
+        }
+    }
+    if (sysBadge) {
+        if (sysCount > 0) {
+            sysBadge.innerText = sysCount;
+            sysBadge.classList.remove('hidden');
+        } else {
+            sysBadge.classList.add('hidden');
+        }
+    }
+}
+
+function openNotificationsModalView(tabMode = 'all') {
+    activeNotifTab = tabMode;
+    if (typeof openNotificationsModal === 'function') {
+        openNotificationsModal();
+    }
+    switchNotificationsTab(tabMode);
+    refreshSeparateBadgeCounts();
+}
+
+function switchNotificationsTab(tabMode) {
+    activeNotifTab = tabMode;
+    const remSec = document.getElementById('reminders-section-wrapper');
+    const sysSec = document.getElementById('system-notifs-section-wrapper');
+    const btnAll = document.getElementById('notif-tab-all');
+    const btnRem = document.getElementById('notif-tab-reminders');
+    const btnSys = document.getElementById('notif-tab-system');
+
+    if (remSec && sysSec) {
+        remSec.classList.toggle('hidden', tabMode === 'system');
+        sysSec.classList.toggle('hidden', tabMode === 'reminders');
+    }
+
+    const activeCls = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 !text-white shadow';
+    const inactiveCls = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-slate-400 hover:text-white border border-slate-800';
+    if (btnAll) btnAll.className = tabMode === 'all' ? activeCls : inactiveCls;
+    if (btnRem) btnRem.className = tabMode === 'reminders' ? activeCls : inactiveCls;
+    if (btnSys) btnSys.className = tabMode === 'system' ? activeCls : inactiveCls;
+}
+
+// Keep compatibility with callers expecting fetchCalendarAndNotifications
+async function fetchCalendarAndNotifications() {
+    if (typeof fetchAppNotificationsAndReminders === 'function') {
+        await fetchAppNotificationsAndReminders();
+        refreshSeparateBadgeCounts();
+    }
 }
 
 // --- MULTI-USER AUTHENTICATION & LOCKING ---
@@ -204,6 +299,9 @@ async function handleLoginSubmit(e) {
         userSettingsCache = data.settings || {};
         sharedUsersCache = data.shared_users || [];
         serverOAuthConfigCache = data.server_oauth_config || {};
+        if (typeof appSystemNotifications !== 'undefined') {
+            appSystemNotifications = data.notifications || [];
+        }
         currentVaultOwner = 'me';
         document.getElementById('login-password').value = '';
         hideLockOverlay();
@@ -211,7 +309,7 @@ async function handleLoginSubmit(e) {
         await loadItems();
         renderApp();
         if (typeof refreshOAuthStatusBadges === 'function') refreshOAuthStatusBadges();
-        fetchCalendarAndNotifications();
+        await fetchCalendarAndNotifications();
         showToast(`Unlocked ${currentUser.username}'s Vault!`, 'success');
     } catch (err) {
         errEl.innerText = 'Network error connecting to server';
@@ -227,6 +325,9 @@ async function lockVaultSession() {
     currentUser = null;
     userSettingsCache = {};
     mediaItems = [];
+    if (typeof appSystemNotifications !== 'undefined') appSystemNotifications = [];
+    if (typeof globalReleaseAlerts !== 'undefined') globalReleaseAlerts = [];
+    refreshSeparateBadgeCounts();
     closeUsersModal();
     closeSidebarOnMobile();
     renderApp();
@@ -266,114 +367,7 @@ async function switchVaultOwner(ownerId) {
     renderApp();
 }
 
-// --- CALENDAR & NOTIFICATIONS ---
-async function fetchCalendarAndNotifications() {
-    if (!usePythonSQLite || !currentUser) return;
-    try {
-        const res = await apiFetch('/api/calendar', { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = await res.json();
-        globalCalendarData = data.calendar || {};
-        globalNotifications = data.alerts || [];
-        updateNotificationBadgeCount();
-    } catch (e) {}
-}
-
-function updateNotificationBadgeCount() {
-    const badge = document.getElementById('notif-badge-count');
-    if (!badge) return;
-    if (globalNotifications.length > 0) {
-        badge.innerText = globalNotifications.length;
-        badge.classList.remove('hidden');
-    } else {
-        badge.classList.add('hidden');
-    }
-}
-
-// function openNotificationsModal() {
-//     const box = document.getElementById('notifications-list');
-//     document.getElementById('notifications-modal').classList.remove('hidden');
-//     if (!box) return;
-
-//     if (globalNotifications.length === 0) {
-//         box.innerHTML = `<p class="text-xs text-slate-500 py-6 text-center">No upcoming episode releases or sequel alerts right now.</p>`;
-//         return;
-//     }
-
-//     box.innerHTML = globalNotifications.map(n => `
-//         <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex items-center gap-3.5">
-//             <img src="${escapeHtml(n.thumbnail || 'https://placehold.co/100x150')}" class="w-12 h-16 object-cover rounded border border-slate-800 shrink-0">
-//             <div class="flex-1 min-w-0">
-//                 <div class="flex items-center gap-2 mb-0.5">
-//                     <span class="px-2 py-0.5 text-[9px] font-bold uppercase rounded ${n.kind === 'sequel' ? 'bg-purple-600/20 text-purple-300 border border-purple-500/40' : 'bg-sky-600/20 text-sky-300 border border-sky-500/40'}">${escapeHtml(n.badge)}</span>
-//                     <span class="text-[10px] text-slate-400 capitalize">${escapeHtml(n.type)}</span>
-//                 </div>
-//                 <h4 class="text-xs font-bold text-white truncate">${escapeHtml(n.title)}</h4>
-//                 <p class="text-[11px] text-slate-300 mt-0.5">${escapeHtml(n.message)}</p>
-//             </div>
-//             ${n.kind === 'sequel' && n.anilistId ? `
-//                 <button onclick="importSequelFromNotification(${n.anilistId}, '${escapeJsString(n.title)}', '${escapeJsString(n.type)}')" class="px-3 py-1.5 bg-indigo-600 !text-white rounded-lg text-xs font-semibold shrink-0">
-//                     + Add Season
-//                 </button>
-//             ` : ''}
-//         </div>
-//     `).join('');
-//     lucide.createIcons();
-// }
-
-
-function openNotificationsModal() {
-    const box = document.getElementById('notifications-list');
-    document.getElementById('notifications-modal').classList.remove('hidden');
-    if (!box) return;
-
-    if (globalNotifications.length === 0) {
-        box.innerHTML = `<p class="text-xs text-slate-500 py-6 text-center">No notifications or sync events recorded.</p>`;
-        return;
-    }
-
-    box.innerHTML = globalNotifications.map(n => `
-        <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex items-center justify-between gap-3.5">
-            <div class="flex items-center gap-3.5 min-w-0 flex-1">
-                ${n.thumbnail ? `<img src="${escapeHtml(n.thumbnail)}" class="w-10 h-14 object-cover rounded border border-slate-800 shrink-0">` : ''}
-                <div class="min-w-0 flex-1">
-                    <div class="flex items-center gap-2 mb-0.5">
-                        <span class="px-2 py-0.5 text-[9px] font-bold uppercase rounded bg-indigo-600/20 text-indigo-300 border border-indigo-500/40">${escapeHtml(n.badge || 'INFO')}</span>
-                        <span class="text-[10px] text-slate-500">${escapeHtml(n.timestamp || '')}</span>
-                    </div>
-                    <h4 class="text-xs font-bold text-white truncate">${escapeHtml(n.title)}</h4>
-                    <p class="text-[11px] text-slate-300 mt-0.5">${escapeHtml(n.message)}</p>
-                </div>
-            </div>
-            <button onclick="removeNotification('${n.id}')" class="text-slate-500 hover:text-red-400 p-1.5 rounded-lg hover:bg-slate-900 shrink-0" title="Delete notification">
-                <i data-lucide="x" class="w-4 h-4"></i>
-            </button>
-        </div>
-    `).join('');
-    lucide.createIcons();
-}
-
-
-function closeNotificationsModal() { document.getElementById('notifications-modal').classList.add('hidden'); }
-
-async function importSequelFromNotification(anilistId, title, mtype) {
-    closeNotificationsModal();
-    const item = {
-        id: `anilist-${anilistId}`,
-        type: mtype || 'anime',
-        anilistId: parseInt(anilistId),
-        title: title,
-        status: 'Plan to Watch',
-        progress: 0,
-        total: 0,
-        is_shared: false
-    };
-    await saveItemToDB(item);
-    await loadItems();
-    renderApp();
-    showToast(`Added "${title}" to your Plan to Watch list!`, 'success');
-}
-
+// --- WEEKLY RELEASE CALENDAR MODAL ---
 function openCalendarModal() {
     const box = document.getElementById('calendar-days-container');
     document.getElementById('calendar-modal').classList.remove('hidden');
@@ -381,7 +375,7 @@ function openCalendarModal() {
 
     const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Upcoming / TBA"];
     box.innerHTML = days.map(d => {
-        const list = globalCalendarData[d] || [];
+        const list = (typeof globalCalendarData !== 'undefined' && globalCalendarData[d]) ? globalCalendarData[d] : [];
         return `
             <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
                 <div class="flex items-center justify-between border-b border-slate-800 pb-2">
@@ -485,6 +479,7 @@ async function runVaultDeduplication() {
         if (res.ok && data.success) {
             await loadItems();
             renderApp();
+            await fetchCalendarAndNotifications();
             showToast(`Deduplicated Vault! Merged ${data.merged} duplicate entries.`, 'success');
         }
     } catch (e) {
@@ -492,7 +487,7 @@ async function runVaultDeduplication() {
     }
 }
 
-// --- USERS, SHARING & ADMIN MODAL ---
+// --- USERS, SHARING, SECURITY AUDIT & REDACTED ERROR LOGS MODAL ---
 async function openUsersModal() {
     if (!usePythonSQLite) {
         showToast('Run python app.py to use Multi-User & List Sharing!', 'error');
@@ -504,6 +499,18 @@ async function openUsersModal() {
 
 function closeUsersModal() {
     document.getElementById('users-modal').classList.add('hidden');
+}
+
+async function clearAdminErrorLogs() {
+    const res = await apiFetch('/api/admin/error-logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'clear' })
+    });
+    if (res.ok) {
+        await refreshUsersModalData();
+        showToast('Cleared redacted error logs!', 'success');
+    }
 }
 
 async function refreshUsersModalData() {
@@ -539,6 +546,7 @@ async function refreshUsersModalData() {
         const adminSec = document.getElementById('admin-management-section');
         const adminList = document.getElementById('admin-users-list');
         const secLogsBox = document.getElementById('admin-security-logs-list');
+        const errLogsBox = document.getElementById('admin-error-logs-list');
 
         if (currentUser.role === 'admin' && data.all_users) {
             adminSec.classList.remove('hidden');
@@ -580,6 +588,19 @@ async function refreshUsersModalData() {
                         <span class="text-slate-500 text-[10px]">${escapeHtml(l.timestamp.replace('T', ' ').substring(0, 19))}</span>
                     </div>
                 `).join('') || '<p class="text-xs text-slate-500">No security logs recorded yet.</p>';
+            }
+
+            if (errLogsBox) {
+                const errLogs = data.error_logs || [];
+                errLogsBox.innerHTML = errLogs.slice(0, 15).map(e => `
+                    <div class="bg-slate-900 px-3 py-2 rounded-lg border border-red-900/30 text-[11px] space-y-1 font-mono">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-rose-400 font-bold">[${escapeHtml(e.source)}] ${escapeHtml(e.message)}</span>
+                            <span class="text-slate-500 text-[10px] shrink-0">${escapeHtml((e.timestamp || '').replace('T', ' ').substring(0, 19))}</span>
+                        </div>
+                        ${e.details ? `<p class="text-[10px] text-slate-400 break-all">${escapeHtml(e.details)}</p>` : ''}
+                    </div>
+                `).join('') || '<p class="text-xs text-emerald-400/80">✓ Zero application or sync errors logged.</p>';
             }
         } else {
             adminSec.classList.add('hidden');
@@ -717,7 +738,7 @@ async function checkPythonBackend() {
         if (res.ok) {
             const data = await res.json();
             usePythonSQLite = true;
-            if (badge) badge.innerText = 'SQLite Connected';
+            if (badge) badge.innerText = 'SQLite v5.1';
             if (!data.authenticated) {
                 showLockOverlay();
                 return true;
@@ -726,9 +747,12 @@ async function checkPythonBackend() {
             userSettingsCache = data.settings || {};
             sharedUsersCache = data.shared_users || [];
             serverOAuthConfigCache = data.server_oauth_config || {};
+            if (typeof appSystemNotifications !== 'undefined') {
+                appSystemNotifications = data.notifications || [];
+            }
             hideLockOverlay();
             updateUserUIHeader();
-            fetchCalendarAndNotifications();
+            await fetchCalendarAndNotifications();
             return true;
         }
     } catch (e) {
@@ -815,9 +839,12 @@ async function syncToSQLite() {
     await loadItems();
     renderApp();
     showToast(`Synced ${mediaItems.length} items to SQLite DB!`, 'success');
+    if (typeof pushPersistentNotification === 'function') {
+        pushPersistentNotification('Vault Saved to SQLite', `Backed up ${mediaItems.length} items to local SQLite database.`, 'DB');
+    }
 }
 
-// --- LIBRARY TYPE SWITCHER, SMART TAGS & MULTI-GENRE FILTER BAR ---
+// --- LIBRARY TYPE SWITCHER, SMART TAGS (INCLUDING UP NEXT) & MULTI-GENRE FILTER BAR ---
 function switchType(type) {
     currentType = type;
     currentStatusFilter = 'ALL';
@@ -861,10 +888,22 @@ function renderStatusTabs() {
     }).join('');
 }
 
+function isItemUpNextOrBehind(item) {
+    const prog = int(item.progress || 0);
+    const tot = int(item.total || 0);
+    const nextEp = int(item.next_airing_ep || 0);
+    if (!['Watching', 'Reading'].includes(item.status)) return false;
+    // If airing and at least 1 aired episode is ahead of user's progress
+    if (nextEp > 1 && prog < (nextEp - 1)) return true;
+    // Or if total is known and user has started but not finished
+    if (tot > 0 && prog > 0 && prog < tot) return true;
+    return false;
+}
+
 function renderTagFilterPills() {
     const container = document.getElementById('tag-filters-container');
     if (!container) return;
-    const baseTags = ['ALL', '🔥 Airing', '⏳ Almost Done', '🍿 Binge', '⭐ Favorite'];
+    const baseTags = ['ALL', '▶️ Up Next', '🔥 Airing', '⏳ Almost Done', '🍿 Binge', '⭐ Favorite'];
     const extraTags = new Set();
     mediaItems.filter(i => i.type === currentType).forEach(i => {
         (i.custom_tags || []).forEach(t => {
@@ -947,11 +986,8 @@ function renderGenreFilterBar() {
 }
 
 function toggleGenreSelection(genre) {
-    if (selectedGenres.has(genre)) {
-        selectedGenres.delete(genre);
-    } else {
-        selectedGenres.add(genre);
-    }
+    if (selectedGenres.has(genre)) selectedGenres.delete(genre);
+    else selectedGenres.add(genre);
     renderGenreFilterBar();
     renderApp();
 }
@@ -998,7 +1034,8 @@ function getFilteredItems() {
             const tags = i.custom_tags || [];
             const prog = int(i.progress || 0);
             const tot = int(i.total || 0);
-            if (currentTagFilter === '🔥 Airing' && i.release_status !== 'RELEASING') return false;
+            if (currentTagFilter === '▶️ Up Next' && !isItemUpNextOrBehind(i)) return false;
+            else if (currentTagFilter === '🔥 Airing' && i.release_status !== 'RELEASING') return false;
             else if (currentTagFilter === '⏳ Almost Done' && !(tot > 0 && prog >= tot - 2 && prog < tot)) return false;
             else if (currentTagFilter === '🍿 Binge' && !tags.includes('Binge')) return false;
             else if (currentTagFilter === '⭐ Favorite' && !tags.includes('Favorite')) return false;
@@ -1008,24 +1045,22 @@ function getFilteredItems() {
             }
         }
 
-        // Multi-Genre Filter Check (supports Match ALL or Match ANY)
         if (selectedGenres.size > 0) {
             const itemGenresLower = getItemGenresAndThemes(i).map(g => g.toLowerCase());
             const selArr = Array.from(selectedGenres).map(g => g.toLowerCase());
             if (genreMatchMode === 'ALL') {
-                const matchesAll = selArr.every(sg => itemGenresLower.includes(sg));
-                if (!matchesAll) return false;
+                if (!selArr.every(sg => itemGenresLower.includes(sg))) return false;
             } else {
-                const matchesAny = selArr.some(sg => itemGenresLower.includes(sg));
-                if (!matchesAny) return false;
+                if (!selArr.some(sg => itemGenresLower.includes(sg))) return false;
             }
         }
 
         if (searchQuery) {
             const matchTitle = i.title?.toLowerCase().includes(searchQuery);
             const matchAlt = i.altTitles?.toLowerCase().includes(searchQuery);
+            const matchNotes = i.notes?.toLowerCase().includes(searchQuery);
             const matchGenre = getItemGenresAndThemes(i).some(g => g.toLowerCase().includes(searchQuery));
-            if (!matchTitle && !matchAlt && !matchGenre) return false;
+            if (!matchTitle && !matchAlt && !matchNotes && !matchGenre) return false;
         }
         return true;
     });
@@ -1080,6 +1115,7 @@ function createGridCard(item) {
     const isShared = !!item.is_shared;
     const prog = int(item.progress);
     const tot = int(item.total);
+    const score = int(item.score);
     const pct = tot > 0 ? Math.min(100, Math.round((prog / tot) * 100)) : 0;
 
     card.className = 'group bg-slate-900 border border-slate-800 hover:border-indigo-500 rounded-xl sm:rounded-2xl overflow-hidden shadow flex flex-col cursor-pointer transition-all relative';
@@ -1087,7 +1123,8 @@ function createGridCard(item) {
     card.innerHTML = `
         <div class="relative aspect-[2/3] w-full bg-slate-950 overflow-hidden">
             <img src="${safeThumb}" loading="lazy" class="w-full h-full object-cover group-hover:scale-105 transition-transform" onerror="this.src='https://placehold.co/300x450/1e293b/94a3b8?text=No+Cover'">
-            <span class="absolute top-1 right-1 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-bold uppercase rounded bg-slate-950/80 text-slate-200 border border-slate-800">${escapeHtml(item.status)}</span>
+            <span class="absolute top-1 right-1 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-bold uppercase rounded bg-slate-950/85 text-slate-200 border border-slate-800">${escapeHtml(item.status)}</span>
+            ${score > 0 ? `<span class="absolute bottom-2 right-1 px-1.5 py-0.5 text-[9px] font-bold rounded bg-amber-500/90 !text-slate-950 shadow">★ ${score}</span>` : ''}
             ${!readOnly ? `
                 <button onclick="toggleItemShare('${safeIdJs}')" title="${isShared ? 'Shared' : 'Private'}"
                         class="no-click absolute top-1 left-1 p-1 rounded-md border ${isShared ? 'bg-purple-600/90 !text-white border-purple-400' : 'bg-slate-950/80 text-slate-400 border-slate-800 hover:text-white'}">
@@ -1101,7 +1138,7 @@ function createGridCard(item) {
         <div class="p-1.5 sm:p-2.5 flex-1 flex flex-col justify-between space-y-1">
             <div>
                 <h3 class="font-bold text-[10px] sm:text-sm text-slate-100 line-clamp-1">${escapeHtml(item.title)}</h3>
-                ${item.altTitles ? `<p class="text-[8px] sm:text-xs text-slate-400 font-mono line-clamp-1">${escapeHtml(item.altTitles)}</p>` : ''}
+                ${item.notes ? `<p class="text-[9px] text-amber-400/90 line-clamp-1">📝 ${escapeHtml(item.notes)}</p>` : (item.altTitles ? `<p class="text-[8px] sm:text-xs text-slate-400 font-mono line-clamp-1">${escapeHtml(item.altTitles)}</p>` : '')}
             </div>
             <div class="flex items-center justify-between no-click pt-1 border-t border-slate-800">
                 ${readOnly ? `
@@ -1127,6 +1164,7 @@ function createListItem(item) {
     const safeThumb = escapeHtml(item.thumbnail || 'https://placehold.co/100x150/1e293b/94a3b8?text=No+Cover');
     const readOnly = isReadOnlyVault();
     const isShared = !!item.is_shared;
+    const score = int(item.score);
 
     row.className = 'group bg-slate-900 border border-slate-800 hover:border-indigo-500 rounded-xl p-3 flex items-center justify-between gap-4 cursor-pointer';
     row.onclick = (e) => { if (!e.target.closest('.no-click')) openDetailModal(item.id); };
@@ -1134,8 +1172,11 @@ function createListItem(item) {
         <div class="flex items-center space-x-3 flex-1 min-w-0">
             <img src="${safeThumb}" loading="lazy" class="w-12 h-16 object-cover rounded border border-slate-800 shrink-0">
             <div class="min-w-0 flex-1">
-                <h3 class="font-bold text-sm text-slate-200 truncate">${escapeHtml(item.title)}</h3>
-                <p class="text-xs text-slate-400 font-mono truncate">${escapeHtml(item.altTitles || '')}</p>
+                <div class="flex items-center gap-2">
+                    <h3 class="font-bold text-sm text-slate-200 truncate">${escapeHtml(item.title)}</h3>
+                    ${score > 0 ? `<span class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">★ ${score}</span>` : ''}
+                </div>
+                <p class="text-xs text-slate-400 font-mono truncate">${escapeHtml(item.notes ? `📝 ${item.notes}` : (item.altTitles || ''))}</p>
             </div>
         </div>
         <div class="flex items-center space-x-2 no-click">
@@ -1232,6 +1273,26 @@ async function openDetailModal(id) {
         altC.classList.add('hidden');
     }
 
+    const scoreBadge = document.getElementById('detail-score-badge');
+    if (scoreBadge) {
+        if (int(item.score) > 0) {
+            scoreBadge.innerText = `★ ${item.score} / 10`;
+            scoreBadge.classList.remove('hidden');
+        } else {
+            scoreBadge.classList.add('hidden');
+        }
+    }
+
+    const notesBox = document.getElementById('detail-notes-box');
+    if (notesBox) {
+        if (item.notes && item.notes.trim()) {
+            notesBox.innerText = `📝 Personal Note: ${item.notes}`;
+            notesBox.classList.remove('hidden');
+        } else {
+            notesBox.classList.add('hidden');
+        }
+    }
+
     document.getElementById('copy-title-btn').onclick = () => copyToClipboard(item.title);
     document.getElementById('detail-description').innerText = item.description || 'No description available.';
     document.getElementById('detail-type-badge').innerText = item.type;
@@ -1285,7 +1346,6 @@ async function openDetailModal(id) {
     switchDetailTab('overview');
     document.getElementById('detail-modal').classList.remove('hidden');
     lucide.createIcons();
-    if (item.anilistId && typeof fetchAniListDetails === 'function') fetchAniListDetails(item.anilistId);
 }
 
 function closeDetailModal() { document.getElementById('detail-modal').classList.add('hidden'); activeDetailItem = null; }
@@ -1332,6 +1392,8 @@ function openEditModal(id = null) {
             document.getElementById('edit-thumbnail').value = item.thumbnail || '';
             document.getElementById('edit-progress').value = item.progress || 0;
             document.getElementById('edit-total').value = item.total || 0;
+            if (document.getElementById('edit-score')) document.getElementById('edit-score').value = item.score || 0;
+            if (document.getElementById('edit-notes')) document.getElementById('edit-notes').value = item.notes || '';
             document.getElementById('edit-genres').value = (item.genres || []).join(', ');
             document.getElementById('edit-tags').value = (item.custom_tags || []).join(', ');
             document.getElementById('edit-links').value = item.links || '';
@@ -1343,6 +1405,8 @@ function openEditModal(id = null) {
         document.getElementById('edit-id').value = 'item-' + Date.now();
         document.getElementById('edit-type').value = currentType;
         populateEditStatusOptions(currentType);
+        if (document.getElementById('edit-score')) document.getElementById('edit-score').value = 0;
+        if (document.getElementById('edit-notes')) document.getElementById('edit-notes').value = '';
         document.getElementById('edit-is-shared').checked = false;
     }
     document.getElementById('edit-modal').classList.remove('hidden');
@@ -1351,7 +1415,9 @@ function closeEditModal() { document.getElementById('edit-modal').classList.add(
 
 async function handleSaveItem(e) {
     e.preventDefault();
+    const existing = mediaItems.find(i => i.id === document.getElementById('edit-id').value) || {};
     const item = {
+        ...existing,
         id: document.getElementById('edit-id').value,
         type: document.getElementById('edit-type').value,
         anilistId: document.getElementById('edit-anilist-id').value ? parseInt(document.getElementById('edit-anilist-id').value) : null,
@@ -1366,6 +1432,8 @@ async function handleSaveItem(e) {
         status: document.getElementById('edit-status').value,
         progress: parseInt(document.getElementById('edit-progress').value) || 0,
         total: parseInt(document.getElementById('edit-total').value) || 0,
+        score: document.getElementById('edit-score') ? (parseInt(document.getElementById('edit-score').value) || 0) : 0,
+        notes: document.getElementById('edit-notes') ? document.getElementById('edit-notes').value.trim() : '',
         genres: document.getElementById('edit-genres').value.split(',').map(g => g.trim()).filter(Boolean),
         custom_tags: document.getElementById('edit-tags').value.split(',').map(t => t.trim()).filter(Boolean),
         links: document.getElementById('edit-links').value.trim(),
@@ -1396,6 +1464,7 @@ function exportExcel() {
     const ws = XLSX.utils.json_to_sheet(mediaItems.map(i => ({
         ID: i.id, Type: i.type, Title: i.title, AlternateTitles: i.altTitles,
         Status: i.status, Progress: i.progress, Total: i.total,
+        Score: i.score || 0, Notes: i.notes || '',
         Genres: (i.genres || []).join(', '), Tags: (i.custom_tags || []).join(', '), ThumbnailURL: i.thumbnail,
         Links: i.links, Description: i.description, Shared: i.is_shared ? 'Yes' : 'No'
     })));
@@ -1446,6 +1515,8 @@ async function handleFileUpload(e) {
                     status: r.Status || r.status || 'Watching',
                     progress: parseInt(r.Progress || r.progress || 0),
                     total: parseInt(r.Total || r.total || 0),
+                    score: parseInt(r.Score || r.score || 0),
+                    notes: String(r.Notes || r.notes || '').trim(),
                     genres: r.Genres ? String(r.Genres).split(',').map(g => g.trim()) : [],
                     custom_tags: r.Tags ? String(r.Tags).split(',').map(t => t.trim()) : [],
                     links: r.Links || r.links || '',
@@ -1501,7 +1572,6 @@ async function openNetworkModal() {
         if (!res.ok) return;
         const info = await res.json();
 
-        // Top Banner Status
         const titleEl = document.getElementById('sqlite-status-title');
         const descEl = document.getElementById('sqlite-status-desc');
         if (titleEl && descEl) {
@@ -1514,7 +1584,6 @@ async function openNetworkModal() {
             }
         }
 
-        // 1. Same Wi-Fi (HTTPS) Card
         const lanBadge = document.getElementById('lan-badge');
         document.getElementById('lan-url-input').value = info.lan_url || 'Run: python app.py --lan';
         if (info.lan_url) {
@@ -1531,7 +1600,6 @@ async function openNetworkModal() {
             renderQrOrPlaceholder('lan-qr-box', null, 'Disabled in Local-Only mode.<br>Use python app.py --lan');
         }
 
-        // 2. Tailscale IP (HTTPS) Card
         const tsIpBadge = document.getElementById('ts-ip-badge');
         document.getElementById('tailscale-url-input').value = info.tailscale_ip_url || 'Run: python app.py --lan';
         if (info.tailscale_ip_url) {
@@ -1548,7 +1616,6 @@ async function openNetworkModal() {
             renderQrOrPlaceholder('tailscale-qr-box', null, 'Requires python<br>app.py --lan');
         }
 
-        // 3. Tailscale Serve (.ts.net) Card
         const tsServeBadge = document.getElementById('ts-serve-badge');
         const tsDnsLabel = document.getElementById('ts-serve-dns-label');
         document.getElementById('ts-serve-url-input').value = info.tailscale_serve_url || `Run: tailscale serve --bg ${info.port}`;

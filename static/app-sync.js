@@ -1,5 +1,5 @@
 // ============================================================================
-// MediaVault Pro — 1-Click OAuth, Multi-Platform Sync & Catalog Prefetch (app-sync.js)
+// MediaVault Pro — 1-Click OAuth, Multi-Platform Sync & Delta Push (app-sync.js)
 // ============================================================================
 
 function getAniListToken() { return userSettingsCache.anilist_access_token || ''; }
@@ -180,9 +180,9 @@ async function pullFromAniList() {
         if (res.ok && data.success) {
             await loadItems();
             renderApp();
-            fetchCalendarAndNotifications();
+            fetchAppNotificationsAndReminders();
             showToast(`AniList Pull Complete! Synced ${data.count} titles.`, 'success');
-            pushPersistentNotification('AniList Pull Complete', `Successfully synced ${data.count} titles from AniList.`, 'sync');
+            pushPersistentNotification('AniList Pull Complete', `Successfully synced ${data.count} titles from AniList.`, 'SYNC');
         } else {
             showToast(data.error || 'AniList pull failed', 'error');
         }
@@ -227,8 +227,13 @@ async function syncSingleToAniList(item) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
             body: JSON.stringify({
-                query: `mutation ($id: Int, $status: MediaListStatus, $progress: Int) { SaveMediaListEntry (mediaId: $id, status: $status, progress: $progress) { id } }`,
-                variables: { id: parseInt(targetId), status: statusEnum, progress: parseInt(item.progress || 0) }
+                query: `mutation ($id: Int, $status: MediaListStatus, $progress: Int, $score: Float) { SaveMediaListEntry (mediaId: $id, status: $status, progress: $progress, score: $score) { id } }`,
+                variables: { 
+                    id: parseInt(targetId), 
+                    status: statusEnum, 
+                    progress: parseInt(item.progress || 0),
+                    score: parseFloat(item.score || 0) 
+                }
             })
         });
         const d = await res.json();
@@ -245,13 +250,13 @@ async function pushAllToAniList() {
         await new Promise(r => setTimeout(r, 350));
     }
     showToast(`AniList Push Complete! Synced ${okCount} titles.`, 'success');
-    pushPersistentNotification('AniList Push Complete', `Pushed ${okCount} titles successfully.`, 'sync');
+    pushPersistentNotification('AniList Push Complete', `Pushed ${okCount} titles successfully.`, 'SYNC');
 }
 
-// --- MYANIMELIST PULL & PUSH ---
+// --- MYANIMELIST PULL & DELTA PUSH ---
 async function pullFromMAL() {
     if (isReadOnlyVault()) return;
-    showToast('Pulling from MyAnimeList (English Titles)...', 'info');
+    showToast('Pulling from MyAnimeList (English Titles & Sequels)...', 'info');
     const res = await apiFetch('/api/mal/pull', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -260,9 +265,9 @@ async function pullFromMAL() {
     const data = await res.json();
     if (res.ok && data.success) {
         await loadItems(); renderApp();
-        fetchCalendarAndNotifications();
+        fetchAppNotificationsAndReminders();
         showToast(`MAL Pull Complete! Imported ${data.count} titles.`, 'success');
-        pushPersistentNotification('MAL Pull Complete', `Successfully imported ${data.count} titles from MyAnimeList.`, 'sync');
+        pushPersistentNotification('MAL Pull Complete', `Successfully imported ${data.count} titles from MyAnimeList.`, 'SYNC');
     } else showToast(data.error || 'MAL Pull failed', 'error');
 }
 
@@ -279,7 +284,7 @@ async function syncSingleToMAL(item) {
 
 async function pushAllToMAL() {
     const items = mediaItems.filter(i => i.type === 'anime' || i.type === 'manga');
-    showToast(`Syncing ${items.length} titles to MAL...`, 'info');
+    showToast(`Smart Delta Pushing ${items.length} titles to MAL...`, 'info');
     const res = await apiFetch('/api/mal/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -290,8 +295,8 @@ async function pushAllToMAL() {
         const synced = data.synced || 0;
         const skipped = data.skipped || 0;
         const failed = data.failed || 0;
-        showToast(`MAL Push Complete: ${synced} synced, ${skipped} skipped, ${failed} failed.`, 'success');
-        pushPersistentNotification('MAL Push Summary', `Pushed ${synced} titles. Skipped: ${skipped}, Failed: ${failed}.`, 'sync');
+        showToast(`MAL Push: ${synced} synced, ${skipped} unchanged, ${failed} failed.`, 'success');
+        pushPersistentNotification('MAL Push Summary', `Synced ${synced} titles. Skipped: ${skipped}, Failed: ${failed}.`, 'SYNC');
     } else {
         showToast(data.error || 'MAL Push Error', 'error');
     }
@@ -310,7 +315,7 @@ async function pullFromSimkl() {
     if (res.ok && data.success) {
         await loadItems(); renderApp();
         showToast(`Simkl Pull Complete! Synced ${data.count} titles.`, 'success');
-        pushPersistentNotification('Simkl Pull Complete', `Successfully imported ${data.count} titles from Simkl.`, 'sync');
+        pushPersistentNotification('Simkl Pull Complete', `Successfully imported ${data.count} titles from Simkl.`, 'SYNC');
     } else showToast(data.error || 'Simkl Pull failed', 'error');
 }
 
@@ -339,8 +344,8 @@ async function pushAllToSimkl() {
             const synced = data.synced || 0;
             const skipped = data.skipped || 0;
             const failed = data.failed || 0;
-            showToast(`Simkl Push Complete: ${synced} synced, ${skipped} skipped, ${failed} failed.`, 'success');
-            pushPersistentNotification('Simkl Push Summary', `Pushed ${synced} titles. Skipped: ${skipped}, Failed: ${failed}.`, 'sync');
+            showToast(`Simkl Push: ${synced} synced, ${skipped} skipped, ${failed} failed.`, 'success');
+            pushPersistentNotification('Simkl Push Summary', `Synced ${synced} titles. Skipped: ${skipped}, Failed: ${failed}.`, 'SYNC');
         } else {
             showToast(data.error || 'Simkl Push Error', 'error');
         }
@@ -362,7 +367,7 @@ async function pullFromTrakt() {
     if (res.ok && data.success) {
         await loadItems(); renderApp();
         showToast(`Trakt Pull Complete! Synced ${data.count} titles.`, 'success');
-        pushPersistentNotification('Trakt Pull Complete', `Successfully imported ${data.count} titles from Trakt.`, 'sync');
+        pushPersistentNotification('Trakt Pull Complete', `Successfully imported ${data.count} titles from Trakt.`, 'SYNC');
     } else showToast(data.error || 'Trakt Pull failed', 'error');
 }
 
@@ -391,8 +396,8 @@ async function pushAllToTrakt() {
             const synced = data.synced || 0;
             const skipped = data.skipped || 0;
             const failed = data.failed || 0;
-            showToast(`Trakt Push Complete: ${synced} synced, ${skipped} skipped, ${failed} failed.`, 'success');
-            pushPersistentNotification('Trakt Push Summary', `Pushed ${synced} titles. Skipped: ${skipped}, Failed: ${failed}.`, 'sync');
+            showToast(`Trakt Push: ${synced} synced, ${skipped} skipped, ${failed} failed.`, 'success');
+            pushPersistentNotification('Trakt Push Summary', `Synced ${synced} titles. Skipped: ${skipped}, Failed: ${failed}.`, 'SYNC');
         } else {
             showToast(data.error || 'Trakt Push Error', 'error');
         }
@@ -491,6 +496,8 @@ async function importCatalogResult(m) {
         status: m.type === 'manga' ? 'Plan to Read' : 'Plan to Watch',
         progress: 0,
         total: m.total || 0,
+        score: 0,
+        notes: '',
         genres: m.genres || [],
         description: m.description || '',
         release_status: m.release_status || '',
