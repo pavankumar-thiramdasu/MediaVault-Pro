@@ -46,6 +46,7 @@
             color: #0f172a;
         }
         html:not(.dark) .bg-slate-900,
+        html:not(.dark) .bg-slate-900\/95,
         html:not(.dark) .bg-slate-900\/90,
         html:not(.dark) .bg-slate-900\/60 {
             background-color: #ffffff !important;
@@ -108,124 +109,167 @@
         }
     </style>
 </head>
-<body class="min-h-screen flex flex-col antialiased selection:bg-indigo-500 selection:text-white">
+<body class="min-h-screen flex antialiased selection:bg-indigo-500 selection:text-white overflow-x-hidden">
 
     <!-- Toast Notification Container -->
     <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
-    <!-- Header Navigation -->
-    <header class="bg-slate-900/90 backdrop-blur-md border-b border-slate-800 sticky top-0 z-30">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div class="flex items-center justify-between h-16">
-                <!-- Logo & Title -->
-                <div class="flex items-center space-x-3">
-                    <div class="p-2 bg-indigo-600 rounded-lg text-white shadow-lg shadow-indigo-500/30">
-                        <i data-lucide="library" class="w-6 h-6"></i>
-                    </div>
-                    <div>
-                        <div class="flex items-center gap-2">
-                            <h1 class="text-xl font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent">
-                                MediaVault Pro
-                            </h1>
-                            <span id="db-mode-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hidden sm:inline-block">
-                                Local DB
-                            </span>
-                        </div>
-                        <p class="text-xs text-slate-400 hidden sm:block">Anime & Manhwa Local Archiver</p>
-                    </div>
-                </div>
+    <!-- Mobile Backdrop Overlay (Only active when sidebar is expanded on mobile) -->
+    <div id="sidebar-backdrop" onclick="toggleSidebar()" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-30 hidden md:hidden transition-opacity"></div>
 
-                <!-- Navigation Tabs -->
-                <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
-                    <button id="tab-btn-anime" onclick="switchType('anime')" 
-                            class="flex items-center space-x-2 px-3 sm:px-4 py-1.5 rounded-lg text-sm font-medium transition-all duration-200">
-                        <i data-lucide="tv" class="w-4 h-4"></i>
-                        <span>Anime</span>
-                        <span id="badge-anime-count" class="ml-1 px-1.5 py-0.5 text-xs bg-indigo-500/20 text-indigo-300 rounded-full">0</span>
-                    </button>
-                    <button id="tab-btn-manga" onclick="switchType('manga')" 
-                            class="flex items-center space-x-2 px-3 sm:px-4 py-1.5 rounded-lg text-sm font-medium transition-all duration-200">
-                        <i data-lucide="book-open" class="w-4 h-4"></i>
-                        <span>Manga / Manhwa</span>
-                        <span id="badge-manga-count" class="ml-1 px-1.5 py-0.5 text-xs bg-purple-500/20 text-purple-300 rounded-full">0</span>
-                    </button>
-                </div>
-
-                <!-- Action Buttons -->
-                <div class="flex items-center space-x-1.5 sm:space-x-2">
-                    <button onclick="toggleTheme()" id="theme-toggle-btn" class="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg transition-all" title="Toggle Dark / Light Mode">
-                        <i data-lucide="sun" id="theme-icon" class="w-4 h-4 text-amber-400"></i>
-                    </button>
-                    <button onclick="openNetworkModal()" class="flex items-center space-x-1.5 px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 text-sm font-medium rounded-lg transition-all" title="Tailscale & Wi-Fi Mobile Access">
-                        <i data-lucide="smartphone" class="w-4 h-4"></i>
-                        <span class="hidden lg:inline">Tailscale / Mobile</span>
-                    </button>
-                    <button onclick="openStatsModal()" class="flex items-center space-x-1.5 px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 text-sm font-medium rounded-lg transition-all" title="Vault Statistics">
-                        <i data-lucide="bar-chart-2" class="w-4 h-4"></i>
-                        <span class="hidden md:inline">Stats</span>
-                    </button>
-                    <button onclick="openSyncSettingsModal()" class="flex items-center space-x-1.5 px-3 py-2 bg-sky-600 hover:bg-sky-500 !text-white text-sm font-medium rounded-lg shadow-md transition-all" title="API Sync Settings">
-                        <i data-lucide="refresh-cw" class="w-4 h-4"></i>
-                        <span class="hidden xl:inline">API Sync & Settings</span>
-                    </button>
-                    <button onclick="openApiSearchModal()" class="flex items-center space-x-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white text-sm font-medium rounded-lg shadow-md transition-all" title="Auto Fetch">
-                        <i data-lucide="sparkles" class="w-4 h-4"></i>
-                        <span class="hidden lg:inline">Auto Fetch</span>
-                    </button>
-                    <button onclick="openEditModal()" class="flex items-center space-x-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-sm font-medium rounded-lg transition-all" title="Add Entry">
-                        <i data-lucide="plus" class="w-4 h-4"></i>
-                        <span class="hidden md:inline">Add</span>
-                    </button>
-                    <button onclick="openDataModal()" class="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg transition-all" title="Backup & Excel Export">
-                        <i data-lucide="database" class="w-5 h-5"></i>
-                    </button>
+    <!-- Collapsible Side Headerbar (Laptop & Mobile) -->
+    <aside id="app-sidebar" class="fixed md:sticky top-0 left-0 z-40 h-screen bg-slate-900/95 backdrop-blur-md border-r border-slate-800 flex flex-col justify-between transition-all duration-200 ease-in-out -translate-x-full md:translate-x-0 w-64 md:w-16 shrink-0 select-none">
+        <!-- Top Brand + Navigation + Action Items -->
+        <div class="p-2.5 space-y-4 overflow-y-auto overflow-x-hidden flex-1">
+            <!-- App Icon Toggle Button (Toggles Sidebar on Both Laptop & Mobile) -->
+            <div class="flex items-center gap-3 px-0.5 pt-0.5">
+                <button onclick="toggleSidebar()" class="p-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl !text-white shadow-lg shadow-indigo-500/30 shrink-0 transition-transform active:scale-95 cursor-pointer" title="Toggle Sidebar">
+                    <i data-lucide="library" class="w-5 h-5"></i>
+                </button>
+                <div class="sidebar-label hidden min-w-0 flex-1">
+                    <h1 class="text-base font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent truncate leading-tight">
+                        MediaVault
+                    </h1>
+                    <p class="text-[10px] text-slate-400 truncate">Local Vault</p>
                 </div>
             </div>
-        </div>
-    </header>
 
-    <!-- Main Toolbar -->
-    <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-2 w-full space-y-4">
-        <div class="flex flex-col md:flex-row gap-4 items-stretch md:items-center justify-between bg-slate-900/60 p-4 rounded-2xl border border-slate-800/80 shadow-md">
-            
-            <div class="relative flex-1">
-                <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400"></i>
-                <input type="text" id="search-input" oninput="handleSearch(this.value)" 
-                       placeholder="Search by title, alternate title, studio, genres..." 
-                       class="w-full pl-10 pr-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+            <!-- Anime / Manga Type Switcher -->
+            <div class="space-y-1.5 border-t border-slate-800/80 pt-3">
+                <p class="sidebar-label hidden px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Library</p>
+                <button id="tab-btn-anime" onclick="switchType('anime'); closeSidebarOnMobile();" class="w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="tv" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Anime</span>
+                    <span id="badge-anime-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Anime</span>
+                </button>
+
+                <button id="tab-btn-manga" onclick="switchType('manga'); closeSidebarOnMobile();" class="w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="book-open" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Manga & Manhwa</span>
+                    <span id="badge-manga-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Manga & Manhwa</span>
+                </button>
             </div>
 
-            <div class="flex flex-wrap items-center gap-3">
-                <div class="flex items-center space-x-2">
-                    <span class="text-xs text-slate-400 font-medium uppercase tracking-wider">Group:</span>
-                    <select id="group-by-select" onchange="changeGroupBy(this.value)" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
-                        <option value="status">By Status</option>
-                        <option value="genre">By Genre</option>
-                        <option value="none">Flat (No Grouping)</option>
-                    </select>
-                </div>
+            <!-- Action Tools -->
+            <div class="space-y-1.5 border-t border-slate-800/80 pt-3">
+                <p class="sidebar-label hidden px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Actions & Tools</p>
 
-                <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
-                    <button id="view-mode-grid" onclick="setViewMode('grid')" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition-all">
-                        <i data-lucide="layout-grid" class="w-4 h-4"></i>
-                    </button>
-                    <button id="view-mode-list" onclick="setViewMode('list')" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition-all">
-                        <i data-lucide="list" class="w-4 h-4"></i>
-                    </button>
-                </div>
+                <button onclick="closeSidebarOnMobile(); openApiSearchModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="sparkles" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Auto Fetch Metadata</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Auto Fetch Metadata</span>
+                </button>
+
+                <button onclick="closeSidebarOnMobile(); openEditModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="plus" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Add New Entry</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Add New Entry</span>
+                </button>
+
+                <button onclick="closeSidebarOnMobile(); openSyncSettingsModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="refresh-cw" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">API Sync (AniList & MAL)</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">API Sync (AniList & MAL)</span>
+                </button>
+
+                <button onclick="closeSidebarOnMobile(); syncToSQLite();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="database-backup" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Sync Vault to SQLite</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Sync Vault to SQLite</span>
+                </button>
+
+                <button onclick="closeSidebarOnMobile(); openStatsModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="bar-chart-2" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Vault Statistics</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Vault Statistics</span>
+                </button>
+
+                <button onclick="closeSidebarOnMobile(); openNetworkModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="smartphone" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Tailscale / Mobile Access</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Tailscale / Mobile Access</span>
+                </button>
+
+                <button onclick="closeSidebarOnMobile(); openDataModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="database" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Backup & Excel Export</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Backup & Excel Export</span>
+                </button>
+
+                <button onclick="toggleTheme()" id="theme-toggle-btn" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="sun" id="theme-icon" class="w-4 h-4 text-amber-400 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Toggle Dark / Light</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Toggle Theme</span>
+                </button>
             </div>
         </div>
 
-        <!-- Horizontal Status Filter Tabs -->
-        <div class="flex items-center space-x-1.5 overflow-x-auto pb-1 border-b border-slate-800/80" id="status-tabs-container"></div>
-    </section>
+        <!-- Sidebar Footer: SQLite Connection Status (Hidden when sidebar is collapsed) -->
+        <div class="sidebar-label hidden p-3 border-t border-slate-800 bg-slate-950/60">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Database</span>
+                <span id="db-mode-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                    SQLite
+                </span>
+            </div>
+        </div>
+    </aside>
 
-    <!-- Main Content Container -->
-    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex-1 w-full" id="content-container">
-    </main>
+    <!-- Main Content Wrapper -->
+    <div class="flex-1 flex flex-col min-w-0 min-h-screen">
+        <!-- Main Toolbar -->
+        <section class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 pb-2 w-full space-y-3">
+            <div class="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between bg-slate-900/60 p-3 sm:p-4 rounded-2xl border border-slate-800/80 shadow-md">
+                
+                <!-- Mobile App Icon Toggle + Search Input -->
+                <div class="flex items-center gap-2.5 flex-1">
+                    <!-- App Icon Toggle Button on Mobile (replaces hamburger icon) -->
+                    <button onclick="toggleSidebar()" class="md:hidden p-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl !text-white shadow-lg shadow-indigo-500/30 shrink-0 transition-transform active:scale-95" title="Toggle Sidebar">
+                        <i data-lucide="library" class="w-4 h-4"></i>
+                    </button>
+
+                    <div class="relative flex-1">
+                        <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400"></i>
+                        <input type="text" id="search-input" oninput="handleSearch(this.value)" 
+                               placeholder="Search by title, alternate title, studio, genres..." 
+                               class="w-full pl-10 pr-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between sm:justify-end gap-2.5">
+                    <div class="flex items-center space-x-2">
+                        <span class="text-xs text-slate-400 font-medium uppercase tracking-wider">Group:</span>
+                        <select id="group-by-select" onchange="changeGroupBy(this.value)" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                            <option value="status">By Status</option>
+                            <option value="genre">By Genre</option>
+                            <option value="none">Flat (No Grouping)</option>
+                        </select>
+                    </div>
+
+                    <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
+                        <button id="view-mode-grid" onclick="setViewMode('grid')" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition-all">
+                            <i data-lucide="layout-grid" class="w-4 h-4"></i>
+                        </button>
+                        <button id="view-mode-list" onclick="setViewMode('list')" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition-all">
+                            <i data-lucide="list" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Horizontal Status Filter Tabs -->
+            <div class="flex items-center space-x-1.5 overflow-x-auto pb-1 border-b border-slate-800/80" id="status-tabs-container"></div>
+        </section>
+
+        <!-- Main Content Container -->
+        <main class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 flex-1 w-full" id="content-container">
+        </main>
+    </div>
 
     <!-- Tailscale & Local Wi-Fi Mobile Access Modal -->
-    <div id="network-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+    <div id="network-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
         <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
             <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
                 <div class="flex items-center space-x-2">
@@ -247,58 +291,89 @@
                     </div>
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <!-- Tailscale VPN Card -->
-                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <!-- 1. Same Wi-Fi (--lan) HTTPS Card -->
+                    <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
                         <div class="space-y-1">
-                            <span class="px-2 py-0.5 text-[10px] font-bold uppercase bg-indigo-500/20 text-indigo-400 rounded">Anywhere Access</span>
-                            <h4 class="text-sm font-bold text-white flex items-center gap-1.5 pt-1">
-                                <i data-lucide="shield" class="w-4 h-4 text-indigo-400"></i> Tailscale VPN URL
+                            <span id="lan-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">Requires --lan</span>
+                            <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
+                                <i data-lucide="wifi" class="w-4 h-4 text-emerald-400"></i> Same Wi-Fi (HTTPS)
                             </h4>
-                            <p class="text-[11px] text-slate-400">Access from your phone/tablet anywhere when connected to your Tailscale account.</p>
+                            <p class="text-[11px] text-slate-400">Served over HTTPS only when started with <code class="text-slate-200">python app.py --lan</code>.</p>
                         </div>
-                        <div id="tailscale-qr-box" class="flex justify-center py-2"></div>
-                        <div class="flex items-center gap-2">
-                            <input type="text" id="tailscale-url-input" readonly value="Detecting Tailscale IP..." class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs font-mono text-indigo-300">
-                            <button onclick="copyToClipboard(document.getElementById('tailscale-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs">
+                        <div id="lan-qr-box" class="flex justify-center py-1"></div>
+                        <div class="flex items-center gap-1.5">
+                            <input type="text" id="lan-url-input" readonly value="Disabled (Local-Only)" class="flex-1 px-2 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-emerald-300">
+                            <button onclick="copyToClipboard(document.getElementById('lan-url-input').value)" class="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs">
                                 <i data-lucide="copy" class="w-3.5 h-3.5"></i>
                             </button>
                         </div>
                     </div>
 
-                    <!-- Same Wi-Fi LAN Card -->
-                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
+                    <!-- 2. Tailscale Background IP (https://100.x.y.z:8080) Card -->
+                    <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
                         <div class="space-y-1">
-                            <span class="px-2 py-0.5 text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-400 rounded">Same Wi-Fi Access</span>
-                            <h4 class="text-sm font-bold text-white flex items-center gap-1.5 pt-1">
-                                <i data-lucide="wifi" class="w-4 h-4 text-emerald-400"></i> Local Wi-Fi URL
+                            <span id="ts-ip-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">Requires --lan + Tailscale</span>
+                            <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
+                                <i data-lucide="shield" class="w-4 h-4 text-indigo-400"></i> Tailscale IP (HTTPS)
                             </h4>
-                            <p class="text-[11px] text-slate-400">Open on any phone or tablet connected to the same home Wi-Fi network.</p>
+                            <p class="text-[11px] text-slate-400">Direct Tailscale IP (<code class="text-slate-200">https://100.x.y.z:8080</code>) when <code class="text-slate-200">--lan</code> & Tailscale are running.</p>
                         </div>
-                        <div id="lan-qr-box" class="flex justify-center py-2"></div>
-                        <div class="flex items-center gap-2">
-                            <input type="text" id="lan-url-input" readonly value="Detecting Wi-Fi IP..." class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs font-mono text-emerald-300">
-                            <button onclick="copyToClipboard(document.getElementById('lan-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs">
+                        <div id="tailscale-qr-box" class="flex justify-center py-1"></div>
+                        <div class="flex items-center gap-1.5">
+                            <input type="text" id="tailscale-url-input" readonly value="Disabled" class="flex-1 px-2 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-indigo-300">
+                            <button onclick="copyToClipboard(document.getElementById('tailscale-url-input').value)" class="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs">
+                                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 3. Tailscale Serve Domain (https://desktop-xxx.tailxxxx.ts.net) Card -->
+                    <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
+                        <div class="space-y-1">
+                            <span id="ts-serve-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">Not Hosting</span>
+                            <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
+                                <i data-lucide="globe" class="w-4 h-4 text-sky-400"></i> Tailscale Serve (.ts.net)
+                            </h4>
+                            <p class="text-[11px] text-slate-400">Active only when <code class="text-slate-200">tailscale serve --bg 8080</code> is hosting.</p>
+                        </div>
+                        <div id="ts-serve-qr-box" class="flex justify-center py-1"></div>
+                        <div class="flex items-center gap-1.5">
+                            <input type="text" id="ts-serve-url-input" readonly value="Not hosting" class="flex-1 px-2 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-sky-300">
+                            <button onclick="copyToClipboard(document.getElementById('ts-serve-url-input').value)" class="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs">
                                 <i data-lucide="copy" class="w-3.5 h-3.5"></i>
                             </button>
                         </div>
                     </div>
                 </div>
 
-                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 text-xs space-y-1.5">
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 text-xs space-y-2">
                     <h5 class="font-bold text-slate-200 flex items-center gap-1.5">
-                        <i data-lucide="terminal" class="w-4 h-4 text-indigo-400"></i> How to Host on Your Laptop (SQLite + Tailscale + Wi-Fi):
+                        <i data-lucide="terminal" class="w-4 h-4 text-indigo-400"></i> How Your 3 Hosting Modes Work:
                     </h5>
-                    <p class="text-slate-400">1. Save <code class="text-slate-200">app.py</code> and <code class="text-slate-200">index.html</code> in the same folder on your laptop.</p>
-                    <p class="text-slate-400">2. Run <code class="text-emerald-400 font-mono">python app.py</code> in your terminal. It automatically creates <code class="text-slate-200">mediavault.db</code> (SQLite) and listens on all network interfaces (<code class="text-slate-200">0.0.0.0:8080</code>).</p>
-                    <p class="text-slate-400">3. Scan either QR code above with your mobile phone or tablet to read/update your vault live!</p>
+                    <ul class="list-disc list-inside text-slate-400 space-y-1">
+                        <li><code class="text-slate-200 font-mono">python app.py</code> — <b>Laptop Only (<code class="text-slate-200">127.0.0.1</code>)</b>: Does not expose Wi-Fi or Tailscale IP.</li>
+                        <li><code class="text-emerald-400 font-mono">python app.py --lan</code> — <b>Wi-Fi & Tailscale IP over HTTPS</b>: Serves <code class="text-emerald-300 font-mono">https://192.168.x.x:8080</code> on same Wi-Fi and <code class="text-indigo-300 font-mono">https://100.x.y.z:8080</code> on Tailscale. <i>(Note: On first visit with self-signed HTTPS, tap "Advanced -> Proceed" in mobile browser).</i></li>
+                        <li><code class="text-sky-400 font-mono">tailscale serve --bg 8080</code> — <b>Tailscale HTTPS Domain</b>: Serves <code class="text-sky-300 font-mono">https://&lt;machine&gt;.&lt;tailnet&gt;.ts.net</code> with a trusted Let's Encrypt certificate.</li>
+                    </ul>
+                    <div class="pt-2 flex items-center justify-between gap-2 border-t border-slate-800/80">
+                        <span id="ts-serve-dns-label" class="text-[11px] text-slate-400 font-mono truncate">Command: tailscale serve --bg 8080</span>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <button onclick="toggleTailscaleServeFromUI('start')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold transition-all">
+                                Start tailscale serve --bg
+                            </button>
+                            <button onclick="toggleTailscaleServeFromUI('stop')" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold transition-all">
+                                Stop
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- API Sync & Settings Modal (AniList & MAL as requested) -->
-    <div id="anilist-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+    <!-- API Sync & Settings Modal (AniList & MAL) -->
+    <div id="anilist-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
         <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
             <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
                 <div class="flex items-center space-x-2">
@@ -356,7 +431,7 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                             <label class="block text-[11px] text-slate-400 font-semibold mb-1">MAL Client ID</label>
-                            <input type="text" id="mal-client-id-input" placeholder="" 
+                            <input type="text" id="mal-client-id-input" placeholder="REDACTED_MAL_CLIENT_ID" 
                                    class="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs focus:border-blue-500 focus:outline-none text-slate-200 font-mono">
                         </div>
                         <div>
@@ -384,7 +459,7 @@
                                 1-Click MAL OAuth Login
                             </button>
                         </div>
-                        <a href="https://myanimelist.net/apiconfig/edit/" target="_blank" class="text-xs text-indigo-400 hover:underline">
+                        <a href="https://myanimelist.net/apiconfig/edit/REDACTED_MAL_CLIENT_ID" target="_blank" class="text-xs text-indigo-400 hover:underline">
                             Open MAL API Console ↗
                         </a>
                     </div>
@@ -423,8 +498,8 @@
         </div>
     </div>
 
-    <!-- Vault Statistics & Analytics Modal (Restored Genres Breakdown) -->
-    <div id="stats-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+    <!-- Vault Statistics & Analytics Modal -->
+    <div id="stats-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
         <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
             <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
                 <div class="flex items-center space-x-2">
@@ -472,7 +547,7 @@
     </div>
 
     <!-- Manual Edit / Add Entry Modal -->
-    <div id="edit-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+    <div id="edit-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
         <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
             <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
                 <h3 id="edit-modal-heading" class="text-lg font-bold text-white">Add New Title</h3>
@@ -542,7 +617,7 @@
     </div>
 
     <!-- Detailed View Modal -->
-    <div id="detail-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+    <div id="detail-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
         <div class="bg-slate-900 border border-slate-800 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
             <div id="detail-header-bg" class="p-6 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border-b border-slate-800 relative">
                 <button onclick="closeDetailModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white p-1.5 rounded-lg bg-slate-900/60">
@@ -564,18 +639,17 @@
                         <div id="detail-alt-container" class="space-y-1">
                             <p id="detail-alt-titles" class="text-xs text-slate-300 font-mono bg-slate-950/80 p-2 rounded-lg border border-slate-800/80 break-words"></p>
                         </div>
-                        <!-- Description right under title -->
                         <div id="detail-description" class="text-xs text-slate-300 leading-relaxed pt-1"></div>
                     </div>
                 </div>
             </div>
 
             <!-- Detail Tabs -->
-            <div class="flex items-center space-x-2 px-6 bg-slate-950 border-b border-slate-800 overflow-x-auto">
-                <button onclick="switchDetailTab('overview')" id="detail-tab-btn-overview" class="px-4 py-3 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500 whitespace-nowrap">Overview & Links</button>
-                <button onclick="switchDetailTab('characters')" id="detail-tab-btn-characters" class="px-4 py-3 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap">Characters</button>
-                <button onclick="switchDetailTab('staff')" id="detail-tab-btn-staff" class="px-4 py-3 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap">Staff / Authors</button>
-                <button onclick="switchDetailTab('stats')" id="detail-tab-btn-stats" class="px-4 py-3 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap">AniList Stats</button>
+            <div class="flex items-center space-x-1 px-4 sm:px-6 bg-slate-950 border-b border-slate-800 overflow-x-auto scrollbar-none shrink-0 w-full min-w-full">
+                <button onclick="switchDetailTab('overview')" id="detail-tab-btn-overview" class="px-3 sm:px-4 py-2.5 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500 whitespace-nowrap shrink-0">Overview</button>
+                <button onclick="switchDetailTab('characters')" id="detail-tab-btn-characters" class="px-3 sm:px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap shrink-0">Characters</button>
+                <button onclick="switchDetailTab('staff')" id="detail-tab-btn-staff" class="px-3 sm:px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap shrink-0">Staff / Authors</button>
+                <button onclick="switchDetailTab('stats')" id="detail-tab-btn-stats" class="px-3 sm:px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap shrink-0">AniList Stats</button>
             </div>
 
             <!-- Detail Content -->
@@ -657,7 +731,7 @@
     </div>
 
     <!-- Auto Fetch Modal -->
-    <div id="api-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+    <div id="api-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
         <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
             <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
                 <div class="flex items-center space-x-2">
@@ -677,7 +751,7 @@
     </div>
 
     <!-- Data Modal -->
-    <div id="data-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+    <div id="data-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
         <div class="bg-slate-900 border border-slate-800 w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col">
             <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
                 <h3 class="text-lg font-bold text-white">Backup, Import & Export</h3>
@@ -715,8 +789,56 @@
     </div>
 
     <script>
-        const DEFAULT_ANILIST_TOKEN = "";
-        const DEFAULT_MAL_CLIENT_ID = "";
+        let isSidebarExpanded = false;
+
+        function toggleSidebar() {
+            isSidebarExpanded = !isSidebarExpanded;
+            applySidebarState();
+        }
+
+        function closeSidebarOnMobile() {
+            if (window.innerWidth < 768 && isSidebarExpanded) {
+                isSidebarExpanded = false;
+                applySidebarState();
+            }
+        }
+
+        function applySidebarState() {
+            const sidebar = document.getElementById('app-sidebar');
+            const backdrop = document.getElementById('sidebar-backdrop');
+            const labels = document.querySelectorAll('.sidebar-label');
+            const tooltips = document.querySelectorAll('.sidebar-tooltip');
+            const buttons = document.querySelectorAll('.sidebar-btn, #tab-btn-anime, #tab-btn-manga');
+
+            if (!sidebar) return;
+
+            if (isSidebarExpanded) {
+                sidebar.classList.remove('-translate-x-full', 'md:w-16');
+                sidebar.classList.add('translate-x-0', 'w-64', 'md:w-64');
+                if (backdrop) backdrop.classList.remove('hidden');
+
+                labels.forEach(el => el.classList.remove('hidden'));
+                tooltips.forEach(el => el.classList.add('!hidden'));
+                buttons.forEach(btn => {
+                    btn.classList.remove('justify-center', 'md:justify-center');
+                    btn.classList.add('justify-start', 'px-3');
+                });
+            } else {
+                sidebar.classList.add('-translate-x-full', 'md:w-16');
+                sidebar.classList.remove('translate-x-0', 'md:w-64');
+                if (backdrop) backdrop.classList.add('hidden');
+
+                labels.forEach(el => el.classList.add('hidden'));
+                tooltips.forEach(el => el.classList.remove('!hidden'));
+                buttons.forEach(btn => {
+                    btn.classList.add('justify-center', 'md:justify-center');
+                    btn.classList.remove('justify-start', 'px-3');
+                });
+            }
+        }
+
+        const DEFAULT_ANILIST_TOKEN = "REDACTED_ANILIST_TOKEN";
+        const DEFAULT_MAL_CLIENT_ID = "REDACTED_MAL_CLIENT_ID";
 
         const MANGA_STATUSES = ['Reading', 'Completed', 'On Hold', 'Dropped', 'Plan to Read'];
         const ANIME_STATUSES = ['Watching', 'Completed', 'On Hold', 'Dropped', 'Plan to Watch'];
@@ -823,7 +945,6 @@
                         badge.innerText = 'SQLite Connected';
                         badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
                     }
-                    // Sync shared tokens from Python SQLite if present
                     if (data.settings) {
                         if (data.settings.anilist_access_token) localStorage.setItem('anilist_access_token', data.settings.anilist_access_token);
                         if (data.settings.mal_client_id) localStorage.setItem('mal_client_id', data.settings.mal_client_id);
@@ -880,6 +1001,29 @@
             });
         }
 
+        async function saveItemsBatchToDB(itemsList) {
+            if (!itemsList || itemsList.length === 0) return;
+            if (usePythonSQLite) {
+                try {
+                    await fetch('/api/items', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(itemsList)
+                    });
+                } catch (e) { console.warn('SQLite batch save error', e); }
+            }
+            return new Promise((resolve) => {
+                if (!db) return resolve();
+                const tx = db.transaction('media', 'readwrite');
+                const store = tx.objectStore('media');
+                for (let item of itemsList) {
+                    store.put(item);
+                }
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => resolve();
+            });
+        }
+
         async function deleteItemFromDB(id) {
             if (usePythonSQLite) {
                 try {
@@ -918,14 +1062,30 @@
             updateCounts();
         }
 
+        async function syncToSQLite() {
+            if (!usePythonSQLite) {
+                showToast('Python SQLite server not detected. Run python app.py!', 'error');
+                return;
+            }
+            showToast('Syncing local vault items to SQLite database...', 'info');
+            try {
+                await saveItemsBatchToDB(mediaItems);
+                await loadItems();
+                renderApp();
+                showToast(`Successfully synced ${mediaItems.length} items to SQLite DB!`, 'success');
+            } catch (e) {
+                showToast('Failed to sync items to SQLite DB', 'error');
+            }
+        }
+
         window.onload = async () => {
             initTheme();
+            applySidebarState();
             await initDB();
             await checkPythonBackend();
             await loadItems();
             await checkSeedDefaults();
-            renderStatusTabs();
-            renderApp();
+            switchType(currentType);
             verifyAniListAccount();
 
             // Check if redirected back from MAL OAuth login
@@ -941,41 +1101,105 @@
             document.getElementById('network-modal').classList.remove('hidden');
             const titleEl = document.getElementById('sqlite-status-title');
             const descEl = document.getElementById('sqlite-status-desc');
-            const tsInput = document.getElementById('tailscale-url-input');
             const lanInput = document.getElementById('lan-url-input');
-            const tsQr = document.getElementById('tailscale-qr-box');
+            const tsInput = document.getElementById('tailscale-url-input');
+            const tsServeInput = document.getElementById('ts-serve-url-input');
             const lanQr = document.getElementById('lan-qr-box');
+            const tsQr = document.getElementById('tailscale-qr-box');
+            const tsServeQr = document.getElementById('ts-serve-qr-box');
+            const lanBadge = document.getElementById('lan-badge');
+            const tsIpBadge = document.getElementById('ts-ip-badge');
+            const tsServeBadge = document.getElementById('ts-serve-badge');
 
             try {
                 const res = await fetch('/api/network-info', { cache: 'no-store' });
                 if (res.ok) {
                     const info = await res.json();
-                    titleEl.innerText = `SQLite Server Active (${info.db_path} • ${mediaItems.length} items)`;
-                    descEl.innerText = `Server listening on 0.0.0.0:${info.port}. Any edits on mobile or laptop sync to SQLite immediately.`;
+                    titleEl.innerText = info.lan_mode
+                        ? `SQLite Server Active — LAN & Tailscale HTTPS Mode (Port ${info.port})`
+                        : `SQLite Server Active — Local-Only Mode (127.0.0.1:${info.port})`;
+                    descEl.innerText = info.lan_mode
+                        ? `Listening on 0.0.0.0:${info.port} over ${info.scheme.toUpperCase()}. DB: ${info.db_path}`
+                        : `Listening only on this laptop (127.0.0.1). Run 'python app.py --lan' to serve over Wi-Fi & Tailscale IP.`;
 
-                    const tsUrl = info.tailscale_ip ? `http://${info.tailscale_ip}:${info.port}` : 'Tailscale not detected (install/connect Tailscale)';
-                    const lanUrl = info.lan_ip ? `http://${info.lan_ip}:${info.port}` : `http://localhost:${info.port}`;
-
-                    tsInput.value = tsUrl;
-                    lanInput.value = lanUrl;
-
-                    if (info.tailscale_ip) {
-                        tsQr.innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(tsUrl)}" class="w-32 h-32 rounded-xl border-4 border-white shadow-md" alt="Tailscale QR">`;
+                    if (info.lan_mode && info.lan_url) {
+                        lanBadge.innerText = 'Active (HTTPS)';
+                        lanBadge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-400 rounded';
+                        lanInput.value = info.lan_url;
+                        lanQr.innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=130x130&data=${encodeURIComponent(info.lan_url)}" class="w-28 h-28 rounded-xl border-4 border-white shadow-md" alt="LAN QR">`;
                     } else {
-                        tsQr.innerHTML = `<div class="w-32 h-32 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[11px] text-slate-500">Connect Tailscale VPN on laptop to see QR</div>`;
+                        lanBadge.innerText = 'Disabled (Run --lan)';
+                        lanBadge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded';
+                        lanInput.value = 'Run: python app.py --lan';
+                        lanQr.innerHTML = `<div class="w-28 h-28 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[10px] text-slate-500">Disabled in Local-Only mode.<br>Use python app.py --lan</div>`;
                     }
 
-                    lanQr.innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(lanUrl)}" class="w-32 h-32 rounded-xl border-4 border-white shadow-md" alt="LAN QR">`;
+                    if (info.lan_mode && info.tailscale_ip_url) {
+                        tsIpBadge.innerText = 'Active (HTTPS)';
+                        tsIpBadge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase bg-indigo-500/20 text-indigo-400 rounded';
+                        tsInput.value = info.tailscale_ip_url;
+                        tsQr.innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=130x130&data=${encodeURIComponent(info.tailscale_ip_url)}" class="w-28 h-28 rounded-xl border-4 border-white shadow-md" alt="Tailscale IP QR">`;
+                    } else {
+                        tsIpBadge.innerText = info.lan_mode ? 'Tailscale Offline' : 'Disabled (Run --lan)';
+                        tsIpBadge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded';
+                        tsInput.value = info.lan_mode ? 'Start Tailscale app on laptop' : 'Run: python app.py --lan';
+                        tsQr.innerHTML = `<div class="w-28 h-28 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[10px] text-slate-500">${info.lan_mode ? 'Start Tailscale in background' : 'Requires python app.py --lan'}</div>`;
+                    }
+
+                    if (info.tailscale_serve_active && info.tailscale_serve_url) {
+                        tsServeBadge.innerText = 'Hosting Active';
+                        tsServeBadge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase bg-sky-500/20 text-sky-400 rounded';
+                        tsServeInput.value = info.tailscale_serve_url;
+                        tsServeQr.innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=130x130&data=${encodeURIComponent(info.tailscale_serve_url)}" class="w-28 h-28 rounded-xl border-4 border-white shadow-md" alt="Tailscale Serve QR">`;
+                    } else {
+                        tsServeBadge.innerText = 'Not Hosting';
+                        tsServeBadge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded';
+                        tsServeInput.value = `Run: tailscale serve --bg ${info.port}`;
+                        tsServeQr.innerHTML = `<div class="w-28 h-28 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[10px] text-slate-500">Not currently hosting.<br>Click "Start tailscale serve --bg" below</div>`;
+                    }
+
+                    const dnsLabel = document.getElementById('ts-serve-dns-label');
+                    if (dnsLabel) {
+                        dnsLabel.innerText = info.tailscale_serve_active && info.tailscale_serve_url
+                            ? `Hosting active on: ${info.tailscale_serve_url}`
+                            : `Not hosting (Command: tailscale serve --bg ${info.port})`;
+                    }
                     return;
                 }
             } catch (e) {}
 
             titleEl.innerText = 'Running in Browser-Only Preview Mode';
-            descEl.innerHTML = 'Run <code class="text-emerald-400">python app.py</code> in your terminal to enable SQLite DB + Tailscale & Wi-Fi mobile access.';
-            tsInput.value = 'Run python app.py to detect Tailscale IP (100.x.y.z:8080)';
-            lanInput.value = 'Run python app.py to detect Local Wi-Fi IP (192.168.x.x:8080)';
-            tsQr.innerHTML = `<div class="w-28 h-28 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[11px] text-slate-500">Start python app.py first</div>`;
-            lanQr.innerHTML = `<div class="w-28 h-28 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[11px] text-slate-500">Start python app.py first</div>`;
+            descEl.innerHTML = 'Run <code class="text-emerald-400">python app.py</code> in CMD to enable SQLite DB.';
+            lanInput.value = 'Run: python app.py --lan';
+            tsInput.value = 'Run: python app.py --lan';
+            tsServeInput.value = 'Run: tailscale serve --bg 8080';
+            lanQr.innerHTML = `<div class="w-28 h-28 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[10px] text-slate-500">Start python app.py --lan</div>`;
+            tsQr.innerHTML = `<div class="w-28 h-28 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[10px] text-slate-500">Start python app.py --lan</div>`;
+            tsServeQr.innerHTML = `<div class="w-28 h-28 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[10px] text-slate-500">Run tailscale serve --bg 8080</div>`;
+        }
+
+        async function toggleTailscaleServeFromUI(action = 'start') {
+            if (!usePythonSQLite) {
+                showToast('Run python app.py in CMD first!', 'error');
+                return;
+            }
+            showToast(action === 'stop' ? 'Stopping tailscale serve...' : 'Starting tailscale serve --bg...', 'info');
+            try {
+                const res = await fetch('/api/tailscale-serve', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action })
+                });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    showToast(data.message, 'success');
+                    openNetworkModal();
+                } else {
+                    showToast(data.message || 'Tailscale serve command failed', 'error');
+                }
+            } catch (e) {
+                showToast('Error calling tailscale serve endpoint', 'error');
+            }
         }
 
         function closeNetworkModal() {
@@ -987,12 +1211,13 @@
             currentStatusFilter = 'ALL';
             const aBtn = document.getElementById('tab-btn-anime');
             const mBtn = document.getElementById('tab-btn-manga');
+            const alignClasses = isSidebarExpanded ? 'justify-start px-3' : 'justify-center md:justify-center px-2.5';
             if (type === 'anime') {
-                aBtn.className = "flex items-center space-x-2 px-3 sm:px-4 py-1.5 rounded-lg text-sm font-semibold bg-indigo-600 !text-white shadow-md";
-                mBtn.className = "flex items-center space-x-2 px-3 sm:px-4 py-1.5 rounded-lg text-sm font-medium text-slate-400 hover:text-white";
+                aBtn.className = `w-full flex items-center ${alignClasses} gap-3 py-2.5 rounded-xl text-xs font-semibold bg-indigo-600 !text-white shadow-md transition-all relative group`;
+                mBtn.className = `w-full flex items-center ${alignClasses} gap-3 py-2.5 rounded-xl text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-white transition-all relative group`;
             } else {
-                mBtn.className = "flex items-center space-x-2 px-3 sm:px-4 py-1.5 rounded-lg text-sm font-semibold bg-purple-600 !text-white shadow-md";
-                aBtn.className = "flex items-center space-x-2 px-3 sm:px-4 py-1.5 rounded-lg text-sm font-medium text-slate-400 hover:text-white";
+                mBtn.className = `w-full flex items-center ${alignClasses} gap-3 py-2.5 rounded-xl text-xs font-semibold bg-purple-600 !text-white shadow-md transition-all relative group`;
+                aBtn.className = `w-full flex items-center ${alignClasses} gap-3 py-2.5 rounded-xl text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-white transition-all relative group`;
             }
             renderStatusTabs();
             renderApp();
@@ -1039,7 +1264,7 @@
             if (!container) return;
             const items = getFilteredItems();
             if (items.length === 0) {
-                container.innerHTML = `<div class="text-center py-20 text-slate-500">No items found. Click Add or Auto Fetch!</div>`;
+                container.innerHTML = `<div class="text-center py-20 text-slate-500">No items found. Click the App Icon to open the sidebar and Add or Auto Fetch!</div>`;
                 return;
             }
             container.innerHTML = '';
@@ -1061,10 +1286,10 @@
 
         function renderGroupBlock(container, title, items) {
             const sec = document.createElement('section');
-            sec.className = 'space-y-4 mb-6';
-            sec.innerHTML = `<div class="flex items-center space-x-3 border-b border-slate-800 pb-2"><h2 class="text-lg font-bold text-slate-200">${escapeHtml(title)}</h2><span class="px-2 py-0.5 text-xs bg-slate-800 text-slate-400 rounded-full">${items.length}</span></div>`;
+            sec.className = 'space-y-3 mb-6';
+            sec.innerHTML = `<div class="flex items-center space-x-2 border-b border-slate-800 pb-2"><h2 class="text-sm sm:text-base font-bold text-slate-200">${escapeHtml(title)}</h2><span class="px-2 py-0.5 text-[10px] bg-slate-800 text-slate-400 rounded-full">${items.length}</span></div>`;
             const grid = document.createElement('div');
-            grid.className = currentViewMode === 'grid' ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4' : 'space-y-2';
+            grid.className = currentViewMode === 'grid' ? 'grid grid-cols-3 xs:grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 sm:gap-4' : 'space-y-2';
             items.forEach(i => grid.appendChild(currentViewMode === 'grid' ? createGridCard(i) : createListItem(i)));
             sec.appendChild(grid);
             container.appendChild(sec);
@@ -1072,27 +1297,24 @@
 
         function createGridCard(item) {
             const card = document.createElement('div');
-            card.className = 'group bg-slate-900 border border-slate-800 hover:border-indigo-500 rounded-2xl overflow-hidden shadow flex flex-col cursor-pointer transition-all';
+            card.className = 'group bg-slate-900 border border-slate-800 hover:border-indigo-500 rounded-xl sm:rounded-2xl overflow-hidden shadow flex flex-col cursor-pointer transition-all active:scale-[0.98]';
             card.onclick = (e) => { if (!e.target.closest('.no-click')) openDetailModal(item.id); };
             card.innerHTML = `
                 <div class="relative aspect-[2/3] w-full bg-slate-950 overflow-hidden">
                     <img src="${item.thumbnail || 'https://placehold.co/300x450'}" class="w-full h-full object-cover group-hover:scale-105 transition-transform" onerror="this.src='https://placehold.co/300x450'">
-                    <span class="absolute top-2 right-2 px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-slate-950/80 text-slate-200 border border-slate-800">${escapeHtml(item.status)}</span>
+                    <span class="absolute top-1 right-1 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-bold uppercase rounded bg-slate-950/80 text-slate-200 border border-slate-800">${escapeHtml(item.status)}</span>
                 </div>
-                <div class="p-3 flex-1 flex flex-col justify-between space-y-2">
+                <div class="p-1.5 sm:p-2.5 flex-1 flex flex-col justify-between space-y-1 sm:space-y-1.5">
                     <div>
-                        <h3 class="font-bold text-sm text-slate-100 line-clamp-1">${escapeHtml(item.title)}</h3>
-                        ${item.altTitles ? `<p class="text-xs text-slate-400 font-mono line-clamp-1">${escapeHtml(item.altTitles)}</p>` : ''}
+                        <h3 class="font-bold text-[10px] sm:text-sm text-slate-100 line-clamp-1">${escapeHtml(item.title)}</h3>
+                        ${item.altTitles ? `<p class="text-[8px] sm:text-xs text-slate-400 font-mono line-clamp-1">${escapeHtml(item.altTitles)}</p>` : ''}
                     </div>
-                    <div class="flex items-center justify-between no-click pt-2 border-t border-slate-800">
-                        <div class="flex items-center space-x-1 bg-slate-950 p-1 rounded border border-slate-800">
-                            <button onclick="adjustProgress('${item.id}', -1)" class="p-1 hover:bg-slate-800 text-slate-300 rounded"><i data-lucide="minus" class="w-3 h-3"></i></button>
-                            <span class="text-xs font-bold text-indigo-400 px-1">${item.progress || 0}/${item.total || '?'}</span>
-                            <button onclick="adjustProgress('${item.id}', 1)" class="p-1 bg-indigo-600 !text-white rounded"><i data-lucide="plus" class="w-3 h-3"></i></button>
+                    <div class="flex items-center justify-between no-click pt-1 sm:pt-1.5 border-t border-slate-800">
+                        <div class="flex items-center space-x-0.5 sm:space-x-1 bg-slate-950 p-0.5 rounded border border-slate-800">
+                            <button onclick="adjustProgress('${item.id}', -1)" class="p-0.5 hover:bg-slate-800 text-slate-300 rounded"><i data-lucide="minus" class="w-2.5 h-2.5"></i></button>
+                            <span class="text-[9px] sm:text-xs font-bold text-indigo-400 px-0.5">${item.progress || 0}/${item.total || '?'}</span>
+                            <button onclick="adjustProgress('${item.id}', 1)" class="p-0.5 bg-indigo-600 !text-white rounded"><i data-lucide="plus" class="w-2.5 h-2.5"></i></button>
                         </div>
-                        <button onclick="copyToClipboard('${escapeJsString(item.title)}')" class="text-[11px] text-slate-400 hover:text-indigo-400 flex items-center gap-1" title="Copy Title">
-                            <i data-lucide="copy" class="w-3 h-3"></i>
-                        </button>
                     </div>
                 </div>
             `;
@@ -1355,7 +1577,7 @@
             await loadItems();
             renderApp();
             closeEditModal();
-            showToast('Saved to SQLite & Local Vault!', 'success');
+            showToast('Saved to local vault!', 'success');
         }
 
         function openDataModal() { document.getElementById('data-modal').classList.remove('hidden'); }
@@ -1526,7 +1748,7 @@
                                     status progress
                                     media {
                                         id idMal
-                                        title { romaji english native }
+                                        title { english romaji native }
                                         coverImage { large }
                                         episodes chapters status genres description
                                     }
@@ -1535,6 +1757,7 @@
                         }
                     }
                 `;
+                const syncedBatch = [];
                 for (let t of ['ANIME', 'MANGA']) {
                     const res = await fetch('https://graphql.anilist.co', {
                         method: 'POST',
@@ -1548,9 +1771,21 @@
                             const m = e.media;
                             if (!m) continue;
                             const itemType = t.toLowerCase() === 'anime' ? 'anime' : 'manga';
-                            const title = m.title.english || m.title.romaji;
-                            const altArr = [m.title.romaji, m.title.native, m.title.english].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i&&v!==title);
-                            const existing = mediaItems.find(i => i.anilistId === m.id);
+                            
+                            const anilistPrimary = m.title.english || m.title.romaji || m.title.native;
+                            const existing = mediaItems.find(i => i.anilistId === m.id || i.malId === m.idMal);
+
+                            const finalTitle = (existing && existing.title) ? existing.title : anilistPrimary;
+
+                            const altSet = new Set();
+                            if (existing && existing.altTitles) {
+                                existing.altTitles.split('|').forEach(tStr => { if (tStr.trim()) altSet.add(tStr.trim()); });
+                            }
+                            [m.title.romaji, m.title.native, m.title.english].forEach(alt => {
+                                if (alt && alt.trim() && alt.trim().toLowerCase() !== finalTitle.toLowerCase()) {
+                                    altSet.add(alt.trim());
+                                }
+                            });
 
                             let mappedStatus = itemType === 'anime' ? 'Watching' : 'Reading';
                             if (e.status === 'COMPLETED') mappedStatus = 'Completed';
@@ -1564,28 +1799,30 @@
                                 anilistId: m.id,
                                 malId: m.idMal || existing?.malId || null,
                                 type: itemType,
-                                title: title,
-                                altTitles: altArr.join(' | '),
-                                thumbnail: m.coverImage?.large,
+                                title: finalTitle,
+                                altTitles: Array.from(altSet).join(' | '),
+                                thumbnail: m.coverImage?.large || (existing ? existing.thumbnail : ''),
                                 status: mappedStatus,
                                 progress: e.progress || 0,
-                                total: itemType === 'anime' ? (m.episodes || 0) : (m.chapters || 0),
-                                genres: m.genres || [],
-                                description: m.description || ''
+                                total: itemType === 'anime' ? (m.episodes || existing?.total || 0) : (m.chapters || existing?.total || 0),
+                                genres: (m.genres && m.genres.length) ? m.genres : (existing?.genres || []),
+                                description: m.description || (existing?.description || '')
                             };
-                            await saveItemToDB(item);
+                            syncedBatch.push(item);
                         }
                     }
                 }
+                await saveItemsBatchToDB(syncedBatch);
                 await loadItems();
                 renderApp();
-                showToast('AniList Pull Complete!', 'success');
+                showToast(`AniList Pull Complete! Synced ${syncedBatch.length} titles.`, 'success');
             } catch (err) { showToast('AniList pull failed', 'error'); }
         }
 
         async function syncSingleToAniList(item) {
             const token = getAniListToken();
-            if (!token) { showToast('AniList token required', 'error'); return; }
+            if (!token) { showToast('AniList token required', 'error'); return false; }
+            
             let targetId = item.anilistId;
             if (!targetId) {
                 try {
@@ -1603,9 +1840,15 @@
                         item.anilistId = targetId;
                         await saveItemToDB(item);
                     }
-                } catch (e) {}
+                } catch (e) {
+                    console.warn("AniList ID search network error for:", item.title);
+                }
             }
-            if (!targetId) { showToast(`Could not find "${item.title}" on AniList`, 'error'); return; }
+
+            if (!targetId) {
+                console.warn(`Skipped "${item.title}": Not found on AniList.`);
+                return false;
+            }
 
             let statusEnum = 'CURRENT';
             if (item.status === 'Completed') statusEnum = 'COMPLETED';
@@ -1623,23 +1866,36 @@
                     })
                 });
                 const d = await res.json();
-                if (d.data?.SaveMediaListEntry) showToast(`Synced "${item.title}" to AniList!`, 'success');
-                else showToast('AniList sync error', 'error');
-            } catch (e) { showToast('AniList network error', 'error'); }
+                if (d.data?.SaveMediaListEntry) {
+                    return true;
+                } else {
+                    console.warn(`Skipped "${item.title}": AniList mutation rejected.`, d.errors?.[0]?.message);
+                    return false;
+                }
+            } catch (e) {
+                console.warn(`Network error syncing "${item.title}" to AniList. Skipping...`, e);
+                return false;
+            }
         }
 
         async function pushAllToAniList() {
             const token = getAniListToken();
             if (!token) { showToast('AniList token required', 'error'); return; }
             const currentItems = mediaItems.filter(i => i.type === currentType);
-            showToast(`Syncing ${currentItems.length} items to AniList...`, 'info');
+            showToast(`Syncing ${currentItems.length} items to AniList (skipping missing titles)...`, 'info');
+            
+            let successCount = 0;
+            let skippedCount = 0;
+
             for (let item of currentItems) {
-                await syncSingleToAniList(item);
+                const ok = await syncSingleToAniList(item);
+                if (ok) successCount++;
+                else skippedCount++;
+                await new Promise(r => setTimeout(r, 450));
             }
-            showToast('AniList Push Complete!', 'success');
+            showToast(`AniList Push Complete! Synced: ${successCount}, Skipped: ${skippedCount}`, 'success');
         }
 
-        // --- MYANIMELIST (MAL) PULL & PUSH VIA PYTHON BACKEND PROXY ---
         async function pullFromMAL() {
             const token = getMalAccessToken();
             if (!token) { showToast('MAL Access Token required', 'error'); return; }
@@ -1763,11 +2019,12 @@
         function importApiResult(m) {
             closeApiSearchModal();
             openEditModal();
-            const title = m.title.english || m.title.romaji;
-            const altArr = [m.title.romaji, m.title.native, m.title.english].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i&&v!==title);
+            const primaryTitle = m.title.english || m.title.romaji || m.title.native;
+            const altArr = [m.title.romaji, m.title.native, m.title.english].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i&&v!==primaryTitle);
+            
             document.getElementById('edit-anilist-id').value = m.id;
             document.getElementById('edit-mal-id').value = m.idMal || '';
-            document.getElementById('edit-title').value = title;
+            document.getElementById('edit-title').value = primaryTitle;
             document.getElementById('edit-alt-titles').value = altArr.join(' | ');
             document.getElementById('edit-thumbnail').value = m.coverImage?.large || '';
             document.getElementById('edit-total').value = currentType === 'anime' ? m.episodes || 0 : m.chapters || 0;
