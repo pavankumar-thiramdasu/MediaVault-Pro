@@ -1,0 +1,1816 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Anime & Manga / Manhwa Local Vault</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: '#f0f5ff',
+                            100: '#e0ebff',
+                            500: '#6366f1',
+                            600: '#4f46e5',
+                            700: '#4338ca',
+                            800: '#3730a3',
+                            900: '#312e81',
+                            dark: '#0f172a',
+                            card: '#1e293b'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- SheetJS for Excel / CSV Upload & Export -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0b0f19;
+            color: #f1f5f9;
+            transition: background-color 0.2s ease, color 0.2s ease;
+        }
+        /* Light Mode Overrides (keeps Dark Mode 100% identical) */
+        html:not(.dark) body {
+            background-color: #f1f5f9;
+            color: #0f172a;
+        }
+        html:not(.dark) .bg-slate-900,
+        html:not(.dark) .bg-slate-900\/90,
+        html:not(.dark) .bg-slate-900\/60 {
+            background-color: #ffffff !important;
+        }
+        html:not(.dark) .bg-slate-950,
+        html:not(.dark) .bg-slate-950\/80 {
+            background-color: #f8fafc !important;
+        }
+        html:not(.dark) .bg-slate-800 {
+            background-color: #e2e8f0 !important;
+            color: #1e293b !important;
+        }
+        html:not(.dark) .border-slate-800,
+        html:not(.dark) .border-slate-800\/80,
+        html:not(.dark) .border-slate-700 {
+            border-color: #cbd5e1 !important;
+        }
+        html:not(.dark) .text-white,
+        html:not(.dark) .text-slate-100,
+        html:not(.dark) .text-slate-200 {
+            color: #0f172a !important;
+        }
+        html:not(.dark) .text-slate-300 {
+            color: #334155 !important;
+        }
+        html:not(.dark) .text-slate-400 {
+            color: #475569 !important;
+        }
+        html:not(.dark) #detail-header-bg {
+            background: linear-gradient(to right, #e0e7ff, #ede9fe, #e0e7ff) !important;
+        }
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        html:not(.dark) ::-webkit-scrollbar-track {
+            background: #e2e8f0;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #475569;
+        }
+        .line-clamp-1 {
+            display: -webkit-box;
+            -webkit-line-clamp: 1;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+        .line-clamp-2 {
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-indigo-500 selection:text-white">
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Header Navigation -->
+    <header class="bg-slate-900/90 backdrop-blur-md border-b border-slate-800 sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between h-16">
+                <!-- Logo & Title -->
+                <div class="flex items-center space-x-3">
+                    <div class="p-2 bg-indigo-600 rounded-lg text-white shadow-lg shadow-indigo-500/30">
+                        <i data-lucide="library" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <h1 class="text-xl font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent">
+                                MediaVault Pro
+                            </h1>
+                            <span id="db-mode-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hidden sm:inline-block">
+                                Local DB
+                            </span>
+                        </div>
+                        <p class="text-xs text-slate-400 hidden sm:block">Anime & Manhwa Local Archiver</p>
+                    </div>
+                </div>
+
+                <!-- Navigation Tabs -->
+                <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
+                    <button id="tab-btn-anime" onclick="switchType('anime')" 
+                            class="flex items-center space-x-2 px-3 sm:px-4 py-1.5 rounded-lg text-sm font-medium transition-all duration-200">
+                        <i data-lucide="tv" class="w-4 h-4"></i>
+                        <span>Anime</span>
+                        <span id="badge-anime-count" class="ml-1 px-1.5 py-0.5 text-xs bg-indigo-500/20 text-indigo-300 rounded-full">0</span>
+                    </button>
+                    <button id="tab-btn-manga" onclick="switchType('manga')" 
+                            class="flex items-center space-x-2 px-3 sm:px-4 py-1.5 rounded-lg text-sm font-medium transition-all duration-200">
+                        <i data-lucide="book-open" class="w-4 h-4"></i>
+                        <span>Manga / Manhwa</span>
+                        <span id="badge-manga-count" class="ml-1 px-1.5 py-0.5 text-xs bg-purple-500/20 text-purple-300 rounded-full">0</span>
+                    </button>
+                </div>
+
+                <!-- Action Buttons -->
+                <div class="flex items-center space-x-1.5 sm:space-x-2">
+                    <button onclick="toggleTheme()" id="theme-toggle-btn" class="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg transition-all" title="Toggle Dark / Light Mode">
+                        <i data-lucide="sun" id="theme-icon" class="w-4 h-4 text-amber-400"></i>
+                    </button>
+                    <button onclick="openNetworkModal()" class="flex items-center space-x-1.5 px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 text-sm font-medium rounded-lg transition-all" title="Tailscale & Wi-Fi Mobile Access">
+                        <i data-lucide="smartphone" class="w-4 h-4"></i>
+                        <span class="hidden lg:inline">Tailscale / Mobile</span>
+                    </button>
+                    <button onclick="openStatsModal()" class="flex items-center space-x-1.5 px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 text-sm font-medium rounded-lg transition-all" title="Vault Statistics">
+                        <i data-lucide="bar-chart-2" class="w-4 h-4"></i>
+                        <span class="hidden md:inline">Stats</span>
+                    </button>
+                    <button onclick="openSyncSettingsModal()" class="flex items-center space-x-1.5 px-3 py-2 bg-sky-600 hover:bg-sky-500 !text-white text-sm font-medium rounded-lg shadow-md transition-all" title="API Sync Settings">
+                        <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+                        <span class="hidden xl:inline">API Sync & Settings</span>
+                    </button>
+                    <button onclick="openApiSearchModal()" class="flex items-center space-x-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white text-sm font-medium rounded-lg shadow-md transition-all" title="Auto Fetch">
+                        <i data-lucide="sparkles" class="w-4 h-4"></i>
+                        <span class="hidden lg:inline">Auto Fetch</span>
+                    </button>
+                    <button onclick="openEditModal()" class="flex items-center space-x-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-sm font-medium rounded-lg transition-all" title="Add Entry">
+                        <i data-lucide="plus" class="w-4 h-4"></i>
+                        <span class="hidden md:inline">Add</span>
+                    </button>
+                    <button onclick="openDataModal()" class="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg transition-all" title="Backup & Excel Export">
+                        <i data-lucide="database" class="w-5 h-5"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Toolbar -->
+    <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-2 w-full space-y-4">
+        <div class="flex flex-col md:flex-row gap-4 items-stretch md:items-center justify-between bg-slate-900/60 p-4 rounded-2xl border border-slate-800/80 shadow-md">
+            
+            <div class="relative flex-1">
+                <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400"></i>
+                <input type="text" id="search-input" oninput="handleSearch(this.value)" 
+                       placeholder="Search by title, alternate title, studio, genres..." 
+                       class="w-full pl-10 pr-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+            </div>
+
+            <div class="flex flex-wrap items-center gap-3">
+                <div class="flex items-center space-x-2">
+                    <span class="text-xs text-slate-400 font-medium uppercase tracking-wider">Group:</span>
+                    <select id="group-by-select" onchange="changeGroupBy(this.value)" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                        <option value="status">By Status</option>
+                        <option value="genre">By Genre</option>
+                        <option value="none">Flat (No Grouping)</option>
+                    </select>
+                </div>
+
+                <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
+                    <button id="view-mode-grid" onclick="setViewMode('grid')" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition-all">
+                        <i data-lucide="layout-grid" class="w-4 h-4"></i>
+                    </button>
+                    <button id="view-mode-list" onclick="setViewMode('list')" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition-all">
+                        <i data-lucide="list" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Horizontal Status Filter Tabs -->
+        <div class="flex items-center space-x-1.5 overflow-x-auto pb-1 border-b border-slate-800/80" id="status-tabs-container"></div>
+    </section>
+
+    <!-- Main Content Container -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex-1 w-full" id="content-container">
+    </main>
+
+    <!-- Tailscale & Local Wi-Fi Mobile Access Modal -->
+    <div id="network-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
+            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+                <div class="flex items-center space-x-2">
+                    <i data-lucide="smartphone" class="w-5 h-5 text-emerald-400"></i>
+                    <h3 class="text-lg font-bold text-white">Mobile, Tablet & Tailscale VPN Access</h3>
+                </div>
+                <button onclick="closeNetworkModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="p-6 space-y-5 overflow-y-auto flex-1">
+                <div id="network-status-banner" class="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between">
+                    <div class="flex items-center space-x-2.5">
+                        <i data-lucide="database" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                        <div>
+                            <p id="sqlite-status-title" class="text-xs font-bold text-emerald-400">Checking Python SQLite Server...</p>
+                            <p id="sqlite-status-desc" class="text-[11px] text-slate-400">Run <code class="text-slate-200">python app.py</code> on your laptop to enable SQLite & mobile sync.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <!-- Tailscale VPN Card -->
+                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
+                        <div class="space-y-1">
+                            <span class="px-2 py-0.5 text-[10px] font-bold uppercase bg-indigo-500/20 text-indigo-400 rounded">Anywhere Access</span>
+                            <h4 class="text-sm font-bold text-white flex items-center gap-1.5 pt-1">
+                                <i data-lucide="shield" class="w-4 h-4 text-indigo-400"></i> Tailscale VPN URL
+                            </h4>
+                            <p class="text-[11px] text-slate-400">Access from your phone/tablet anywhere when connected to your Tailscale account.</p>
+                        </div>
+                        <div id="tailscale-qr-box" class="flex justify-center py-2"></div>
+                        <div class="flex items-center gap-2">
+                            <input type="text" id="tailscale-url-input" readonly value="Detecting Tailscale IP..." class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs font-mono text-indigo-300">
+                            <button onclick="copyToClipboard(document.getElementById('tailscale-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs">
+                                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Same Wi-Fi LAN Card -->
+                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
+                        <div class="space-y-1">
+                            <span class="px-2 py-0.5 text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-400 rounded">Same Wi-Fi Access</span>
+                            <h4 class="text-sm font-bold text-white flex items-center gap-1.5 pt-1">
+                                <i data-lucide="wifi" class="w-4 h-4 text-emerald-400"></i> Local Wi-Fi URL
+                            </h4>
+                            <p class="text-[11px] text-slate-400">Open on any phone or tablet connected to the same home Wi-Fi network.</p>
+                        </div>
+                        <div id="lan-qr-box" class="flex justify-center py-2"></div>
+                        <div class="flex items-center gap-2">
+                            <input type="text" id="lan-url-input" readonly value="Detecting Wi-Fi IP..." class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs font-mono text-emerald-300">
+                            <button onclick="copyToClipboard(document.getElementById('lan-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs">
+                                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 text-xs space-y-1.5">
+                    <h5 class="font-bold text-slate-200 flex items-center gap-1.5">
+                        <i data-lucide="terminal" class="w-4 h-4 text-indigo-400"></i> How to Host on Your Laptop (SQLite + Tailscale + Wi-Fi):
+                    </h5>
+                    <p class="text-slate-400">1. Run <code class="text-emerald-400 font-mono">python app.py</code> (or <code class="text-emerald-400 font-mono">python app.py --lan --tailscale</code>). It automatically opens <code class="text-slate-200">index.html</code> in your browser and serves on <code class="text-slate-200">0.0.0.0:8080</code>.</p>
+                    <p class="text-slate-400">2. <b>Two ways to use Tailscale on Mobile/Tablet:</b></p>
+                    <ul class="list-disc list-inside text-slate-400 pl-2 space-y-1">
+                        <li><b>Direct Tailscale IP (No extra command needed):</b> Because <code class="text-slate-200">app.py</code> binds to <code class="text-slate-200">0.0.0.0</code>, you can immediately open <code class="text-indigo-300 font-mono">http://100.x.y.z:8080</code> on your phone!</li>
+                        <li><b>Tailscale Serve Background Proxy:</b> Run <code class="text-indigo-300 font-mono">tailscale serve --bg 8080</code> in CMD (or click the button below) to serve over HTTPS MagicDNS.</li>
+                    </ul>
+                    <div class="pt-2 flex items-center justify-between gap-2 border-t border-slate-800/80">
+                        <span id="ts-serve-dns-label" class="text-[11px] text-slate-400 font-mono truncate">Command: tailscale serve --bg 8080</span>
+                        <button onclick="enableTailscaleServeFromUI()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shrink-0 transition-all">
+                            Run tailscale serve --bg
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- API Sync & Settings Modal (AniList & MAL as requested) -->
+    <div id="anilist-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
+            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+                <div class="flex items-center space-x-2">
+                    <i data-lucide="refresh-cw" class="w-5 h-5 text-sky-400"></i>
+                    <h3 class="text-lg font-bold text-white">API Sync & Settings (AniList & MAL)</h3>
+                </div>
+                <button onclick="closeAniListModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="p-6 space-y-6 overflow-y-auto flex-1">
+                <!-- ANILIST CONFIG CARD -->
+                <div class="space-y-3 bg-slate-950 p-4 rounded-xl border border-slate-800">
+                    <h4 class="text-xs font-bold text-sky-400 uppercase tracking-wider flex items-center justify-between">
+                        <span class="flex items-center gap-1.5"><i data-lucide="layers" class="w-4 h-4"></i> AniList Config</span>
+                        <span id="anilist-user-badge" class="text-xs text-slate-400 font-medium normal-case">Checking...</span>
+                    </h4>
+                    <div class="flex gap-2">
+                        <input type="password" id="anilist-token-input" placeholder="Paste your AniList OAuth token..." 
+                               class="flex-1 px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs focus:border-sky-500 focus:outline-none text-slate-200 font-mono">
+                        <button onclick="toggleTokenVisibility('anilist-token-input')" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs">
+                            <i data-lucide="eye" class="w-4 h-4"></i>
+                        </button>
+                        <button onclick="saveAndVerifyToken()" class="px-3 py-2 bg-sky-600 hover:bg-sky-500 !text-white rounded-xl text-xs font-semibold transition-all">
+                            Save
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800/80">
+                        <button onclick="pullFromAniList()" class="p-3 bg-slate-900 hover:bg-slate-850 border border-slate-800 rounded-xl text-left space-y-1 transition-all">
+                            <div class="flex items-center space-x-2 text-sky-400 font-semibold text-xs">
+                                <i data-lucide="download-cloud" class="w-4 h-4"></i>
+                                <span>Pull from AniList</span>
+                            </div>
+                            <p class="text-[11px] text-slate-400">Download watch/read list to local DB.</p>
+                        </button>
+
+                        <button onclick="pushAllToAniList()" class="p-3 bg-slate-900 hover:bg-slate-850 border border-slate-800 rounded-xl text-left space-y-1 transition-all">
+                            <div class="flex items-center space-x-2 text-emerald-400 font-semibold text-xs">
+                                <i data-lucide="upload-cloud" class="w-4 h-4"></i>
+                                <span>Push All to AniList</span>
+                            </div>
+                            <p class="text-[11px] text-slate-400">Upload progress & statuses to AniList.</p>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- MYANIMELIST (MAL) CONFIG CARD -->
+                <div class="space-y-3 bg-slate-950 p-4 rounded-xl border border-slate-800">
+                    <h4 class="text-xs font-bold text-blue-400 uppercase tracking-wider flex items-center justify-between">
+                        <span class="flex items-center gap-1.5"><i data-lucide="globe" class="w-4 h-4"></i> MyAnimeList (MAL) Config</span>
+                        <span id="mal-status-badge" class="text-xs text-slate-400 font-medium normal-case">Configured locally</span>
+                    </h4>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-[11px] text-slate-400 font-semibold mb-1">MAL Client ID</label>
+                            <input type="text" id="mal-client-id-input" placeholder="" 
+                                   class="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs focus:border-blue-500 focus:outline-none text-slate-200 font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] text-slate-400 font-semibold mb-1">MAL Client Secret (Optional)</label>
+                            <input type="password" id="mal-client-secret-input" placeholder="Paste Client Secret if any..." 
+                                   class="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs focus:border-blue-500 focus:outline-none text-slate-200 font-mono">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-slate-400 font-semibold mb-1">MAL Access Token (Bearer)</label>
+                        <div class="flex gap-2">
+                            <input type="password" id="mal-token-input" placeholder="Paste MAL Access token or click 1-Click Login below..." 
+                                   class="flex-1 px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs focus:border-blue-500 focus:outline-none text-slate-200 font-mono">
+                            <button onclick="toggleTokenVisibility('mal-token-input')" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs">
+                                <i data-lucide="eye" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap justify-between items-center gap-2 pt-1">
+                        <div class="flex items-center gap-2">
+                            <button onclick="saveMalConfig()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 !text-white rounded-lg text-xs font-semibold transition-all">
+                                Save MAL Keys
+                            </button>
+                            <button onclick="startMalOAuthViaPython()" class="px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-lg text-xs font-semibold transition-all" title="Requires python app.py running">
+                                1-Click MAL OAuth Login
+                            </button>
+                        </div>
+                        <a href="https://myanimelist.net/apiconfig" target="_blank" class="text-xs text-indigo-400 hover:underline">
+                            Open MAL API Console ↗
+                        </a>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800/80">
+                        <button onclick="pullFromMAL()" class="p-3 bg-slate-900 hover:bg-slate-850 border border-slate-800 rounded-xl text-left space-y-1 transition-all">
+                            <div class="flex items-center space-x-2 text-blue-400 font-semibold text-xs">
+                                <i data-lucide="download-cloud" class="w-4 h-4"></i>
+                                <span>Pull from MAL</span>
+                            </div>
+                            <p class="text-[11px] text-slate-400">Import your MAL anime/manga list via Python proxy.</p>
+                        </button>
+
+                        <button onclick="pushAllToMAL()" class="p-3 bg-slate-900 hover:bg-slate-850 border border-slate-800 rounded-xl text-left space-y-1 transition-all">
+                            <div class="flex items-center space-x-2 text-emerald-400 font-semibold text-xs">
+                                <i data-lucide="upload-cloud" class="w-4 h-4"></i>
+                                <span>Push All to MAL</span>
+                            </div>
+                            <p class="text-[11px] text-slate-400">Upload progress & statuses to MAL via Python proxy.</p>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- HOW TO GET MAL TOKEN GUIDE -->
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 text-xs space-y-2">
+                    <h5 class="font-bold text-slate-300 flex items-center gap-1.5">
+                        <i data-lucide="help-circle" class="w-4 h-4 text-amber-400"></i> How to Sync with MyAnimeList (MAL) using Python:
+                    </h5>
+                    <ol class="list-decimal list-inside text-slate-400 space-y-1 pl-1">
+                        <li>Run <code class="text-slate-200">python app.py</code> and open <code class="text-indigo-400">http://localhost:8080/index.html</code>.</li>
+                        <li>Paste your <b>MAL Access Token</b> above (or click <b>1-Click MAL OAuth Login</b> after saving your Client ID & Secret).</li>
+                        <li>Click <b>Pull from MAL</b> or <b>Push All to MAL</b>—the Python server handles all MAL API requests without browser CORS errors!</li>
+                    </ol>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Vault Statistics & Analytics Modal (Restored Genres Breakdown) -->
+    <div id="stats-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
+            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+                <div class="flex items-center space-x-2">
+                    <i data-lucide="bar-chart-2" class="w-5 h-5 text-amber-400"></i>
+                    <h3 class="text-lg font-bold text-white">Vault Statistics & Analytics</h3>
+                </div>
+                <button onclick="closeStatsModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="p-6 overflow-y-auto flex-1 space-y-6">
+                <!-- Summary Cards -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                        <p class="text-xs text-slate-400 uppercase font-semibold">Total Anime</p>
+                        <p id="stat-total-anime" class="text-2xl font-bold text-indigo-400 mt-1">0</p>
+                    </div>
+                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                        <p class="text-xs text-slate-400 uppercase font-semibold">Episodes Watched</p>
+                        <p id="stat-total-eps" class="text-2xl font-bold text-emerald-400 mt-1">0</p>
+                    </div>
+                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                        <p class="text-xs text-slate-400 uppercase font-semibold">Total Manga / Manhwa</p>
+                        <p id="stat-total-manga" class="text-2xl font-bold text-purple-400 mt-1">0</p>
+                    </div>
+                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                        <p class="text-xs text-slate-400 uppercase font-semibold">Chapters Read</p>
+                        <p id="stat-total-chaps" class="text-2xl font-bold text-amber-400 mt-1">0</p>
+                    </div>
+                </div>
+
+                <!-- Status Breakdown -->
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
+                    <h4 class="text-xs font-bold text-slate-300 uppercase tracking-wider">Status Breakdown</h4>
+                    <div id="stat-status-breakdown" class="grid grid-cols-2 sm:grid-cols-5 gap-3"></div>
+                </div>
+
+                <!-- Top Genres Breakdown -->
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
+                    <h4 class="text-xs font-bold text-slate-300 uppercase tracking-wider">Top Genres in Vault</h4>
+                    <div id="stat-genres-breakdown" class="flex flex-wrap gap-2"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Manual Edit / Add Entry Modal -->
+    <div id="edit-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
+            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+                <h3 id="edit-modal-heading" class="text-lg font-bold text-white">Add New Title</h3>
+                <button onclick="closeEditModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <form id="edit-form" onsubmit="handleSaveItem(event)" class="p-6 overflow-y-auto flex-1 space-y-4">
+                <input type="hidden" id="edit-id">
+                <input type="hidden" id="edit-type">
+                <input type="hidden" id="edit-anilist-id">
+                <input type="hidden" id="edit-mal-id">
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Primary Title *</label>
+                    <input type="text" id="edit-title" required class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Alternate Titles (separated with '|')</label>
+                    <input type="text" id="edit-alt-titles" placeholder="Naega Jugin Deuraegon-gwa Gyeolhonhaetda | 내가 죽인 드래곤과 결혼했다" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Cover Thumbnail Image URL</label>
+                    <input type="url" id="edit-thumbnail" placeholder="https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Status *</label>
+                        <select id="edit-status" required class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
+                        </select>
+                    </div>
+                    <div>
+                        <label id="label-progress" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Progress</label>
+                        <input type="number" min="0" id="edit-progress" value="0" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
+                    </div>
+                    <div>
+                        <label id="label-total" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Total Chapters/Eps</label>
+                        <input type="number" min="0" id="edit-total" placeholder="0" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Genres (comma separated)</label>
+                    <input type="text" id="edit-genres" placeholder="Action, Fantasy, Adventure" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Hosting / Reading Links</label>
+                    <textarea id="edit-links" rows="2" placeholder="ThunderScans: https://...&#10;AsuraScans: https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200 font-mono text-xs"></textarea>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Description / Synopsis</label>
+                    <textarea id="edit-description" rows="3" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200"></textarea>
+                </div>
+
+                <div class="pt-4 flex justify-end space-x-3 border-t border-slate-800">
+                    <button type="button" onclick="closeEditModal()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-sm font-medium">Cancel</button>
+                    <button type="submit" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-sm font-medium shadow-md">Save Entry</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Detailed View Modal -->
+    <div id="detail-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-slate-800 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
+            <div id="detail-header-bg" class="p-6 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border-b border-slate-800 relative">
+                <button onclick="closeDetailModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white p-1.5 rounded-lg bg-slate-900/60">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+                <div class="flex flex-col sm:flex-row gap-5 items-start">
+                    <img id="detail-img" src="" class="w-28 h-40 object-cover rounded-xl shadow-lg border border-slate-700/50 shrink-0" onerror="this.src='https://placehold.co/200x300/1e293b/94a3b8?text=No+Cover'">
+                    <div class="space-y-2 flex-1 min-w-0">
+                        <div class="flex items-center space-x-2 flex-wrap gap-y-1">
+                            <span id="detail-type-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md"></span>
+                            <span id="detail-status-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-slate-800 text-slate-300"></span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <h2 id="detail-title" class="text-xl font-bold text-white leading-tight"></h2>
+                            <button id="copy-title-btn" class="text-slate-400 hover:text-indigo-400 p-1" title="Copy Title">
+                                <i data-lucide="copy" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                        <div id="detail-alt-container" class="space-y-1">
+                            <p id="detail-alt-titles" class="text-xs text-slate-300 font-mono bg-slate-950/80 p-2 rounded-lg border border-slate-800/80 break-words"></p>
+                        </div>
+                        <!-- Description right under title -->
+                        <div id="detail-description" class="text-xs text-slate-300 leading-relaxed pt-1"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Detail Tabs -->
+            <div class="flex items-center space-x-2 px-6 bg-slate-950 border-b border-slate-800 overflow-x-auto">
+                <button onclick="switchDetailTab('overview')" id="detail-tab-btn-overview" class="px-4 py-3 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500 whitespace-nowrap">Overview & Links</button>
+                <button onclick="switchDetailTab('characters')" id="detail-tab-btn-characters" class="px-4 py-3 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap">Characters</button>
+                <button onclick="switchDetailTab('staff')" id="detail-tab-btn-staff" class="px-4 py-3 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap">Staff / Authors</button>
+                <button onclick="switchDetailTab('stats')" id="detail-tab-btn-stats" class="px-4 py-3 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap">AniList Stats</button>
+            </div>
+
+            <!-- Detail Content -->
+            <div class="p-6 overflow-y-auto flex-1 space-y-6">
+                <!-- Overview Tab -->
+                <div id="detail-tab-overview" class="space-y-6">
+                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex items-center justify-between">
+                        <div>
+                            <p class="text-xs font-semibold text-slate-400 uppercase">Current Progress</p>
+                            <p class="text-2xl font-bold text-white mt-0.5">
+                                <span id="detail-progress">0</span> / <span id="detail-total">?</span>
+                                <span id="detail-unit-label" class="text-sm font-normal text-slate-400 ml-1"></span>
+                            </p>
+                        </div>
+                        <div class="flex items-center space-x-2">
+                            <button id="detail-btn-minus" class="p-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-bold border border-slate-700">
+                                <i data-lucide="minus" class="w-4 h-4"></i>
+                            </button>
+                            <button id="detail-btn-plus" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg font-bold shadow-md flex items-center gap-1.5 text-sm">
+                                <i data-lucide="plus" class="w-4 h-4"></i> Increment
+                            </button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <p class="text-xs font-semibold text-slate-400 uppercase mb-2">Genres</p>
+                        <div id="detail-genres" class="flex flex-wrap gap-1.5"></div>
+                    </div>
+
+                    <div>
+                        <p class="text-xs font-semibold text-slate-400 uppercase mb-2">Hosting & Reading Links</p>
+                        <div id="detail-links" class="flex flex-wrap gap-2"></div>
+                    </div>
+                </div>
+
+                <!-- Characters Tab -->
+                <div id="detail-tab-characters" class="hidden space-y-4">
+                    <h4 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Characters</h4>
+                    <div id="detail-characters-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <p class="text-xs text-slate-500">Loading characters...</p>
+                    </div>
+                </div>
+
+                <!-- Staff Tab -->
+                <div id="detail-tab-staff" class="hidden space-y-4">
+                    <h4 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Staff & Authors</h4>
+                    <div id="detail-staff-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <p class="text-xs text-slate-500">Loading staff...</p>
+                    </div>
+                </div>
+
+                <!-- Stats Tab -->
+                <div id="detail-tab-stats" class="hidden space-y-4">
+                    <h4 class="text-xs font-bold text-slate-400 uppercase tracking-wider">AniList Statistics</h4>
+                    <div id="detail-stats-container" class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        <p class="text-xs text-slate-500">Loading stats...</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-slate-950 p-4 border-t border-slate-800 flex flex-wrap justify-between items-center gap-2">
+                <button id="detail-delete-btn" class="px-3 py-2 bg-red-500/10 text-red-400 rounded-lg text-xs font-medium border border-red-500/20 flex items-center gap-1.5">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i> Delete
+                </button>
+                <div class="flex flex-wrap space-x-2">
+                    <button id="detail-sync-anilist-btn" class="px-3 py-2 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 rounded-lg text-xs font-medium flex items-center gap-1">
+                        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sync AniList
+                    </button>
+                    <button id="detail-sync-mal-btn" class="px-3 py-2 bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/30 rounded-lg text-xs font-medium flex items-center gap-1">
+                        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sync MAL
+                    </button>
+                    <button onclick="closeDetailModal()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-medium">Close</button>
+                    <button id="detail-edit-btn" class="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-medium flex items-center gap-1.5">
+                        <i data-lucide="edit" class="w-4 h-4"></i> Edit
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Auto Fetch Modal -->
+    <div id="api-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
+            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+                <div class="flex items-center space-x-2">
+                    <i data-lucide="sparkles" class="w-5 h-5 text-indigo-400"></i>
+                    <h3 class="text-lg font-bold text-white">Auto Fetch</h3>
+                </div>
+                <button onclick="closeApiSearchModal()" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <div class="p-6 space-y-4 flex-1 overflow-y-auto">
+                <div class="flex gap-2">
+                    <input type="text" id="api-search-input" onkeydown="if(event.key==='Enter') searchOnlineApi()" placeholder="Type title..." class="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
+                    <button onclick="searchOnlineApi()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-xl text-sm font-medium">Search</button>
+                </div>
+                <div id="api-results" class="space-y-3 pt-2"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Data Modal -->
+    <div id="data-modal" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-slate-800 w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col">
+            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+                <h3 class="text-lg font-bold text-white">Backup, Import & Export</h3>
+                <button onclick="closeDataModal()" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <div class="p-6 space-y-6">
+                <div class="grid grid-cols-2 gap-3">
+                    <button onclick="exportJSON()" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center space-x-3">
+                        <i data-lucide="file-json" class="w-6 h-6 text-indigo-400"></i>
+                        <div>
+                            <p class="text-sm font-semibold text-slate-200">Export JSON</p>
+                            <p class="text-xs text-slate-500">Full backup file</p>
+                        </div>
+                    </button>
+                    <button onclick="exportExcel()" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center space-x-3">
+                        <i data-lucide="file-spreadsheet" class="w-6 h-6 text-emerald-400"></i>
+                        <div>
+                            <p class="text-sm font-semibold text-slate-200">Export Excel</p>
+                            <p class="text-xs text-slate-500">Spreadsheet (.xlsx)</p>
+                        </div>
+                    </button>
+                </div>
+                <div class="space-y-2 pt-4 border-t border-slate-800">
+                    <h4 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Import File (Excel / CSV / JSON)</h4>
+                    <label class="flex flex-col items-center justify-center w-full h-28 border-2 border-slate-800 border-dashed rounded-xl cursor-pointer bg-slate-950 hover:border-indigo-500 transition-all">
+                        <div class="flex flex-col items-center justify-center pt-4 pb-4 text-center px-4">
+                            <i data-lucide="upload-cloud" class="w-6 h-6 text-slate-400 mb-1"></i>
+                            <p class="text-xs text-slate-300 font-medium">Click to upload Excel (.xlsx, .csv) or JSON file</p>
+                        </div>
+                        <input type="file" id="import-file-input" accept=".json,.xlsx,.xls,.csv,.txt" onchange="handleFileUpload(event)" class="hidden" />
+                    </label>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const DEFAULT_ANILIST_TOKEN = "";
+        const DEFAULT_MAL_CLIENT_ID = "";
+
+        const MANGA_STATUSES = ['Reading', 'Completed', 'On Hold', 'Dropped', 'Plan to Read'];
+        const ANIME_STATUSES = ['Watching', 'Completed', 'On Hold', 'Dropped', 'Plan to Watch'];
+
+        let currentType = 'manga';
+        let currentViewMode = 'grid';
+        let currentGroupBy = 'status';
+        let currentStatusFilter = 'ALL';
+        let searchQuery = '';
+        let mediaItems = [];
+        let db = null;
+        let usePythonSQLite = false;
+        let activeDetailItem = null;
+
+        function getAniListToken() { return localStorage.getItem('anilist_access_token') || DEFAULT_ANILIST_TOKEN; }
+        function getMalClientId() { return localStorage.getItem('mal_client_id') || DEFAULT_MAL_CLIENT_ID; }
+        function getMalClientSecret() { return localStorage.getItem('mal_client_secret') || ''; }
+        function getMalAccessToken() { return localStorage.getItem('mal_access_token') || ''; }
+
+        // --- DARK / LIGHT THEME TOGGLE ---
+        function initTheme() {
+            const savedTheme = localStorage.getItem('mediavault_theme') || 'dark';
+            if (savedTheme === 'light') {
+                document.documentElement.classList.remove('dark');
+            } else {
+                document.documentElement.classList.add('dark');
+            }
+            updateThemeIcon();
+        }
+
+        function toggleTheme() {
+            const isDark = document.documentElement.classList.toggle('dark');
+            localStorage.setItem('mediavault_theme', isDark ? 'dark' : 'light');
+            updateThemeIcon();
+            showToast(`Switched to ${isDark ? 'Dark' : 'Light'} Mode`, 'info');
+        }
+
+        function updateThemeIcon() {
+            const icon = document.getElementById('theme-icon');
+            if (!icon) return;
+            const isDark = document.documentElement.classList.contains('dark');
+            icon.setAttribute('data-lucide', isDark ? 'sun' : 'moon');
+            lucide.createIcons();
+        }
+
+        function toggleTokenVisibility(inputId) {
+            const input = document.getElementById(inputId);
+            if (input) input.type = input.type === 'password' ? 'text' : 'password';
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+        }
+        function escapeJsString(str) {
+            if (!str) return '';
+            return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"');
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+            const toast = document.createElement('div');
+            let bg = type === 'success' ? 'bg-emerald-600' : (type === 'error' ? 'bg-red-600' : 'bg-indigo-600');
+            toast.className = `px-4 py-3 rounded-xl shadow-xl text-xs font-semibold !text-white transition-all transform translate-y-2 opacity-0 ${bg}`;
+            toast.innerHTML = escapeHtml(message);
+            container.appendChild(toast);
+            requestAnimationFrame(() => toast.classList.remove('translate-y-2', 'opacity-0'));
+            setTimeout(() => { toast.classList.add('opacity-0', 'translate-y-2'); setTimeout(() => toast.remove(), 300); }, 3500);
+        }
+
+        function copyToClipboard(text) {
+            if (!text) return;
+            const el = document.createElement('textarea');
+            el.value = text;
+            document.body.appendChild(el);
+            el.select();
+            document.execCommand('copy');
+            document.body.removeChild(el);
+            showToast('Copied to clipboard!', 'success');
+        }
+
+        // --- HYBRID STORAGE ENGINE: PYTHON SQLITE + INDEXEDDB FALLBACK ---
+        function initDB() {
+            return new Promise((resolve, reject) => {
+                const req = indexedDB.open('MediaVaultProDB_v2', 1);
+                req.onupgradeneeded = (e) => {
+                    const dbInstance = e.target.result;
+                    if (!dbInstance.objectStoreNames.contains('media')) dbInstance.createObjectStore('media', { keyPath: 'id' });
+                };
+                req.onsuccess = (e) => { db = e.target.result; resolve(db); };
+                req.onerror = (e) => reject(e);
+            });
+        }
+
+        async function checkPythonBackend() {
+            const badge = document.getElementById('db-mode-badge');
+            try {
+                const res = await fetch('/api/status', { cache: 'no-store' });
+                if (res.ok) {
+                    const data = await res.json();
+                    usePythonSQLite = true;
+                    if (badge) {
+                        badge.innerText = 'SQLite Connected';
+                        badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
+                    }
+                    // Sync shared tokens from Python SQLite if present
+                    if (data.settings) {
+                        if (data.settings.anilist_access_token) localStorage.setItem('anilist_access_token', data.settings.anilist_access_token);
+                        if (data.settings.mal_client_id) localStorage.setItem('mal_client_id', data.settings.mal_client_id);
+                        if (data.settings.mal_client_secret) localStorage.setItem('mal_client_secret', data.settings.mal_client_secret);
+                        if (data.settings.mal_access_token) localStorage.setItem('mal_access_token', data.settings.mal_access_token);
+                    }
+                    return true;
+                }
+            } catch (e) {
+                usePythonSQLite = false;
+            }
+            if (badge) {
+                badge.innerText = 'IndexedDB Mode';
+                badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30';
+            }
+            return false;
+        }
+
+        async function getAllItemsFromDB() {
+            if (usePythonSQLite) {
+                try {
+                    const res = await fetch('/api/items', { cache: 'no-store' });
+                    if (res.ok) {
+                        const items = await res.json();
+                        return items || [];
+                    }
+                } catch (e) { console.warn('SQLite read fallback to IndexedDB', e); }
+            }
+            return new Promise((resolve) => {
+                if (!db) return resolve([]);
+                const tx = db.transaction('media', 'readonly');
+                const req = tx.objectStore('media').getAll();
+                req.onsuccess = () => resolve(req.result || []);
+                req.onerror = () => resolve([]);
+            });
+        }
+
+        async function saveItemToDB(item) {
+            if (usePythonSQLite) {
+                try {
+                    await fetch('/api/items', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(item)
+                    });
+                } catch (e) { console.warn('SQLite save error', e); }
+            }
+            return new Promise((resolve, reject) => {
+                if (!db) return resolve(item);
+                const tx = db.transaction('media', 'readwrite');
+                const req = tx.objectStore('media').put(item);
+                req.onsuccess = () => resolve(item);
+                req.onerror = (e) => reject(e);
+            });
+        }
+
+        async function deleteItemFromDB(id) {
+            if (usePythonSQLite) {
+                try {
+                    await fetch(`/api/items/${encodeURIComponent(id)}`, { method: 'DELETE' });
+                } catch (e) { console.warn('SQLite delete error', e); }
+            }
+            return new Promise((resolve, reject) => {
+                if (!db) return resolve();
+                const tx = db.transaction('media', 'readwrite');
+                const req = tx.objectStore('media').delete(id);
+                req.onsuccess = () => resolve();
+                req.onerror = (e) => reject(e);
+            });
+        }
+
+        async function checkSeedDefaults() {
+            if (mediaItems.length === 0) {
+                const seed = [
+                    {
+                        id: 'seed-1', type: 'manga', anilistId: 173549,
+                        title: 'I Married the Dragon I Killed',
+                        altTitles: 'Naega Jugin Deuraegon-gwa Gyeolhonhaetda | 내가 죽인 드래곤과 결혼했다',
+                        thumbnail: 'https://en-thunderscans.com/wp-content/uploads/2026/07/2026-07-28-04-21-51-1785212511379.jpg',
+                        status: 'Reading', progress: 14, total: 50, genres: ['Action', 'Fantasy', 'Romance'],
+                        links: 'ThunderScans: https://en-thunderscans.com/',
+                        description: 'After slaying the terrifying Dragon King, our hero wakes up to find himself married to the beast!'
+                    }
+                ];
+                for (let s of seed) await saveItemToDB(s);
+                await loadItems();
+            }
+        }
+
+        async function loadItems() {
+            mediaItems = await getAllItemsFromDB();
+            updateCounts();
+        }
+
+        window.onload = async () => {
+            initTheme();
+            await initDB();
+            await checkPythonBackend();
+            await loadItems();
+            await checkSeedDefaults();
+            renderStatusTabs();
+            renderApp();
+            verifyAniListAccount();
+
+            // Check if redirected back from MAL OAuth login
+            const urlParams = new URLSearchParams(window.location.search);
+            if (urlParams.get('mal_auth') === 'success') {
+                showToast('MyAnimeList OAuth Token generated and saved to SQLite!', 'success');
+                window.history.replaceState({}, document.title, window.location.pathname);
+            }
+        };
+
+        // --- TAILSCALE & MOBILE NETWORK ACCESS MODAL ---
+        async function openNetworkModal() {
+            document.getElementById('network-modal').classList.remove('hidden');
+            const titleEl = document.getElementById('sqlite-status-title');
+            const descEl = document.getElementById('sqlite-status-desc');
+            const tsInput = document.getElementById('tailscale-url-input');
+            const lanInput = document.getElementById('lan-url-input');
+            const tsQr = document.getElementById('tailscale-qr-box');
+            const lanQr = document.getElementById('lan-qr-box');
+
+            try {
+                const res = await fetch('/api/network-info', { cache: 'no-store' });
+                if (res.ok) {
+                    const info = await res.json();
+                    titleEl.innerText = `SQLite Server Active (${info.db_path} • ${mediaItems.length} items)`;
+                    descEl.innerText = `Server listening on 0.0.0.0:${info.port}. Any edits on mobile or laptop sync to SQLite immediately.`;
+
+                    const tsUrl = info.tailscale_ip ? `http://${info.tailscale_ip}:${info.port}` : 'Tailscale not detected (install/connect Tailscale)';
+                    const lanUrl = info.lan_ip ? `http://${info.lan_ip}:${info.port}` : `http://localhost:${info.port}`;
+
+                    tsInput.value = tsUrl;
+                    lanInput.value = lanUrl;
+
+                    const dnsLabel = document.getElementById('ts-serve-dns-label');
+                    if (dnsLabel) {
+                        dnsLabel.innerText = info.tailscale_dns
+                            ? `MagicDNS: https://${info.tailscale_dns} (tailscale serve --bg ${info.port})`
+                            : `Command: tailscale serve --bg ${info.port}`;
+                    }
+
+                    if (info.tailscale_ip) {
+                        tsQr.innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(tsUrl)}" class="w-32 h-32 rounded-xl border-4 border-white shadow-md" alt="Tailscale QR">`;
+                    } else {
+                        tsQr.innerHTML = `<div class="w-32 h-32 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[11px] text-slate-500">Connect Tailscale VPN on laptop to see QR</div>`;
+                    }
+
+                    lanQr.innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(lanUrl)}" class="w-32 h-32 rounded-xl border-4 border-white shadow-md" alt="LAN QR">`;
+                    return;
+                }
+            } catch (e) {}
+
+            titleEl.innerText = 'Running in Browser-Only Preview Mode';
+            descEl.innerHTML = 'Run <code class="text-emerald-400">python app.py</code> in your terminal to enable SQLite DB + Tailscale & Wi-Fi mobile access.';
+            tsInput.value = 'Run python app.py to detect Tailscale IP (100.x.y.z:8080)';
+            lanInput.value = 'Run python app.py to detect Local Wi-Fi IP (192.168.x.x:8080)';
+            tsQr.innerHTML = `<div class="w-28 h-28 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[11px] text-slate-500">Start python app.py first</div>`;
+            lanQr.innerHTML = `<div class="w-28 h-28 rounded-xl border border-slate-800 flex items-center justify-center text-center p-2 text-[11px] text-slate-500">Start python app.py first</div>`;
+        }
+
+        async function enableTailscaleServeFromUI() {
+            if (!usePythonSQLite) {
+                showToast('Run python app.py in CMD first!', 'error');
+                return;
+            }
+            showToast('Running tailscale serve --bg...', 'info');
+            try {
+                const res = await fetch('/api/tailscale-serve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    showToast(data.message, 'success');
+                    openNetworkModal();
+                } else {
+                    showToast(data.message || 'Could not start tailscale serve', 'error');
+                }
+            } catch (e) {
+                showToast('Error calling tailscale serve endpoint', 'error');
+            }
+        }
+
+        function closeNetworkModal() {
+            document.getElementById('network-modal').classList.add('hidden');
+        }
+
+        function switchType(type) {
+            currentType = type;
+            currentStatusFilter = 'ALL';
+            const aBtn = document.getElementById('tab-btn-anime');
+            const mBtn = document.getElementById('tab-btn-manga');
+            if (type === 'anime') {
+                aBtn.className = "flex items-center space-x-2 px-3 sm:px-4 py-1.5 rounded-lg text-sm font-semibold bg-indigo-600 !text-white shadow-md";
+                mBtn.className = "flex items-center space-x-2 px-3 sm:px-4 py-1.5 rounded-lg text-sm font-medium text-slate-400 hover:text-white";
+            } else {
+                mBtn.className = "flex items-center space-x-2 px-3 sm:px-4 py-1.5 rounded-lg text-sm font-semibold bg-purple-600 !text-white shadow-md";
+                aBtn.className = "flex items-center space-x-2 px-3 sm:px-4 py-1.5 rounded-lg text-sm font-medium text-slate-400 hover:text-white";
+            }
+            renderStatusTabs();
+            renderApp();
+        }
+
+        function renderStatusTabs() {
+            const container = document.getElementById('status-tabs-container');
+            if (!container) return;
+            const statuses = currentType === 'anime' ? ['ALL', ...ANIME_STATUSES] : ['ALL', ...MANGA_STATUSES];
+            container.innerHTML = statuses.map(s => {
+                const isActive = currentStatusFilter === s;
+                const activeClass = isActive 
+                    ? (currentType === 'anime' ? 'bg-indigo-600 !text-white font-bold shadow' : 'bg-purple-600 !text-white font-bold shadow')
+                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800';
+                return `<button onclick="setStatusFilter('${s}')" class="px-3.5 py-1.5 rounded-xl text-xs whitespace-nowrap ${activeClass}">${s === 'ALL' ? 'All' : s}</button>`;
+            }).join('');
+        }
+
+        function setStatusFilter(s) { currentStatusFilter = s; renderStatusTabs(); renderApp(); }
+        function handleSearch(val) { searchQuery = val.trim().toLowerCase(); renderApp(); }
+        function changeGroupBy(val) { currentGroupBy = val; renderApp(); }
+        function setViewMode(mode) { currentViewMode = mode; renderApp(); }
+        function updateCounts() {
+            document.getElementById('badge-anime-count').innerText = mediaItems.filter(i => i.type === 'anime').length;
+            document.getElementById('badge-manga-count').innerText = mediaItems.filter(i => i.type === 'manga').length;
+        }
+
+        function getFilteredItems() {
+            return mediaItems.filter(i => {
+                if (i.type !== currentType) return false;
+                if (currentStatusFilter !== 'ALL' && i.status !== currentStatusFilter) return false;
+                if (searchQuery) {
+                    const matchTitle = i.title?.toLowerCase().includes(searchQuery);
+                    const matchAlt = i.altTitles?.toLowerCase().includes(searchQuery);
+                    const matchGenre = (i.genres || []).some(g => g.toLowerCase().includes(searchQuery));
+                    if (!matchTitle && !matchAlt && !matchGenre) return false;
+                }
+                return true;
+            });
+        }
+
+        function renderApp() {
+            const container = document.getElementById('content-container');
+            if (!container) return;
+            const items = getFilteredItems();
+            if (items.length === 0) {
+                container.innerHTML = `<div class="text-center py-20 text-slate-500">No items found. Click Add or Auto Fetch!</div>`;
+                return;
+            }
+            container.innerHTML = '';
+            if (currentGroupBy === 'none') {
+                renderGroupBlock(container, 'All', items);
+            } else if (currentGroupBy === 'status') {
+                const statuses = currentType === 'anime' ? ANIME_STATUSES : MANGA_STATUSES;
+                statuses.forEach(st => {
+                    const grp = items.filter(i => i.status === st);
+                    if (grp.length > 0) renderGroupBlock(container, st, grp);
+                });
+            } else if (currentGroupBy === 'genre') {
+                const map = {};
+                items.forEach(i => (i.genres && i.genres.length ? i.genres : ['Unassigned']).forEach(g => { if(!map[g]) map[g]=[]; map[g].push(i); }));
+                Object.keys(map).sort().forEach(g => renderGroupBlock(container, g, map[g]));
+            }
+            lucide.createIcons();
+        }
+
+        function renderGroupBlock(container, title, items) {
+            const sec = document.createElement('section');
+            sec.className = 'space-y-4 mb-6';
+            sec.innerHTML = `<div class="flex items-center space-x-3 border-b border-slate-800 pb-2"><h2 class="text-lg font-bold text-slate-200">${escapeHtml(title)}</h2><span class="px-2 py-0.5 text-xs bg-slate-800 text-slate-400 rounded-full">${items.length}</span></div>`;
+            const grid = document.createElement('div');
+            grid.className = currentViewMode === 'grid' ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4' : 'space-y-2';
+            items.forEach(i => grid.appendChild(currentViewMode === 'grid' ? createGridCard(i) : createListItem(i)));
+            sec.appendChild(grid);
+            container.appendChild(sec);
+        }
+
+        function createGridCard(item) {
+            const card = document.createElement('div');
+            card.className = 'group bg-slate-900 border border-slate-800 hover:border-indigo-500 rounded-2xl overflow-hidden shadow flex flex-col cursor-pointer transition-all';
+            card.onclick = (e) => { if (!e.target.closest('.no-click')) openDetailModal(item.id); };
+            card.innerHTML = `
+                <div class="relative aspect-[2/3] w-full bg-slate-950 overflow-hidden">
+                    <img src="${item.thumbnail || 'https://placehold.co/300x450'}" class="w-full h-full object-cover group-hover:scale-105 transition-transform" onerror="this.src='https://placehold.co/300x450'">
+                    <span class="absolute top-2 right-2 px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-slate-950/80 text-slate-200 border border-slate-800">${escapeHtml(item.status)}</span>
+                </div>
+                <div class="p-3 flex-1 flex flex-col justify-between space-y-2">
+                    <div>
+                        <h3 class="font-bold text-sm text-slate-100 line-clamp-1">${escapeHtml(item.title)}</h3>
+                        ${item.altTitles ? `<p class="text-xs text-slate-400 font-mono line-clamp-1">${escapeHtml(item.altTitles)}</p>` : ''}
+                    </div>
+                    <div class="flex items-center justify-between no-click pt-2 border-t border-slate-800">
+                        <div class="flex items-center space-x-1 bg-slate-950 p-1 rounded border border-slate-800">
+                            <button onclick="adjustProgress('${item.id}', -1)" class="p-1 hover:bg-slate-800 text-slate-300 rounded"><i data-lucide="minus" class="w-3 h-3"></i></button>
+                            <span class="text-xs font-bold text-indigo-400 px-1">${item.progress || 0}/${item.total || '?'}</span>
+                            <button onclick="adjustProgress('${item.id}', 1)" class="p-1 bg-indigo-600 !text-white rounded"><i data-lucide="plus" class="w-3 h-3"></i></button>
+                        </div>
+                        <button onclick="copyToClipboard('${escapeJsString(item.title)}')" class="text-[11px] text-slate-400 hover:text-indigo-400 flex items-center gap-1" title="Copy Title">
+                            <i data-lucide="copy" class="w-3 h-3"></i>
+                        </button>
+                    </div>
+                </div>
+            `;
+            return card;
+        }
+
+        function createListItem(item) {
+            const row = document.createElement('div');
+            row.className = 'group bg-slate-900 border border-slate-800 hover:border-indigo-500 rounded-xl p-3 flex items-center justify-between gap-4 cursor-pointer';
+            row.onclick = (e) => { if (!e.target.closest('.no-click')) openDetailModal(item.id); };
+            row.innerHTML = `
+                <div class="flex items-center space-x-3 flex-1 min-w-0">
+                    <img src="${item.thumbnail || 'https://placehold.co/100x150'}" class="w-12 h-16 object-cover rounded border border-slate-800 shrink-0">
+                    <div class="min-w-0 flex-1">
+                        <h3 class="font-bold text-sm text-slate-200 truncate">${escapeHtml(item.title)}</h3>
+                        <p class="text-xs text-slate-400 font-mono truncate">${escapeHtml(item.altTitles || '')}</p>
+                    </div>
+                </div>
+                <div class="flex items-center space-x-3 no-click">
+                    <span class="text-xs px-2 py-1 rounded bg-slate-950 text-slate-300 border border-slate-800">${escapeHtml(item.status)}</span>
+                    <div class="flex items-center space-x-1 bg-slate-950 p-1 rounded border border-slate-800">
+                        <button onclick="adjustProgress('${item.id}', -1)" class="p-1 text-slate-300"><i data-lucide="minus" class="w-3 h-3"></i></button>
+                        <span class="text-xs font-bold text-indigo-400 px-2">${item.progress || 0}/${item.total || '?'}</span>
+                        <button onclick="adjustProgress('${item.id}', 1)" class="p-1 bg-indigo-600 !text-white rounded"><i data-lucide="plus" class="w-3 h-3"></i></button>
+                    </div>
+                </div>
+            `;
+            return row;
+        }
+
+        async function adjustProgress(id, delta) {
+            const item = mediaItems.find(i => i.id === id);
+            if (!item) return;
+            item.progress = Math.max(0, (parseInt(item.progress) || 0) + delta);
+            await saveItemToDB(item);
+            renderApp();
+            if (activeDetailItem && activeDetailItem.id === id) document.getElementById('detail-progress').innerText = item.progress;
+        }
+
+        // --- STATS MODAL WITH GENRES BREAKDOWN ---
+        function openStatsModal() {
+            const totalAnime = mediaItems.filter(i => i.type === 'anime');
+            const totalManga = mediaItems.filter(i => i.type === 'manga');
+            
+            document.getElementById('stat-total-anime').innerText = totalAnime.length;
+            document.getElementById('stat-total-eps').innerText = totalAnime.reduce((a,c)=>a+(parseInt(c.progress)||0),0);
+            document.getElementById('stat-total-manga').innerText = totalManga.length;
+            document.getElementById('stat-total-chaps').innerText = totalManga.reduce((a,c)=>a+(parseInt(c.progress)||0),0);
+
+            const stContainer = document.getElementById('stat-status-breakdown');
+            const stCounts = {};
+            mediaItems.forEach(i => { stCounts[i.status] = (stCounts[i.status] || 0) + 1; });
+            stContainer.innerHTML = Object.entries(stCounts).map(([st, cnt]) => `
+                <div class="bg-slate-900 p-3 rounded-lg border border-slate-800">
+                    <p class="text-[11px] text-slate-400">${escapeHtml(st)}</p>
+                    <p class="text-lg font-bold text-white mt-0.5">${cnt}</p>
+                </div>
+            `).join('') || '<p class="text-xs text-slate-500">No status data</p>';
+
+            const genreContainer = document.getElementById('stat-genres-breakdown');
+            const genreCounts = {};
+            mediaItems.forEach(i => {
+                (i.genres || []).forEach(g => { genreCounts[g] = (genreCounts[g] || 0) + 1; });
+            });
+            genreContainer.innerHTML = Object.entries(genreCounts)
+                .sort((a,b) => b[1] - a[1])
+                .map(([g, c]) => `<span class="px-2.5 py-1 text-xs bg-slate-900 text-slate-300 border border-slate-800 rounded-lg">${escapeHtml(g)} (${c})</span>`)
+                .join('') || '<p class="text-xs text-slate-500">No genres found</p>';
+
+            document.getElementById('stats-modal').classList.remove('hidden');
+        }
+
+        function closeStatsModal() { document.getElementById('stats-modal').classList.add('hidden'); }
+
+        // --- DETAILED VIEW MODAL ---
+        async function openDetailModal(id) {
+            const item = mediaItems.find(i => i.id === id);
+            if (!item) return;
+            activeDetailItem = item;
+
+            document.getElementById('detail-img').src = item.thumbnail || 'https://placehold.co/200x300';
+            document.getElementById('detail-title').innerText = item.title;
+            
+            const altC = document.getElementById('detail-alt-container');
+            if (item.altTitles) {
+                altC.classList.remove('hidden');
+                document.getElementById('detail-alt-titles').innerText = item.altTitles;
+            } else {
+                altC.classList.add('hidden');
+            }
+
+            document.getElementById('copy-title-btn').onclick = () => copyToClipboard(item.title);
+            document.getElementById('detail-description').innerText = item.description || 'No description available.';
+
+            const tBadge = document.getElementById('detail-type-badge');
+            tBadge.innerText = item.type;
+            tBadge.className = item.type === 'anime' ? 'px-2 py-0.5 text-xs font-bold uppercase rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30' : 'px-2 py-0.5 text-xs font-bold uppercase rounded bg-purple-500/20 text-purple-300 border border-purple-500/30';
+
+            document.getElementById('detail-status-badge').innerText = item.status;
+            document.getElementById('detail-progress').innerText = item.progress || 0;
+            document.getElementById('detail-total').innerText = item.total || '?';
+            document.getElementById('detail-unit-label').innerText = item.type === 'anime' ? 'episodes' : 'chapters';
+
+            document.getElementById('detail-btn-minus').onclick = () => adjustProgress(item.id, -1);
+            document.getElementById('detail-btn-plus').onclick = () => adjustProgress(item.id, 1);
+
+            document.getElementById('detail-genres').innerHTML = (item.genres || []).map(g => `<span class="px-2 py-1 text-xs bg-slate-950 border border-slate-800 text-slate-300 rounded cursor-pointer" onclick="copyToClipboard('${escapeJsString(g)}')">${escapeHtml(g)}</span>`).join('') || '<span class="text-xs text-slate-500">None</span>';
+
+            const linksBox = document.getElementById('detail-links');
+            linksBox.innerHTML = item.links ? item.links.split('\n').filter(Boolean).map(l => {
+                let name = l;
+                let url = l.trim();
+                if (l.includes('http')) {
+                    const parts = l.split(/:(.+)/);
+                    if (parts.length >= 2 && !parts[0].startsWith('http')) {
+                        name = parts[0].trim();
+                        url = parts[1].trim();
+                    }
+                }
+                return `<a href="${escapeHtml(url)}" target="_blank" class="px-3 py-1.5 bg-slate-950 border border-slate-800 text-indigo-400 hover:bg-slate-800 rounded text-xs flex items-center gap-1"><i data-lucide="external-link" class="w-3.5 h-3.5"></i> ${escapeHtml(name)}</a>`;
+            }).join('') : '<span class="text-xs text-slate-500">No links</span>';
+
+            document.getElementById('detail-delete-btn').onclick = async () => {
+                await deleteItemFromDB(item.id);
+                await loadItems();
+                renderApp();
+                closeDetailModal();
+                showToast('Deleted entry from vault', 'info');
+            };
+            document.getElementById('detail-edit-btn').onclick = () => { closeDetailModal(); openEditModal(item.id); };
+            document.getElementById('detail-sync-anilist-btn').onclick = () => syncSingleToAniList(item);
+            document.getElementById('detail-sync-mal-btn').onclick = () => syncSingleToMAL(item);
+
+            switchDetailTab('overview');
+            document.getElementById('detail-modal').classList.remove('hidden');
+            lucide.createIcons();
+
+            if (item.anilistId) fetchAniListDetails(item.anilistId);
+        }
+
+        function closeDetailModal() { document.getElementById('detail-modal').classList.add('hidden'); activeDetailItem = null; }
+
+        function switchDetailTab(tab) {
+            ['overview', 'characters', 'staff', 'stats'].forEach(t => {
+                const el = document.getElementById(`detail-tab-${t}`);
+                const btn = document.getElementById(`detail-tab-btn-${t}`);
+                if (t === tab) {
+                    el.classList.remove('hidden');
+                    btn.className = "px-4 py-3 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500 whitespace-nowrap";
+                } else {
+                    el.classList.add('hidden');
+                    btn.className = "px-4 py-3 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap";
+                }
+            });
+        }
+
+        async function fetchAniListDetails(anilistId) {
+            const query = `
+                query ($id: Int) {
+                    Media (id: $id) {
+                        meanScore
+                        popularity
+                        favourites
+                        characters (page: 1, perPage: 16, sort: [ROLE, RELEVANCE]) {
+                            nodes { name { full } image { large } }
+                        }
+                        staff (page: 1, perPage: 12, sort: [RELEVANCE]) {
+                            edges { role node { name { full } image { large } } }
+                        }
+                    }
+                }
+            `;
+            try {
+                const res = await fetch('https://graphql.anilist.co', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ query, variables: { id: anilistId } })
+                });
+                const d = await res.json();
+                const m = d.data?.Media;
+                if (!m) return;
+
+                document.getElementById('detail-characters-grid').innerHTML = (m.characters?.nodes || []).map(c => `
+                    <div class="bg-slate-950 p-2 rounded-xl border border-slate-800 flex items-center space-x-3">
+                        <img src="${c.image?.large}" class="w-10 h-10 object-cover rounded">
+                        <p class="text-xs font-bold text-white truncate">${escapeHtml(c.name?.full)}</p>
+                    </div>
+                `).join('') || '<p class="text-xs text-slate-500">No characters found.</p>';
+
+                document.getElementById('detail-staff-grid').innerHTML = (m.staff?.edges || []).map(s => `
+                    <div class="bg-slate-950 p-2 rounded-xl border border-slate-800 flex items-center space-x-3">
+                        <img src="${s.node?.image?.large}" class="w-10 h-10 object-cover rounded">
+                        <div class="min-w-0">
+                            <p class="text-xs font-bold text-white truncate">${escapeHtml(s.node?.name?.full)}</p>
+                            <p class="text-[10px] text-slate-400 truncate">${escapeHtml(s.role)}</p>
+                        </div>
+                    </div>
+                `).join('') || '<p class="text-xs text-slate-500">No staff found.</p>';
+
+                document.getElementById('detail-stats-container').innerHTML = `
+                    <div class="bg-slate-950 p-3 rounded-xl border border-slate-800"><p class="text-[11px] text-slate-400">Mean Score</p><p class="text-lg font-bold text-white">${m.meanScore || 'N/A'}</p></div>
+                    <div class="bg-slate-950 p-3 rounded-xl border border-slate-800"><p class="text-[11px] text-slate-400">Popularity</p><p class="text-lg font-bold text-white">${m.popularity?.toLocaleString() || 'N/A'}</p></div>
+                    <div class="bg-slate-950 p-3 rounded-xl border border-slate-800"><p class="text-[11px] text-slate-400">Favourites</p><p class="text-lg font-bold text-white">${m.favourites?.toLocaleString() || 'N/A'}</p></div>
+                `;
+            } catch (e) { console.warn(e); }
+        }
+
+        // --- EDIT MODAL ---
+        function openEditModal(id = null) {
+            document.getElementById('edit-form').reset();
+            const sSel = document.getElementById('edit-status');
+            const statuses = currentType === 'anime' ? ANIME_STATUSES : MANGA_STATUSES;
+            sSel.innerHTML = statuses.map(s => `<option value="${s}">${s}</option>`).join('');
+
+            if (id) {
+                const item = mediaItems.find(i => i.id === id);
+                if (item) {
+                    document.getElementById('edit-modal-heading').innerText = 'Edit Entry';
+                    document.getElementById('edit-id').value = item.id;
+                    document.getElementById('edit-type').value = item.type;
+                    document.getElementById('edit-anilist-id').value = item.anilistId || '';
+                    document.getElementById('edit-mal-id').value = item.malId || '';
+                    document.getElementById('edit-title').value = item.title || '';
+                    document.getElementById('edit-alt-titles').value = item.altTitles || '';
+                    document.getElementById('edit-thumbnail').value = item.thumbnail || '';
+                    document.getElementById('edit-status').value = item.status || statuses[0];
+                    document.getElementById('edit-progress').value = item.progress || 0;
+                    document.getElementById('edit-total').value = item.total || 0;
+                    document.getElementById('edit-genres').value = (item.genres || []).join(', ');
+                    document.getElementById('edit-links').value = item.links || '';
+                    document.getElementById('edit-description').value = item.description || '';
+                }
+            } else {
+                document.getElementById('edit-modal-heading').innerText = 'Add New';
+                document.getElementById('edit-id').value = 'item-' + Date.now();
+                document.getElementById('edit-type').value = currentType;
+            }
+            document.getElementById('edit-modal').classList.remove('hidden');
+        }
+        function closeEditModal() { document.getElementById('edit-modal').classList.add('hidden'); }
+
+        async function handleSaveItem(e) {
+            e.preventDefault();
+            const item = {
+                id: document.getElementById('edit-id').value,
+                type: document.getElementById('edit-type').value,
+                anilistId: document.getElementById('edit-anilist-id').value ? parseInt(document.getElementById('edit-anilist-id').value) : null,
+                malId: document.getElementById('edit-mal-id').value ? parseInt(document.getElementById('edit-mal-id').value) : null,
+                title: document.getElementById('edit-title').value.trim(),
+                altTitles: document.getElementById('edit-alt-titles').value.trim(),
+                thumbnail: document.getElementById('edit-thumbnail').value.trim(),
+                status: document.getElementById('edit-status').value,
+                progress: parseInt(document.getElementById('edit-progress').value) || 0,
+                total: parseInt(document.getElementById('edit-total').value) || 0,
+                genres: document.getElementById('edit-genres').value.split(',').map(g => g.trim()).filter(Boolean),
+                links: document.getElementById('edit-links').value.trim(),
+                description: document.getElementById('edit-description').value.trim()
+            };
+            await saveItemToDB(item);
+            await loadItems();
+            renderApp();
+            closeEditModal();
+            showToast('Saved to SQLite & Local Vault!', 'success');
+        }
+
+        function openDataModal() { document.getElementById('data-modal').classList.remove('hidden'); }
+        function closeDataModal() { document.getElementById('data-modal').classList.add('hidden'); }
+        function openSyncSettingsModal() {
+            document.getElementById('anilist-token-input').value = getAniListToken();
+            document.getElementById('mal-client-id-input').value = getMalClientId();
+            document.getElementById('mal-client-secret-input').value = getMalClientSecret();
+            document.getElementById('mal-token-input').value = getMalAccessToken();
+            document.getElementById('anilist-modal').classList.remove('hidden');
+            verifyAniListAccount();
+        }
+        function closeAniListModal() { document.getElementById('anilist-modal').classList.add('hidden'); }
+        function openApiSearchModal() { document.getElementById('api-modal').classList.remove('hidden'); }
+        function closeApiSearchModal() { document.getElementById('api-modal').classList.add('hidden'); }
+
+        function exportJSON() {
+            const blob = new Blob([JSON.stringify(mediaItems, null, 2)], {type: 'application/json'});
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a'); a.href = url; a.download = 'MediaVault_Backup.json'; a.click();
+            showToast('Exported JSON backup', 'success');
+        }
+
+        function exportExcel() {
+            const ws = XLSX.utils.json_to_sheet(mediaItems.map(i => ({
+                ID: i.id, Type: i.type, Title: i.title, AlternateTitles: i.altTitles,
+                Status: i.status, Progress: i.progress, Total: i.total,
+                Genres: (i.genres || []).join(', '), ThumbnailURL: i.thumbnail,
+                Links: i.links, Description: i.description
+            })));
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "MediaVault");
+            XLSX.writeFile(wb, 'MediaVault_Export.xlsx');
+            showToast('Exported Excel', 'success');
+        }
+
+        async function handleFileUpload(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            if (file.name.toLowerCase().endsWith('.json')) {
+                reader.onload = async (ev) => {
+                    try {
+                        const arr = JSON.parse(ev.target.result);
+                        if (Array.isArray(arr)) {
+                            for (let item of arr) { if (item.title) await saveItemToDB(item); }
+                            await loadItems(); renderApp(); closeDataModal();
+                            showToast(`Imported ${arr.length} items!`, 'success');
+                        }
+                    } catch (err) { showToast('Invalid JSON file', 'error'); }
+                };
+                reader.readAsText(file);
+            } else {
+                reader.onload = async (ev) => {
+                    try {
+                        const data = new Uint8Array(ev.target.result);
+                        const wb = XLSX.read(data, { type: 'array' });
+                        const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+                        let count = 0;
+                        for (let r of rows) {
+                            const title = r.Title || r.title || r.Name;
+                            if (!title) continue;
+                            await saveItemToDB({
+                                id: r.ID || r.id || ('imp-' + Date.now() + '-' + count),
+                                type: (r.Type || r.type || currentType).toLowerCase(),
+                                title: String(title).trim(),
+                                altTitles: String(r.AlternateTitles || r.altTitles || '').trim(),
+                                thumbnail: r.ThumbnailURL || r.thumbnail || '',
+                                status: r.Status || r.status || (currentType === 'anime' ? 'Watching' : 'Reading'),
+                                progress: parseInt(r.Progress || r.progress || 0),
+                                total: parseInt(r.Total || r.total || 0),
+                                genres: r.Genres ? String(r.Genres).split(',').map(g => g.trim()) : [],
+                                links: r.Links || r.links || '',
+                                description: r.Description || r.description || ''
+                            });
+                            count++;
+                        }
+                        await loadItems(); renderApp(); closeDataModal();
+                        showToast(`Imported ${count} rows from spreadsheet!`, 'success');
+                    } catch (err) { showToast('Failed to read spreadsheet', 'error'); }
+                };
+                reader.readAsArrayBuffer(file);
+            }
+        }
+
+        async function verifyAniListAccount() {
+            const token = getAniListToken();
+            const badge = document.getElementById('anilist-user-badge');
+            if (!badge) return;
+            try {
+                const res = await fetch('https://graphql.anilist.co', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                    body: JSON.stringify({ query: "query { Viewer { id name } }" })
+                });
+                const d = await res.json();
+                if (d.data?.Viewer) {
+                    badge.className = "text-xs text-emerald-400 font-bold";
+                    badge.innerText = `✓ Connected as ${d.data.Viewer.name}`;
+                } else {
+                    badge.className = "text-xs text-red-400";
+                    badge.innerText = "Invalid token";
+                }
+            } catch (e) {
+                badge.className = "text-xs text-red-400";
+                badge.innerText = "Connection error";
+            }
+        }
+
+        async function saveSettingsToBackend(settingsObj) {
+            if (!usePythonSQLite) return;
+            try {
+                await fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(settingsObj)
+                });
+            } catch (e) {}
+        }
+
+        async function saveAndVerifyToken() {
+            const token = document.getElementById('anilist-token-input').value.trim();
+            localStorage.setItem('anilist_access_token', token);
+            await saveSettingsToBackend({ anilist_access_token: token });
+            await verifyAniListAccount();
+            showToast('AniList token saved!', 'success');
+        }
+
+        async function saveMalConfig() {
+            const cid = document.getElementById('mal-client-id-input').value.trim();
+            const csec = document.getElementById('mal-client-secret-input').value.trim();
+            const tok = document.getElementById('mal-token-input').value.trim();
+            localStorage.setItem('mal_client_id', cid);
+            localStorage.setItem('mal_client_secret', csec);
+            localStorage.setItem('mal_access_token', tok);
+            await saveSettingsToBackend({ mal_client_id: cid, mal_client_secret: csec, mal_access_token: tok });
+            showToast('MAL configuration saved to Vault & SQLite!', 'success');
+        }
+
+        async function startMalOAuthViaPython() {
+            await saveMalConfig();
+            if (!usePythonSQLite) {
+                showToast('Please run python app.py first to use 1-Click MAL OAuth!', 'error');
+                return;
+            }
+            window.location.href = '/api/mal/oauth-start';
+        }
+
+        // --- ANILIST PULL & PUSH ---
+        async function pullFromAniList() {
+            const token = getAniListToken();
+            showToast('Pulling from AniList...', 'info');
+            try {
+                const userRes = await fetch('https://graphql.anilist.co', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                    body: JSON.stringify({ query: "query { Viewer { id } }" })
+                });
+                const d = await userRes.json();
+                const userId = d.data?.Viewer?.id;
+                if (!userId) { showToast('Invalid AniList token', 'error'); return; }
+
+                const query = `
+                    query ($userId: Int, $type: MediaType) {
+                        MediaListCollection(userId: $userId, type: $type) {
+                            lists {
+                                entries {
+                                    status progress
+                                    media {
+                                        id idMal
+                                        title { romaji english native }
+                                        coverImage { large }
+                                        episodes chapters status genres description
+                                    }
+                                }
+                            }
+                        }
+                    }
+                `;
+                for (let t of ['ANIME', 'MANGA']) {
+                    const res = await fetch('https://graphql.anilist.co', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                        body: JSON.stringify({ query, variables: { userId, type: t } })
+                    });
+                    const resData = await res.json();
+                    const lists = resData.data?.MediaListCollection?.lists || [];
+                    for (let l of lists) {
+                        for (let e of l.entries) {
+                            const m = e.media;
+                            if (!m) continue;
+                            const itemType = t.toLowerCase() === 'anime' ? 'anime' : 'manga';
+                            const title = m.title.english || m.title.romaji;
+                            const altArr = [m.title.romaji, m.title.native, m.title.english].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i&&v!==title);
+                            const existing = mediaItems.find(i => i.anilistId === m.id);
+
+                            let mappedStatus = itemType === 'anime' ? 'Watching' : 'Reading';
+                            if (e.status === 'COMPLETED') mappedStatus = 'Completed';
+                            else if (e.status === 'PAUSED') mappedStatus = 'On Hold';
+                            else if (e.status === 'DROPPED') mappedStatus = 'Dropped';
+                            else if (e.status === 'PLANNING') mappedStatus = itemType === 'anime' ? 'Plan to Watch' : 'Plan to Read';
+
+                            const item = {
+                                ...(existing || {}),
+                                id: existing ? existing.id : 'anilist-' + m.id,
+                                anilistId: m.id,
+                                malId: m.idMal || existing?.malId || null,
+                                type: itemType,
+                                title: title,
+                                altTitles: altArr.join(' | '),
+                                thumbnail: m.coverImage?.large,
+                                status: mappedStatus,
+                                progress: e.progress || 0,
+                                total: itemType === 'anime' ? (m.episodes || 0) : (m.chapters || 0),
+                                genres: m.genres || [],
+                                description: m.description || ''
+                            };
+                            await saveItemToDB(item);
+                        }
+                    }
+                }
+                await loadItems();
+                renderApp();
+                showToast('AniList Pull Complete!', 'success');
+            } catch (err) { showToast('AniList pull failed', 'error'); }
+        }
+
+        async function syncSingleToAniList(item) {
+            const token = getAniListToken();
+            if (!token) { showToast('AniList token required', 'error'); return; }
+            let targetId = item.anilistId;
+            if (!targetId) {
+                try {
+                    const sRes = await fetch('https://graphql.anilist.co', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            query: `query ($s: String, $t: MediaType) { Media (search: $s, type: $t) { id } }`,
+                            variables: { s: item.title, t: item.type === 'anime' ? 'ANIME' : 'MANGA' }
+                        })
+                    });
+                    const sData = await sRes.json();
+                    if (sData.data?.Media?.id) {
+                        targetId = sData.data.Media.id;
+                        item.anilistId = targetId;
+                        await saveItemToDB(item);
+                    }
+                } catch (e) {}
+            }
+            if (!targetId) { showToast(`Could not find "${item.title}" on AniList`, 'error'); return; }
+
+            let statusEnum = 'CURRENT';
+            if (item.status === 'Completed') statusEnum = 'COMPLETED';
+            else if (item.status === 'On Hold') statusEnum = 'PAUSED';
+            else if (item.status === 'Dropped') statusEnum = 'DROPPED';
+            else if (['Plan to Watch', 'Plan to Read'].includes(item.status)) statusEnum = 'PLANNING';
+
+            try {
+                const res = await fetch('https://graphql.anilist.co', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                    body: JSON.stringify({
+                        query: `mutation ($id: Int, $status: MediaListStatus, $progress: Int) { SaveMediaListEntry (mediaId: $id, status: $status, progress: $progress) { id } }`,
+                        variables: { id: parseInt(targetId), status: statusEnum, progress: parseInt(item.progress || 0) }
+                    })
+                });
+                const d = await res.json();
+                if (d.data?.SaveMediaListEntry) showToast(`Synced "${item.title}" to AniList!`, 'success');
+                else showToast('AniList sync error', 'error');
+            } catch (e) { showToast('AniList network error', 'error'); }
+        }
+
+        async function pushAllToAniList() {
+            const token = getAniListToken();
+            if (!token) { showToast('AniList token required', 'error'); return; }
+            const currentItems = mediaItems.filter(i => i.type === currentType);
+            showToast(`Syncing ${currentItems.length} items to AniList...`, 'info');
+            for (let item of currentItems) {
+                await syncSingleToAniList(item);
+            }
+            showToast('AniList Push Complete!', 'success');
+        }
+
+        // --- MYANIMELIST (MAL) PULL & PUSH VIA PYTHON BACKEND PROXY ---
+        async function pullFromMAL() {
+            const token = getMalAccessToken();
+            if (!token) { showToast('MAL Access Token required', 'error'); return; }
+            if (!usePythonSQLite) {
+                showToast('Run python app.py so the Python proxy can bypass MAL browser CORS!', 'error');
+                return;
+            }
+            showToast('Pulling Anime & Manga from MyAnimeList via Python server...', 'info');
+            try {
+                const res = await fetch('/api/mal/pull', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token })
+                });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    await loadItems();
+                    renderApp();
+                    showToast(`MAL Pull Complete! Imported/Updated ${data.count} titles.`, 'success');
+                } else {
+                    showToast(`MAL Pull Error: ${data.error || 'Failed'}`, 'error');
+                }
+            } catch (err) {
+                showToast('MAL pull request failed', 'error');
+            }
+        }
+
+        async function syncSingleToMAL(item) {
+            const token = getMalAccessToken();
+            if (!token) { showToast('MAL Access Token required', 'error'); return; }
+            if (!usePythonSQLite) {
+                showToast('Run python app.py to sync with MAL without CORS blocks!', 'error');
+                return;
+            }
+            showToast(`Syncing "${item.title}" to MAL...`, 'info');
+            try {
+                const res = await fetch('/api/mal/push', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token, items: [item] })
+                });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    await loadItems();
+                    showToast(`Synced "${item.title}" to MyAnimeList!`, 'success');
+                } else {
+                    showToast(`MAL Sync Error: ${data.error || 'Failed'}`, 'error');
+                }
+            } catch (e) {
+                showToast('MAL sync request failed', 'error');
+            }
+        }
+
+        async function pushAllToMAL() {
+            const token = getMalAccessToken();
+            if (!token) { showToast('MAL Access Token required', 'error'); return; }
+            if (!usePythonSQLite) {
+                showToast('Run python app.py to push to MAL without CORS blocks!', 'error');
+                return;
+            }
+            const items = mediaItems.filter(i => i.type === currentType);
+            showToast(`Syncing ${items.length} ${currentType} titles to MAL via Python...`, 'info');
+            try {
+                const res = await fetch('/api/mal/push', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token, items })
+                });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    await loadItems();
+                    renderApp();
+                    showToast(`MAL Push Complete! Synced ${data.synced}/${items.length} titles.`, 'success');
+                } else {
+                    showToast(`MAL Push Error: ${data.error || 'Failed'}`, 'error');
+                }
+            } catch (e) {
+                showToast('MAL push failed', 'error');
+            }
+        }
+
+        async function searchOnlineApi() {
+            const q = document.getElementById('api-search-input').value.trim();
+            if (!q) return;
+            const resC = document.getElementById('api-results');
+            resC.innerHTML = '<p class="text-xs text-indigo-400">Searching AniList & MAL...</p>';
+            try {
+                const query = `
+                    query ($search: String, $type: MediaType) {
+                        Page (page: 1, perPage: 5) {
+                            media (search: $search, type: $type) {
+                                id idMal title { romaji english native } coverImage { large } episodes chapters status genres description
+                            }
+                        }
+                    }
+                `;
+                const res = await fetch('https://graphql.anilist.co', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ query, variables: { search: q, type: currentType === 'anime' ? 'ANIME' : 'MANGA' } })
+                });
+                const d = await res.json();
+                const list = d.data?.Page?.media || [];
+                resC.innerHTML = list.map(m => {
+                    const title = m.title.english || m.title.romaji;
+                    const altArr = [m.title.romaji, m.title.native, m.title.english].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i&&v!==title);
+                    return `
+                        <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center gap-4">
+                            <img src="${m.coverImage?.large}" class="w-12 h-16 object-cover rounded">
+                            <div class="flex-1 min-w-0">
+                                <h4 class="text-sm font-bold text-white truncate">${escapeHtml(title)}</h4>
+                                <p class="text-xs text-slate-400 font-mono truncate">${escapeHtml(altArr.join(' | '))}</p>
+                            </div>
+                            <button onclick='importApiResult(${JSON.stringify(m).replace(/'/g,"&#39;")})' class="px-3 py-1.5 bg-indigo-600 !text-white rounded text-xs font-semibold">Import</button>
+                        </div>
+                    `;
+                }).join('') || '<p class="text-xs text-slate-400">No results</p>';
+            } catch (err) { resC.innerHTML = '<p class="text-xs text-red-400">Error</p>'; }
+        }
+
+        function importApiResult(m) {
+            closeApiSearchModal();
+            openEditModal();
+            const title = m.title.english || m.title.romaji;
+            const altArr = [m.title.romaji, m.title.native, m.title.english].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i&&v!==title);
+            document.getElementById('edit-anilist-id').value = m.id;
+            document.getElementById('edit-mal-id').value = m.idMal || '';
+            document.getElementById('edit-title').value = title;
+            document.getElementById('edit-alt-titles').value = altArr.join(' | ');
+            document.getElementById('edit-thumbnail').value = m.coverImage?.large || '';
+            document.getElementById('edit-total').value = currentType === 'anime' ? m.episodes || 0 : m.chapters || 0;
+            document.getElementById('edit-genres').value = (m.genres || []).join(', ');
+            document.getElementById('edit-description').value = m.description || '';
+            showToast('Imported metadata!', 'success');
+        }
+    </script>
+</body>
+</html>
