@@ -1,14 +1,32 @@
 // ============================================================================
-// MediaVault Pro v5.1 — Core UI, Auth, Filters, Scores/Notes & Admin (app-core.js)
+// MediaVault Pro v5.2 — Core UI, 6 Categories, Franchise Grouping & Auth (app-core.js)
 // ============================================================================
 // [DEV NOTE - How This File Maps to React]:
-// In Vanilla JS, we hold application state in top-level variables (e.g., mediaItems,
-// currentType, currentStatusFilter) and call renderApp() when they change.
-// When you later upgrade to React, these variables become `useState(...)` hooks,
-// and renderApp() happens automatically whenever you call a state setter!
+// 1. HTML Partials (loadHtmlPartials) -> In React, splitting a large HTML file
+//    into smaller files is done with JSX Components (<Sidebar />, <AccountModals />,
+//    <VaultModals />).
+// 2. State Variables (mediaItems, currentType, etc.) -> In React, these become
+//    useState() hooks, and calling their setter automatically updates the DOM.
 // ============================================================================
 
 let isSidebarExpanded = false;
+
+// --- MODULAR HTML PARTIAL LOADER (SPLITS INDEX.HTML INTO 3 CLEAN FILES) ---
+async function loadHtmlPartials() {
+    const container = document.getElementById('modals-root');
+    if (!container || document.getElementById('users-modal')) return;
+    const partials = ['/static/modals-account.html', '/static/modals-vault.html'];
+    for (const url of partials) {
+        try {
+            const res = await fetch(url, { cache: 'no-cache' });
+            if (res.ok) {
+                const html = await res.text();
+                container.insertAdjacentHTML('beforeend', html);
+            }
+        } catch (e) {}
+    }
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
 
 function toggleSidebar() {
     isSidebarExpanded = !isSidebarExpanded;
@@ -56,18 +74,18 @@ function applySidebarState() {
     }
 }
 
-const MANGA_STATUSES = ['Reading', 'Completed', 'On Hold', 'Dropped', 'Plan to Read'];
+const READING_STATUSES = ['Reading', 'Completed', 'On Hold', 'Dropped', 'Plan to Read'];
 const WATCH_STATUSES = ['Watching', 'Completed', 'On Hold', 'Dropped', 'Plan to Watch'];
+const ALL_LIBRARY_TYPES = ['anime', 'manga', 'novel', 'movie', 'tv', 'kdrama'];
 
 function getStatusesForType(type) {
-    return type === 'manga' ? MANGA_STATUSES : WATCH_STATUSES;
+    return (type === 'manga' || type === 'novel') ? READING_STATUSES : WATCH_STATUSES;
 }
 
-// [DEV NOTE - Application State]:
-// In React, each of these will become: const [currentType, setCurrentType] = useState('anime');
+// Application State
 let currentType = 'anime';
 let currentViewMode = 'grid';
-let currentGroupBy = 'status';
+let currentGroupBy = 'status'; // 'status' | 'franchise' | 'genre' | 'none'
 let currentStatusFilter = 'ALL';
 let currentTagFilter = 'ALL';
 let selectedGenres = new Set();
@@ -75,11 +93,12 @@ let genreMatchMode = 'ALL'; // 'ALL' (AND) or 'ANY' (OR)
 let searchQuery = '';
 let searchDebounceTimer = null;
 const progressSaveTimers = {};
+const autoSyncTimers = {};
 let mediaItems = [];
 let db = null;
 let usePythonSQLite = false;
 let activeDetailItem = null;
-let activeNotifTab = 'all'; // 'all' | 'reminders' | 'system'
+let activeNotifTab = 'all';
 
 // Multi-User & OAuth State
 let currentUser = null;
@@ -98,7 +117,6 @@ function setSessionToken(token) {
 }
 
 async function apiFetch(url, options = {}) {
-    // Normalize reminder action 'dismiss' -> 'dismissed' for backend compatibility
     if (url === '/api/reminders/action' && options.body) {
         try {
             const parsed = JSON.parse(options.body);
@@ -165,7 +183,6 @@ function showToast(message, type = 'info') {
         setTimeout(() => { toast.classList.add('opacity-0', 'translate-y-2'); setTimeout(() => toast.remove(), 300); }, 4000);
     }
 
-    // Also update the inline Live Status Bar inside the OAuth/Sync Modal if it is open!
     const syncBanner = document.getElementById('sync-modal-live-status');
     const syncBannerText = document.getElementById('sync-modal-live-status-text');
     if (syncBanner && syncBannerText) {
@@ -246,7 +263,6 @@ function switchNotificationsTab(tabMode) {
     if (btnSys) btnSys.className = tabMode === 'system' ? activeCls : inactiveCls;
 }
 
-// Keep compatibility with callers expecting fetchCalendarAndNotifications
 async function fetchCalendarAndNotifications() {
     if (typeof fetchAppNotificationsAndReminders === 'function') {
         await fetchAppNotificationsAndReminders();
@@ -336,10 +352,21 @@ async function lockVaultSession() {
 }
 
 function updateUserUIHeader() {
+    const isAdmin = currentUser && currentUser.role === 'admin';
     const sub = document.getElementById('sidebar-user-subtitle');
     if (sub && currentUser) {
-        sub.innerText = `${currentUser.username} (${currentUser.role})`;
+        sub.innerText = isAdmin ? `${currentUser.username} (Admin)` : `${currentUser.username}'s Vault`;
     }
+
+    // Hide "Admin" wording on buttons & modal headers for standard users!
+    const usersBtnLabel = document.getElementById('sidebar-users-btn-label');
+    const usersBtnTooltip = document.getElementById('sidebar-users-btn-tooltip');
+    const usersModalHeading = document.getElementById('users-modal-heading');
+    const labelText = isAdmin ? 'Account, Sharing & Admin' : 'Account & List Sharing';
+    if (usersBtnLabel) usersBtnLabel.innerText = labelText;
+    if (usersBtnTooltip) usersBtnTooltip.innerText = labelText;
+    if (usersModalHeading) usersModalHeading.innerText = labelText;
+
     const sel = document.getElementById('vault-owner-select');
     if (sel && currentUser) {
         const prevVal = currentVaultOwner;
@@ -404,7 +431,7 @@ function closeCalendarModal() { document.getElementById('calendar-modal').classL
 function spinTheWheel() {
     const eligible = mediaItems.filter(i => i.type === currentType && ['Plan to Watch', 'Plan to Read', 'Watching', 'Reading'].includes(i.status));
     if (eligible.length === 0) {
-        showToast('No unwatched items found in this category!', 'error');
+        showToast('No unwatched/unread items found in this category!', 'error');
         return;
     }
     const pick = eligible[Math.floor(Math.random() * eligible.length)];
@@ -480,14 +507,14 @@ async function runVaultDeduplication() {
             await loadItems();
             renderApp();
             await fetchCalendarAndNotifications();
-            showToast(`Deduplicated Vault! Merged ${data.merged} duplicate entries.`, 'success');
+            showToast(`Deduplicated & repaired Vault! (${data.merged} actions)`, 'success');
         }
     } catch (e) {
         showToast('Deduplication failed', 'error');
     }
 }
 
-// --- USERS, SHARING, SECURITY AUDIT & REDACTED ERROR LOGS MODAL ---
+// --- ACCOUNT, SHARING & ADMIN MODAL ---
 async function openUsersModal() {
     if (!usePythonSQLite) {
         showToast('Run python app.py to use Multi-User & List Sharing!', 'error');
@@ -498,7 +525,8 @@ async function openUsersModal() {
 }
 
 function closeUsersModal() {
-    document.getElementById('users-modal').classList.add('hidden');
+    const m = document.getElementById('users-modal');
+    if (m) m.classList.add('hidden');
 }
 
 async function clearAdminErrorLogs() {
@@ -523,8 +551,13 @@ async function refreshUsersModalData() {
         updateUserUIHeader();
         updateSharedCounterLabel();
 
-        document.getElementById('profile-username-label').innerText = `${currentUser.username} (${currentUser.role.toUpperCase()})`;
+        const isAdmin = currentUser.role === 'admin';
+        document.getElementById('profile-username-label').innerText = isAdmin
+            ? `${currentUser.username} (ADMIN)`
+            : currentUser.username;
         document.getElementById('share-my-list-checkbox').checked = !!currentUser.share_list;
+        const unameInput = document.getElementById('self-new-username');
+        if (unameInput) unameInput.value = currentUser.username;
 
         const sharedBox = document.getElementById('shared-users-list');
         if (sharedUsersCache.length === 0) {
@@ -548,7 +581,7 @@ async function refreshUsersModalData() {
         const secLogsBox = document.getElementById('admin-security-logs-list');
         const errLogsBox = document.getElementById('admin-error-logs-list');
 
-        if (currentUser.role === 'admin' && data.all_users) {
+        if (isAdmin && data.all_users) {
             adminSec.classList.remove('hidden');
             adminList.innerHTML = data.all_users.map(u => {
                 const isSelf = u.id === currentUser.id;
@@ -619,6 +652,28 @@ async function updateMyUserPreferences() {
     if (res.ok) {
         if (currentUser) currentUser.share_list = shareList;
         showToast(shareList ? 'Sharing enabled!' : 'Vault is now private.', 'success');
+    }
+}
+
+async function changeOwnUsername() {
+    const newUname = document.getElementById('self-new-username').value.trim();
+    if (!newUname || newUname.length < 2) {
+        showToast('Username must be at least 2 characters', 'error');
+        return;
+    }
+    const res = await apiFetch('/api/users/preferences', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ new_username: newUname })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+        if (data.user) currentUser = data.user;
+        updateUserUIHeader();
+        await refreshUsersModalData();
+        showToast(`Username updated to "${currentUser.username}"!`, 'success');
+    } else {
+        showToast(data.error || 'Could not update username', 'error');
     }
 }
 
@@ -738,7 +793,7 @@ async function checkPythonBackend() {
         if (res.ok) {
             const data = await res.json();
             usePythonSQLite = true;
-            if (badge) badge.innerText = 'SQLite v5.1';
+            if (badge) badge.innerText = 'SQLite v5.2';
             if (!data.authenticated) {
                 showLockOverlay();
                 return true;
@@ -844,23 +899,23 @@ async function syncToSQLite() {
     }
 }
 
-// --- LIBRARY TYPE SWITCHER, SMART TAGS (INCLUDING UP NEXT) & MULTI-GENRE FILTER BAR ---
+// --- 6-CATEGORY LIBRARY SWITCHER, SMART TAGS (UP NEXT + SUPERHERO) & GENRES ---
 function switchType(type) {
     currentType = type;
     currentStatusFilter = 'ALL';
     currentTagFilter = 'ALL';
     selectedGenres.clear();
-    const types = ['anime', 'manga', 'movie', 'tv', 'kdrama'];
     const activeColors = {
         anime: 'bg-indigo-600 !text-white shadow-md',
         manga: 'bg-purple-600 !text-white shadow-md',
+        novel: 'bg-cyan-600 !text-white shadow-md',
         movie: 'bg-rose-600 !text-white shadow-md',
         tv: 'bg-amber-600 !text-white shadow-md',
         kdrama: 'bg-emerald-600 !text-white shadow-md',
     };
     const alignClasses = isSidebarExpanded ? 'justify-start px-3' : 'justify-center md:justify-center px-2.5';
 
-    types.forEach(t => {
+    ALL_LIBRARY_TYPES.forEach(t => {
         const btn = document.getElementById(`tab-btn-${t}`);
         if (!btn) return;
         if (t === type) {
@@ -893,21 +948,24 @@ function isItemUpNextOrBehind(item) {
     const tot = int(item.total || 0);
     const nextEp = int(item.next_airing_ep || 0);
     if (!['Watching', 'Reading'].includes(item.status)) return false;
-    // If airing and at least 1 aired episode is ahead of user's progress
     if (nextEp > 1 && prog < (nextEp - 1)) return true;
-    // Or if total is known and user has started but not finished
     if (tot > 0 && prog > 0 && prog < tot) return true;
     return false;
+}
+
+function isItemSuperhero(item) {
+    const blob = `${item.title || ''} ${item.altTitles || ''} ${(item.genres || []).join(' ')} ${(item.custom_tags || []).join(' ')} ${item.description || ''}`.toLowerCase();
+    return ['superhero', 'marvel', 'dc comics', 'avengers', 'spider-man', 'batman', 'superman', 'justice league', 'x-men', 'deadpool', 'daredevil', 'iron man', 'wolverine', 'guardians of the galaxy', 'invincible', 'the boys'].some(kw => blob.includes(kw));
 }
 
 function renderTagFilterPills() {
     const container = document.getElementById('tag-filters-container');
     if (!container) return;
-    const baseTags = ['ALL', '▶️ Up Next', '🔥 Airing', '⏳ Almost Done', '🍿 Binge', '⭐ Favorite'];
+    const baseTags = ['ALL', '▶️ Up Next', '🔥 Airing', '⏳ Almost Done', '🦸 Superhero', '🍿 Binge', '⭐ Favorite'];
     const extraTags = new Set();
     mediaItems.filter(i => i.type === currentType).forEach(i => {
         (i.custom_tags || []).forEach(t => {
-            if (t && !['Binge', 'Favorite'].includes(t)) extraTags.add(`🏷️ ${t}`);
+            if (t && !['Binge', 'Favorite', 'Superhero'].includes(t)) extraTags.add(`🏷️ ${t}`);
         });
     });
     const allPills = [...baseTags, ...Array.from(extraTags)];
@@ -924,6 +982,9 @@ function getItemGenresAndThemes(item) {
     const textBlob = `${item.title || ''} ${item.altTitles || ''} ${item.description || ''}`.toLowerCase();
     if (textBlob.includes('isekai') || textBlob.includes('another world') || textBlob.includes('reincarnat')) {
         set.add('Isekai');
+    }
+    if (isItemSuperhero(item)) {
+        set.add('Superhero');
     }
     return Array.from(set);
 }
@@ -1015,7 +1076,7 @@ function changeGroupBy(val) { currentGroupBy = val; renderApp(); }
 function setViewMode(mode) { currentViewMode = mode; renderApp(); }
 
 function updateCounts() {
-    ['anime', 'manga', 'movie', 'tv', 'kdrama'].forEach(t => {
+    ALL_LIBRARY_TYPES.forEach(t => {
         const el = document.getElementById(`badge-${t}-count`);
         if (el) el.innerText = mediaItems.filter(i => i.type === t).length;
     });
@@ -1037,6 +1098,7 @@ function getFilteredItems() {
             if (currentTagFilter === '▶️ Up Next' && !isItemUpNextOrBehind(i)) return false;
             else if (currentTagFilter === '🔥 Airing' && i.release_status !== 'RELEASING') return false;
             else if (currentTagFilter === '⏳ Almost Done' && !(tot > 0 && prog >= tot - 2 && prog < tot)) return false;
+            else if (currentTagFilter === '🦸 Superhero' && !isItemSuperhero(i)) return false;
             else if (currentTagFilter === '🍿 Binge' && !tags.includes('Binge')) return false;
             else if (currentTagFilter === '⭐ Favorite' && !tags.includes('Favorite')) return false;
             else if (currentTagFilter.startsWith('🏷️ ')) {
@@ -1066,6 +1128,17 @@ function getFilteredItems() {
     });
 }
 
+// --- FRANCHISE / SERIES GROUPING HELPER ---
+function extractFranchiseName(title) {
+    if (!title) return 'Other';
+    let base = String(title)
+        .replace(/\s*[:\-–—]\s*(Season|Part|Cour|Arc|Chapter|Movie|OVA|Special|The Final|Final Season|2nd|3rd|4th|5th).*$/i, '')
+        .replace(/\s+\b(Season\s*\d+|Part\s*\d+|\d+(?:st|nd|rd|th)\s+Season|II|III|IV)\b.*$/i, '')
+        .replace(/\s*\((?:TV|OVA|Movie|\d{4})\)\s*$/i, '')
+        .trim();
+    return base || title;
+}
+
 function renderApp() {
     const container = document.getElementById('content-container');
     if (!container) return;
@@ -1081,6 +1154,17 @@ function renderApp() {
         getStatusesForType(currentType).forEach(st => {
             const grp = items.filter(i => i.status === st);
             if (grp.length > 0) renderGroupBlock(container, st, grp);
+        });
+    } else if (currentGroupBy === 'franchise') {
+        const fMap = {};
+        items.forEach(i => {
+            const fName = extractFranchiseName(i.title);
+            if (!fMap[fName]) fMap[fName] = [];
+            fMap[fName].push(i);
+        });
+        Object.keys(fMap).sort((a, b) => a.localeCompare(b)).forEach(fName => {
+            const sortedGroup = fMap[fName].sort((a, b) => (int(a.season_year) || 9999) - (int(b.season_year) || 9999));
+            renderGroupBlock(container, fName, sortedGroup);
         });
     } else if (currentGroupBy === 'genre') {
         const map = {};
@@ -1209,14 +1293,26 @@ function adjustProgress(id, delta) {
     if (activeDetailItem && activeDetailItem.id === id) {
         document.getElementById('detail-progress').innerText = item.progress;
     }
+    // 1. Save to local SQLite DB after 300ms
     clearTimeout(progressSaveTimers[id]);
     progressSaveTimers[id] = setTimeout(() => saveItemToDB(item), 300);
+
+    // 2. Debounced Auto-Sync to connected providers 4 seconds after last click!
+    clearTimeout(autoSyncTimers[id]);
+    autoSyncTimers[id] = setTimeout(() => {
+        if (typeof autoPushSingleItemIfConnected === 'function') {
+            autoPushSingleItemIfConnected(item);
+        }
+    }, 4000);
 }
 
-// --- STATS MODAL ---
+// --- STATS MODAL (WITH 6 CATEGORIES) ---
 function openStatsModal() {
     document.getElementById('stat-total-anime').innerText = mediaItems.filter(i => i.type === 'anime').length;
     document.getElementById('stat-total-manga').innerText = mediaItems.filter(i => i.type === 'manga').length;
+    if (document.getElementById('stat-total-novel')) {
+        document.getElementById('stat-total-novel').innerText = mediaItems.filter(i => i.type === 'novel').length;
+    }
     document.getElementById('stat-total-movies').innerText = mediaItems.filter(i => i.type === 'movie').length;
     document.getElementById('stat-total-tv').innerText = mediaItems.filter(i => i.type === 'tv').length;
     document.getElementById('stat-total-kdrama').innerText = mediaItems.filter(i => i.type === 'kdrama').length;
@@ -1295,13 +1391,13 @@ async function openDetailModal(id) {
 
     document.getElementById('copy-title-btn').onclick = () => copyToClipboard(item.title);
     document.getElementById('detail-description').innerText = item.description || 'No description available.';
-    document.getElementById('detail-type-badge').innerText = item.type;
+    document.getElementById('detail-type-badge').innerText = item.type === 'novel' ? 'Light / Web Novel' : item.type;
     document.getElementById('detail-status-badge').innerText = item.status;
     refreshDetailShareBadge(item);
 
     document.getElementById('detail-progress').innerText = item.progress || 0;
     document.getElementById('detail-total').innerText = item.total || '?';
-    document.getElementById('detail-unit-label').innerText = item.type === 'manga' ? 'chapters' : 'episodes';
+    document.getElementById('detail-unit-label').innerText = (item.type === 'manga' || item.type === 'novel') ? 'chapters / vols' : 'episodes';
 
     document.getElementById('detail-btn-minus').onclick = () => adjustProgress(item.id, -1);
     document.getElementById('detail-btn-plus').onclick = () => adjustProgress(item.id, 1);
@@ -1652,6 +1748,7 @@ async function toggleTailscaleServeFromUI(action = 'start') {
 
 window.onload = async () => {
     initTheme();
+    await loadHtmlPartials();
     applySidebarState();
     await initDB();
     await checkPythonBackend();

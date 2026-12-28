@@ -3,7 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MediaVault Pro v5.1 — Anime, Manga, Movies, TV & K-Drama</title>
+    <title>MediaVault Pro v5.2 — Anime, Manga, Novels, Movies, TV & K-Drama</title>
+    <!-- Custom SVG App Icon, Apple Touch Icon & Mobile PWA Manifest -->
+    <link rel="icon" type="image/svg+xml" href="/icon.svg">
+    <link rel="apple-touch-icon" href="/icon.svg">
+    <link rel="manifest" href="/manifest.json">
+    <meta name="theme-color" content="#4f46e5">
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -13,33 +18,24 @@
                 extend: {
                     colors: {
                         brand: {
-                            50: '#f0f5ff',
-                            100: '#e0ebff',
-                            500: '#6366f1',
-                            600: '#4f46e5',
-                            700: '#4338ca',
-                            800: '#3730a3',
-                            900: '#312e81',
-                            dark: '#0f172a',
-                            card: '#1e293b'
+                            50: '#f0f5ff', 100: '#e0ebff', 500: '#6366f1',
+                            600: '#4f46e5', 700: '#4338ca', 800: '#3730a3',
+                            900: '#312e81', dark: '#0f172a', card: '#1e293b'
                         }
                     }
                 }
             }
         }
     </script>
-    <!-- Lucide Icons -->
+    <!-- Lucide Icons, SheetJS (Excel/CSV) & QRCode.js -->
     <script src="https://unpkg.com/lucide@latest"></script>
-    <!-- SheetJS for Excel / CSV Upload & Export -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <!-- QRCode.js for Mobile & Tailscale QR Generation -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-    <!-- External Custom Styles -->
     <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body class="min-h-screen flex antialiased selection:bg-indigo-500 selection:text-white overflow-x-hidden">
 
-    <!-- Always-Visible Toast Container (z-[100] floats above all z-50 modals!) -->
+    <!-- Always-Visible Toast Container (z-[100] floats above all z-50 modals) -->
     <div id="toast-container" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 pointer-events-none"></div>
 
     <!-- Lock Screen / Multi-User Login Modal Overlay -->
@@ -56,7 +52,7 @@
             <form onsubmit="handleLoginSubmit(event)" class="space-y-4">
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Username</label>
-                    <input type="text" id="login-username" required autocomplete="username" placeholder="admin"
+                    <input type="text" id="login-username" required autocomplete="username" placeholder="Enter username..."
                            class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:border-indigo-500 focus:outline-none">
                 </div>
                 <div>
@@ -69,11 +65,11 @@
                     Unlock Vault
                 </button>
             </form>
-            <p class="text-[11px] text-center text-slate-500">Default initial admin login: <code class="text-slate-300">admin</code> / <code class="text-slate-300">admin123</code></p>
+            <p class="text-[11px] text-center text-slate-500">Initial setup login: <code class="text-slate-300">admin</code> / <code class="text-slate-300">admin123</code> (Can be renamed in Account Settings)</p>
         </div>
     </div>
 
-    <!-- Mobile Backdrop Overlay -->
+    <!-- Mobile Sidebar Backdrop -->
     <div id="sidebar-backdrop" onclick="toggleSidebar()" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-30 hidden md:hidden transition-opacity"></div>
 
     <!-- Collapsible Side Headerbar -->
@@ -88,11 +84,11 @@
                     <h1 class="text-base font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent truncate leading-tight">
                         MediaVault
                     </h1>
-                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v5.1 Local Vault</p>
+                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v5.2 Local Vault</p>
                 </div>
             </div>
 
-            <!-- 5-Category Library Switcher -->
+            <!-- 6-Category Library Switcher (Anime, Manga, Novels, Movies, TV, K-Drama) -->
             <div class="space-y-1.5 border-t border-slate-800/80 pt-3">
                 <p class="sidebar-label hidden px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Library</p>
 
@@ -110,11 +106,18 @@
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Manga & Manhwa</span>
                 </button>
 
+                <button id="tab-btn-novel" onclick="switchType('novel'); closeSidebarOnMobile();" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="scroll-text" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Light & Web Novels</span>
+                    <span id="badge-novel-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Light & Web Novels</span>
+                </button>
+
                 <button id="tab-btn-movie" onclick="switchType('movie'); closeSidebarOnMobile();" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="film" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Movies</span>
                     <span id="badge-movie-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Movies</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Movies (Marvel, DC & More)</span>
                 </button>
 
                 <button id="tab-btn-tv" onclick="switchType('tv'); closeSidebarOnMobile();" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
@@ -132,7 +135,7 @@
                 </button>
             </div>
 
-            <!-- Action Tools & New Features -->
+            <!-- Action Tools -->
             <div class="space-y-1.5 border-t border-slate-800/80 pt-3">
                 <p class="sidebar-label hidden px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Actions & Tools</p>
 
@@ -150,14 +153,14 @@
 
                 <button onclick="closeSidebarOnMobile(); runVaultDeduplication();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="git-merge" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Deduplicate Vault</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Deduplicate Vault (Merge Cross-Provider IDs)</span>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Deduplicate & Repair</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Deduplicate & Fix Misclassified Anime</span>
                 </button>
 
                 <button onclick="closeSidebarOnMobile(); openUsersModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="users" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Users, Sharing & Admin</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Users, Sharing & Admin</span>
+                    <span id="sidebar-users-btn-label" class="sidebar-label hidden flex-1 text-left truncate">Account & List Sharing</span>
+                    <span id="sidebar-users-btn-tooltip" class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Account & List Sharing</span>
                 </button>
 
                 <button onclick="closeSidebarOnMobile(); openApiSearchModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-xl text-xs font-semibold transition-all relative group">
@@ -221,7 +224,7 @@
             <div class="flex items-center justify-between gap-2">
                 <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Database</span>
                 <span id="db-mode-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                    SQLite v5.1
+                    SQLite v5.2
                 </span>
             </div>
         </div>
@@ -255,20 +258,20 @@
                     <div class="relative flex-1">
                         <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400"></i>
                         <input type="text" id="search-input" oninput="handleSearch(this.value)" 
-                               placeholder="Search titles, alternate titles, genres, or personal notes..." 
+                               placeholder="Search Anime, Manga, Novels, Superhero Movies, TV, or personal notes..." 
                                class="w-full pl-10 pr-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
                     </div>
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between sm:justify-end gap-2">
-                    <!-- 1. Dedicated Season & Airing Reminders Button (Amber Bell) -->
+                    <!-- 1. Dedicated Season & Airing Reminders Button -->
                     <button onclick="openNotificationsModalView('reminders')" class="relative px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5" title="Season & Airing Reminders">
                         <i data-lucide="bell-ring" class="w-4 h-4 text-amber-400"></i>
                         <span class="hidden lg:inline text-[11px] font-semibold text-amber-300">Reminders</span>
                         <span id="reminder-badge-count" class="px-1.5 py-0.2 bg-amber-500 text-[9px] font-bold text-slate-950 rounded-full hidden">0</span>
                     </button>
 
-                    <!-- 2. Dedicated Perishable App & Sync Activity Inbox Button (Indigo Inbox) -->
+                    <!-- 2. Dedicated Perishable App & Sync Activity Inbox Button -->
                     <button onclick="openNotificationsModalView('system')" class="relative px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5" title="App & Sync Activity Notifications">
                         <i data-lucide="inbox" class="w-4 h-4 text-indigo-400"></i>
                         <span class="hidden lg:inline text-[11px] font-semibold text-indigo-300">Activity</span>
@@ -286,6 +289,7 @@
                         <span class="text-xs text-slate-400 font-medium uppercase tracking-wider">Group:</span>
                         <select id="group-by-select" onchange="changeGroupBy(this.value)" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
                             <option value="status">By Status</option>
+                            <option value="franchise">By Franchise / Series</option>
                             <option value="genre">By Genre</option>
                             <option value="none">Flat (No Grouping)</option>
                         </select>
@@ -335,720 +339,10 @@
         <main class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 flex-1 w-full" id="content-container"></main>
     </div>
 
-    <!-- Dual Separated Notifications & Season Reminders Modal -->
-    <div id="notifications-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
-            <div class="bg-slate-950 p-4 border-b border-slate-800 flex flex-wrap justify-between items-center gap-2">
-                <div class="flex items-center space-x-2">
-                    <i data-lucide="bell" class="w-5 h-5 text-amber-400"></i>
-                    <h3 class="text-base sm:text-lg font-bold text-white">Season Reminders & App Activity Center</h3>
-                </div>
-                <div class="flex items-center gap-1.5">
-                    <button id="notif-tab-all" onclick="switchNotificationsTab('all')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 !text-white shadow">All</button>
-                    <button id="notif-tab-reminders" onclick="switchNotificationsTab('reminders')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-slate-400 hover:text-white border border-slate-800">🗓️ Season Reminders</button>
-                    <button id="notif-tab-system" onclick="switchNotificationsTab('system')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-slate-400 hover:text-white border border-slate-800">⚡ App Activity</button>
-                    <button onclick="closeNotificationsModal()" class="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 ml-1"><i data-lucide="x" class="w-5 h-5"></i></button>
-                </div>
-            </div>
+    <!-- Dynamic Root Container for Split HTML Modals (modals-account.html & modals-vault.html) -->
+    <div id="modals-root"></div>
 
-            <div class="p-6 space-y-6 overflow-y-auto flex-1">
-                <!-- Panel 1: Smart Sequel & Airing Reminders -->
-                <div id="reminders-section-wrapper" class="space-y-3">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h4 class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                            <i data-lucide="bell-ring" class="w-4 h-4"></i> New Season Alerts & Currently Airing Reminders
-                        </h4>
-                        <span class="text-[11px] text-slate-400">Checks your vault before asking to add Season 2</span>
-                    </div>
-                    <div id="modal-reminders-list" class="space-y-2.5"></div>
-                </div>
-
-                <!-- Panel 2: Perishable App & Sync Activity Notifications -->
-                <div id="system-notifs-section-wrapper" class="space-y-3">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h4 class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
-                            <i data-lucide="inbox" class="w-4 h-4"></i> Perishable App & Sync Activity Notifications
-                        </h4>
-                        <button onclick="clearAllAppNotifications()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[11px] font-semibold">
-                            Clear All Activity
-                        </button>
-                    </div>
-                    <div id="modal-system-notifs-list" class="space-y-2.5"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Weekly Release Calendar Modal -->
-    <div id="calendar-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-5xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[92vh]">
-            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
-                <div class="flex items-center space-x-2">
-                    <i data-lucide="calendar" class="w-5 h-5 text-indigo-400"></i>
-                    <h3 class="text-lg font-bold text-white">Weekly Release Calendar & Airing Schedule</h3>
-                </div>
-                <button onclick="closeCalendarModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
-            </div>
-            <div class="p-6 overflow-y-auto flex-1">
-                <div id="calendar-days-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"></div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Users, Selective List Sharing, Security Audit & Redacted Error Logs Modal -->
-    <div id="users-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
-            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
-                <div class="flex items-center space-x-2">
-                    <i data-lucide="users" class="w-5 h-5 text-purple-400"></i>
-                    <h3 class="text-lg font-bold text-white">Users, Partial List Sharing & Admin Control</h3>
-                </div>
-                <button onclick="closeUsersModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
-                    <i data-lucide="x" class="w-5 h-5"></i>
-                </button>
-            </div>
-
-            <div class="p-6 space-y-6 overflow-y-auto flex-1">
-                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-4">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                            <p class="text-xs font-bold uppercase text-purple-400">Signed In Account</p>
-                            <h4 id="profile-username-label" class="text-base font-bold text-white">admin</h4>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-2">
-                            <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer bg-slate-900 px-3 py-2 rounded-xl border border-slate-800">
-                                <input type="checkbox" id="share-my-list-checkbox" onchange="updateMyUserPreferences()" class="rounded text-indigo-600 focus:ring-0">
-                                <span>Share my selected Vault items with other users</span>
-                            </label>
-                            <button onclick="lockVaultSession()" class="px-3 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 rounded-xl text-xs font-semibold">
-                                Lock Vault
-                            </button>
-                        </div>
-                    </div>
-
-                    <div class="p-3 bg-slate-900 rounded-xl border border-slate-800 space-y-2.5">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <span class="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                                <i data-lucide="share-2" class="w-3.5 h-3.5 text-purple-400"></i>
-                                Selective List Sharing: <b id="shared-items-counter" class="text-purple-400">0 / 0</b> titles marked for sharing
-                            </span>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-2 pt-1">
-                            <button onclick="bulkShareItems('all')" class="px-2.5 py-1 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/40 rounded-lg text-[11px] font-semibold">Mark All Shared</button>
-                            <button onclick="bulkShareItems('none')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[11px] font-semibold">Unshare All (Private)</button>
-                            <button onclick="bulkShareItems('status', 'Completed')" class="px-2.5 py-1 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-[11px] font-semibold">+ Share Completed</button>
-                        </div>
-                    </div>
-
-                    <div class="pt-2 border-t border-slate-800 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
-                        <input type="password" id="self-new-password" placeholder="New Password or PIN (min 3 chars)..." class="flex-1 px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
-                        <button onclick="changeOwnPassword()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-xl text-xs font-semibold shrink-0">Update My Password / PIN</button>
-                    </div>
-                </div>
-
-                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
-                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-                        <i data-lucide="share-2" class="w-4 h-4 text-indigo-400"></i> Shared Lists From Other Users
-                    </h4>
-                    <div id="shared-users-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
-                </div>
-
-                <div id="admin-management-section" class="hidden bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-4">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h4 class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                            <i data-lucide="shield-alert" class="w-4 h-4"></i> Admin User Management, Security & Error Logs
-                        </h4>
-                        <button onclick="triggerAdminDBSnapshot()" class="px-3 py-1 bg-amber-600 hover:bg-amber-500 !text-white rounded-lg text-xs font-semibold">
-                            Create DB Snapshot Backup
-                        </button>
-                    </div>
-                    <form onsubmit="adminCreateUser(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                        <input type="text" id="admin-new-username" required placeholder="New username..." class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
-                        <input type="password" id="admin-new-password" required placeholder="Password / PIN..." class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
-                        <select id="admin-new-role" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200 focus:border-indigo-500 focus:outline-none">
-                            <option value="user">Standard User</option>
-                            <option value="admin">Administrator</option>
-                        </select>
-                        <button type="submit" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-xl text-xs font-semibold">+ Create User</button>
-                    </form>
-                    <div id="admin-users-list" class="space-y-2 pt-2"></div>
-
-                    <div class="pt-3 border-t border-slate-800 space-y-2">
-                        <p class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Recent Security Audit Logs</p>
-                        <div id="admin-security-logs-list" class="space-y-1.5 max-h-36 overflow-y-auto"></div>
-                    </div>
-
-                    <div class="pt-3 border-t border-slate-800 space-y-2">
-                        <div class="flex items-center justify-between">
-                            <p class="text-[11px] font-bold text-rose-400 uppercase tracking-wider">Silent Redacted Application Error Logs (logs/mediavault_errors.log)</p>
-                            <button onclick="clearAdminErrorLogs()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[10px] font-semibold">Clear Error Logs</button>
-                        </div>
-                        <div id="admin-error-logs-list" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Unified 1-Click OAuth & Multi-Platform Sync Modal (With Live Inline Sync Banner) -->
-    <div id="anilist-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[92vh]">
-            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
-                <div class="flex items-center space-x-2">
-                    <i data-lucide="refresh-cw" class="w-5 h-5 text-sky-400"></i>
-                    <h3 class="text-lg font-bold text-white">1-Click OAuth Connections & Sync (AniList, MAL, Simkl & Trakt)</h3>
-                </div>
-                <button onclick="closeAniListModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
-            </div>
-
-            <div class="p-6 space-y-5 overflow-y-auto flex-1">
-                <!-- Live Sync Status Banner Inside Modal (Visible while modal stays open!) -->
-                <div id="sync-modal-live-status" class="hidden px-4 py-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2">
-                    <span id="sync-modal-live-status-text">Ready to sync...</span>
-                    <button onclick="openNotificationsModalView('system')" class="px-2.5 py-1 bg-slate-900/80 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold shrink-0">
-                        View Activity Center ↗
-                    </button>
-                </div>
-
-                <p class="text-xs text-slate-400">
-                    Connect your accounts with <strong>1-Click OAuth</strong>. Your tokens are securely saved to your personal SQLite profile.
-                </p>
-
-                <!-- 4-Provider OAuth Grid -->
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <!-- 1. ANILIST OAUTH CARD -->
-                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
-                        <div class="space-y-2">
-                            <div class="flex items-center justify-between">
-                                <h4 class="text-xs font-bold text-sky-400 uppercase tracking-wider flex items-center gap-1.5">
-                                    <i data-lucide="layers" class="w-4 h-4"></i> AniList (Anime & Manga)
-                                </h4>
-                                <span id="anilist-user-badge" class="text-[11px] text-slate-400 font-medium">Not Connected</span>
-                            </div>
-                            <div class="flex flex-wrap gap-2 pt-1">
-                                <button onclick="startOAuthLogin('anilist')" class="px-3 py-2 bg-sky-600 hover:bg-sky-500 !text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow">
-                                    <i data-lucide="external-link" class="w-3.5 h-3.5"></i> 1-Click Connect AniList
-                                </button>
-                                <button onclick="disconnectOAuthProvider('anilist')" class="px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs">Unlink</button>
-                            </div>
-                        </div>
-                        <div class="grid grid-cols-2 gap-2 pt-3 border-t border-slate-800/80">
-                            <button onclick="pullFromAniList()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-sky-400 flex items-center justify-center gap-1.5">
-                                <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Pull List
-                            </button>
-                            <button onclick="pushAllToAniList()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5">
-                                <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i> Push List
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- 2. MYANIMELIST (MAL) OAUTH CARD -->
-                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
-                        <div class="space-y-2">
-                            <div class="flex items-center justify-between">
-                                <h4 class="text-xs font-bold text-blue-400 uppercase tracking-wider flex items-center gap-1.5">
-                                    <i data-lucide="globe" class="w-4 h-4"></i> MyAnimeList (Anime & Manga)
-                                </h4>
-                                <span id="mal-status-badge" class="text-[11px] text-slate-400 font-medium">Not Connected</span>
-                            </div>
-                            <div class="flex flex-wrap gap-2 pt-1">
-                                <button onclick="startOAuthLogin('mal')" class="px-3 py-2 bg-blue-600 hover:bg-blue-500 !text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow">
-                                    <i data-lucide="external-link" class="w-3.5 h-3.5"></i> 1-Click Connect MAL
-                                </button>
-                                <button onclick="disconnectOAuthProvider('mal')" class="px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs">Unlink</button>
-                            </div>
-                        </div>
-                        <div class="grid grid-cols-2 gap-2 pt-3 border-t border-slate-800/80">
-                            <button onclick="pullFromMAL()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-blue-400 flex items-center justify-center gap-1.5">
-                                <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Pull List
-                            </button>
-                            <button onclick="pushAllToMAL()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5">
-                                <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i> Smart Delta Push
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- 3. SIMKL OAUTH CARD -->
-                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
-                        <div class="space-y-2">
-                            <div class="flex items-center justify-between">
-                                <h4 class="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-                                    <i data-lucide="tv-2" class="w-4 h-4"></i> Simkl (Movies, TV & K-Drama)
-                                </h4>
-                                <span id="simkl-status-badge" class="text-[11px] text-slate-400 font-medium">Not Connected</span>
-                            </div>
-                            <div class="flex flex-wrap gap-2 pt-1">
-                                <button onclick="startOAuthLogin('simkl')" class="px-3 py-2 bg-amber-600 hover:bg-amber-500 !text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow">
-                                    <i data-lucide="external-link" class="w-3.5 h-3.5"></i> 1-Click Connect Simkl
-                                </button>
-                                <button onclick="disconnectOAuthProvider('simkl')" class="px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs">Unlink</button>
-                            </div>
-                        </div>
-                        <div class="grid grid-cols-2 gap-2 pt-3 border-t border-slate-800/80">
-                            <button onclick="pullFromSimkl()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-amber-400 flex items-center justify-center gap-1.5">
-                                <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Pull All
-                            </button>
-                            <button onclick="pushAllToSimkl()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5">
-                                <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i> Push List
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- 4. TRAKT.TV OAUTH CARD -->
-                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
-                        <div class="space-y-2">
-                            <div class="flex items-center justify-between">
-                                <h4 class="text-xs font-bold text-rose-400 uppercase tracking-wider flex items-center gap-1.5">
-                                    <i data-lucide="film" class="w-4 h-4"></i> Trakt.tv (Movies, TV & K-Drama)
-                                </h4>
-                                <span id="trakt-status-badge" class="text-[11px] text-slate-400 font-medium">Not Connected</span>
-                            </div>
-                            <div class="flex flex-wrap gap-2 pt-1">
-                                <button onclick="startOAuthLogin('trakt')" class="px-3 py-2 bg-rose-600 hover:bg-rose-500 !text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow">
-                                    <i data-lucide="external-link" class="w-3.5 h-3.5"></i> 1-Click Connect Trakt
-                                </button>
-                                <button onclick="disconnectOAuthProvider('trakt')" class="px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs">Unlink</button>
-                            </div>
-                        </div>
-                        <div class="grid grid-cols-2 gap-2 pt-3 border-t border-slate-800/80">
-                            <button onclick="pullFromTrakt()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-rose-400 flex items-center justify-center gap-1.5">
-                                <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Pull All
-                            </button>
-                            <button onclick="pushAllToTrakt()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5">
-                                <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i> Push List
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- ADMIN ONE-TIME SERVER OAUTH APP CREDENTIALS SETUP -->
-                <div id="admin-oauth-setup-box" class="hidden bg-slate-950 p-4 rounded-xl border border-amber-500/30 space-y-3">
-                    <div class="flex items-center justify-between">
-                        <h4 class="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-                            <i data-lucide="key" class="w-4 h-4"></i> Admin One-Time OAuth App Setup (Shared by All Users)
-                        </h4>
-                        <span class="text-[11px] text-slate-400">Set once here so no user ever has to create API keys</span>
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                        <input type="text" id="srv-anilist-cid" placeholder="AniList Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
-                        <input type="password" id="srv-anilist-sec" placeholder="AniList Client Secret" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
-                        <input type="text" id="srv-mal-cid" placeholder="MAL Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
-                        <input type="password" id="srv-mal-sec" placeholder="MAL Client Secret (Optional)" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
-                        <input type="text" id="srv-simkl-cid" placeholder="Simkl Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
-                        <input type="password" id="srv-simkl-sec" placeholder="Simkl Client Secret" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
-                        <input type="text" id="srv-trakt-cid" placeholder="Trakt Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
-                        <input type="password" id="srv-trakt-sec" placeholder="Trakt Client Secret" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
-                    </div>
-                    <div class="flex justify-end">
-                        <button onclick="saveServerOAuthConfig()" class="px-4 py-2 bg-amber-600 hover:bg-amber-500 !text-white rounded-xl text-xs font-semibold">
-                            Save Server OAuth App Credentials
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Manual Token Override Accordion -->
-                <details class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 text-xs">
-                    <summary class="cursor-pointer font-semibold text-slate-400 hover:text-white">Advanced: Manual Personal Token Override (Optional)</summary>
-                    <div class="space-y-3 pt-3 mt-2 border-t border-slate-800">
-                        <div class="flex gap-2">
-                            <input type="password" id="anilist-token-input" placeholder="Manual AniList Token..." class="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-slate-200 font-mono">
-                            <button onclick="saveAndVerifyToken()" class="px-3 py-1.5 bg-sky-600 !text-white rounded-lg font-semibold">Save AniList</button>
-                        </div>
-                        <div class="flex gap-2">
-                            <input type="password" id="mal-token-input" placeholder="Manual MAL Token..." class="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-slate-200 font-mono">
-                            <button onclick="saveMalConfig()" class="px-3 py-1.5 bg-blue-600 !text-white rounded-lg font-semibold">Save MAL</button>
-                        </div>
-                        <div class="flex gap-2">
-                            <input type="password" id="simkl-token-input" placeholder="Manual Simkl Token..." class="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-slate-200 font-mono">
-                            <button onclick="saveSimklConfig()" class="px-3 py-1.5 bg-amber-600 !text-white rounded-lg font-semibold">Save Simkl</button>
-                        </div>
-                        <div class="flex gap-2">
-                            <input type="password" id="trakt-token-input" placeholder="Manual Trakt Token..." class="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-slate-200 font-mono">
-                            <button onclick="saveTraktConfig()" class="px-3 py-1.5 bg-rose-600 !text-white rounded-lg font-semibold">Save Trakt</button>
-                        </div>
-                    </div>
-                </details>
-            </div>
-        </div>
-    </div>
-
-    <!-- Tailscale & Local Wi-Fi Mobile Access Modal -->
-    <div id="network-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[92vh]">
-            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
-                <div class="flex items-center space-x-2.5">
-                    <i data-lucide="smartphone" class="w-5 h-5 text-emerald-400"></i>
-                    <h3 class="text-lg font-bold text-white">Mobile, Tablet & Tailscale VPN Access</h3>
-                </div>
-                <button onclick="closeNetworkModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
-                    <i data-lucide="x" class="w-5 h-5"></i>
-                </button>
-            </div>
-
-            <div class="p-6 space-y-5 overflow-y-auto flex-1">
-                <div id="sqlite-status-banner" class="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between">
-                    <div class="flex items-center space-x-3">
-                        <i data-lucide="database" class="w-5 h-5 text-emerald-400 shrink-0"></i>
-                        <div>
-                            <p id="sqlite-status-title" class="text-xs font-bold text-emerald-400">SQLite Server Active — Local-Only Mode (127.0.0.1:8080)</p>
-                            <p id="sqlite-status-desc" class="text-[11px] text-slate-400">Listening only on this laptop (127.0.0.1). Run 'python app.py --lan' to serve over Wi-Fi & Tailscale IP.</p>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
-                        <div class="space-y-1.5">
-                            <span id="lan-badge" class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">DISABLED (RUN --LAN)</span>
-                            <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
-                                <i data-lucide="wifi" class="w-3.5 h-3.5 text-emerald-400"></i> Same Wi-Fi (HTTPS)
-                            </h4>
-                        </div>
-                        <div id="lan-qr-box" class="flex justify-center items-center py-2 min-h-[148px]"></div>
-                        <div class="flex items-center gap-1.5">
-                            <input type="text" id="lan-url-input" readonly value="Run: python app.py --lan" class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-emerald-300">
-                            <button onclick="copyToClipboard(document.getElementById('lan-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
-                        </div>
-                    </div>
-
-                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
-                        <div class="space-y-1.5">
-                            <span id="ts-ip-badge" class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">DISABLED (RUN --LAN)</span>
-                            <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
-                                <i data-lucide="shield" class="w-3.5 h-3.5 text-indigo-400"></i> Tailscale IP (HTTPS)
-                            </h4>
-                        </div>
-                        <div id="tailscale-qr-box" class="flex justify-center items-center py-2 min-h-[148px]"></div>
-                        <div class="flex items-center gap-1.5">
-                            <input type="text" id="tailscale-url-input" readonly value="Run: python app.py --lan" class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-indigo-300">
-                            <button onclick="copyToClipboard(document.getElementById('tailscale-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
-                        </div>
-                    </div>
-
-                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
-                        <div class="space-y-1.5">
-                            <span id="ts-serve-badge" class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">NOT HOSTING</span>
-                            <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
-                                <i data-lucide="globe" class="w-3.5 h-3.5 text-sky-400"></i> Tailscale Serve (.ts.net)
-                            </h4>
-                        </div>
-                        <div id="ts-serve-qr-box" class="flex justify-center items-center py-2 min-h-[148px]"></div>
-                        <div class="flex items-center gap-1.5">
-                            <input type="text" id="ts-serve-url-input" readonly value="Not hosting" class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-sky-300">
-                            <button onclick="copyToClipboard(document.getElementById('ts-serve-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 text-xs">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <span id="ts-serve-dns-label" class="text-[11px] text-slate-400 font-mono truncate">Command: tailscale serve --bg 8080</span>
-                        <div class="flex items-center gap-2 shrink-0">
-                            <button onclick="toggleTailscaleServeFromUI('start')" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shadow">Start tailscale serve --bg</button>
-                            <button onclick="toggleTailscaleServeFromUI('stop')" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold">Stop</button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Vault Statistics Modal -->
-    <div id="stats-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
-            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
-                <div class="flex items-center space-x-2">
-                    <i data-lucide="bar-chart-2" class="w-5 h-5 text-amber-400"></i>
-                    <h3 class="text-lg font-bold text-white">Vault Statistics & Analytics</h3>
-                </div>
-                <button onclick="closeStatsModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
-            </div>
-            <div class="p-6 overflow-y-auto flex-1 space-y-6">
-                <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                    <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
-                        <p class="text-[11px] text-slate-400 uppercase font-semibold">Anime</p>
-                        <p id="stat-total-anime" class="text-xl font-bold text-indigo-400 mt-1">0</p>
-                    </div>
-                    <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
-                        <p class="text-[11px] text-slate-400 uppercase font-semibold">Manga</p>
-                        <p id="stat-total-manga" class="text-xl font-bold text-purple-400 mt-1">0</p>
-                    </div>
-                    <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
-                        <p class="text-[11px] text-slate-400 uppercase font-semibold">Movies</p>
-                        <p id="stat-total-movies" class="text-xl font-bold text-rose-400 mt-1">0</p>
-                    </div>
-                    <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
-                        <p class="text-[11px] text-slate-400 uppercase font-semibold">TV Shows</p>
-                        <p id="stat-total-tv" class="text-xl font-bold text-amber-400 mt-1">0</p>
-                    </div>
-                    <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
-                        <p class="text-[11px] text-slate-400 uppercase font-semibold">K-Dramas</p>
-                        <p id="stat-total-kdrama" class="text-xl font-bold text-emerald-400 mt-1">0</p>
-                    </div>
-                </div>
-                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
-                    <h4 class="text-xs font-bold text-slate-300 uppercase tracking-wider">Status Breakdown</h4>
-                    <div id="stat-status-breakdown" class="grid grid-cols-2 sm:grid-cols-5 gap-3"></div>
-                </div>
-                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
-                    <h4 class="text-xs font-bold text-slate-300 uppercase tracking-wider">Top Genres in Vault</h4>
-                    <div id="stat-genres-breakdown" class="flex flex-wrap gap-2"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Manual Edit / Add Entry Modal (With Personal Score & Notes) -->
-    <div id="edit-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
-            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
-                <h3 id="edit-modal-heading" class="text-lg font-bold text-white">Add New Title</h3>
-                <button onclick="closeEditModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
-            </div>
-
-            <form id="edit-form" onsubmit="handleSaveItem(event)" class="p-6 overflow-y-auto flex-1 space-y-4">
-                <input type="hidden" id="edit-id">
-                <input type="hidden" id="edit-anilist-id">
-                <input type="hidden" id="edit-mal-id">
-                <input type="hidden" id="edit-simkl-id">
-                <input type="hidden" id="edit-trakt-id">
-                <input type="hidden" id="edit-tmdb-id">
-                <input type="hidden" id="edit-imdb-id">
-
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Category *</label>
-                        <select id="edit-type" onchange="populateEditStatusOptions(this.value)" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:border-indigo-500 focus:outline-none">
-                            <option value="anime">Anime</option>
-                            <option value="manga">Manga & Manhwa</option>
-                            <option value="movie">Movie</option>
-                            <option value="tv">TV Show</option>
-                            <option value="kdrama">Korean Drama (K-Drama)</option>
-                        </select>
-                    </div>
-                    <div class="flex items-center justify-between bg-slate-950 px-3 py-2 rounded-xl border border-slate-800 mt-5">
-                        <span class="text-xs font-semibold text-slate-200 flex items-center gap-1.5"><i data-lucide="share-2" class="w-4 h-4 text-purple-400"></i> Share in Shared Vault</span>
-                        <input type="checkbox" id="edit-is-shared" class="rounded text-purple-600 focus:ring-0 w-4 h-4 cursor-pointer">
-                    </div>
-                </div>
-
-                <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Primary Title *</label>
-                    <input type="text" id="edit-title" required class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
-                </div>
-
-                <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Alternate Titles / Year (separated with '|')</label>
-                    <input type="text" id="edit-alt-titles" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
-                </div>
-
-                <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Cover Thumbnail Image URL</label>
-                    <input type="url" id="edit-thumbnail" placeholder="https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
-                </div>
-
-                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Status *</label>
-                        <select id="edit-status" required class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white"></select>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Progress</label>
-                        <input type="number" min="0" id="edit-progress" value="0" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Total Eps/Ch</label>
-                        <input type="number" min="0" id="edit-total" placeholder="0" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-semibold text-amber-400 uppercase tracking-wider mb-1">★ Score (0-10)</label>
-                        <input type="number" min="0" max="10" id="edit-score" value="0" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500 focus:outline-none text-amber-300 font-bold">
-                    </div>
-                </div>
-
-                <div>
-                    <label class="block text-xs font-semibold text-amber-400 uppercase tracking-wider mb-1">📝 Personal Notes / Episode Timestamp</label>
-                    <input type="text" id="edit-notes" placeholder="e.g., Paused Ep 4 at 14:20 • Waiting for dub..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500 focus:outline-none text-slate-200">
-                </div>
-
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Genres (comma separated)</label>
-                        <input type="text" id="edit-genres" placeholder="Action, Romance, Sci-Fi" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Custom Tags (e.g. Binge, Favorite)</label>
-                        <input type="text" id="edit-tags" placeholder="Binge, Favorite" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
-                    </div>
-                </div>
-
-                <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Streaming / Reading Links</label>
-                    <textarea id="edit-links" rows="2" placeholder="Netflix: https://...&#10;Crunchyroll: https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200 font-mono text-xs"></textarea>
-                </div>
-
-                <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Description / Synopsis</label>
-                    <textarea id="edit-description" rows="3" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200"></textarea>
-                </div>
-
-                <div class="pt-4 flex justify-end space-x-3 border-t border-slate-800">
-                    <button type="button" onclick="closeEditModal()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-sm font-medium">Cancel</button>
-                    <button type="submit" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-sm font-medium shadow-md">Save Entry</button>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <!-- Detailed View Modal -->
-    <div id="detail-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
-            <div id="detail-header-bg" class="p-6 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border-b border-slate-800 relative">
-                <button onclick="closeDetailModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white p-1.5 rounded-lg bg-slate-900/60"><i data-lucide="x" class="w-5 h-5"></i></button>
-                <div class="flex flex-col sm:flex-row gap-5 items-start">
-                    <img id="detail-img" src="" class="w-28 h-40 object-cover rounded-xl shadow-lg border border-slate-700/50 shrink-0" onerror="this.src='https://placehold.co/200x300/1e293b/94a3b8?text=No+Cover'">
-                    <div class="space-y-2 flex-1 min-w-0">
-                        <div class="flex items-center space-x-2 flex-wrap gap-y-1">
-                            <span id="detail-type-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-indigo-600/30 text-indigo-300"></span>
-                            <span id="detail-status-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-slate-800 text-slate-300"></span>
-                            <span id="detail-score-badge" class="hidden px-2 py-0.5 text-xs font-bold rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40"></span>
-                            <span id="detail-shared-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md"></span>
-                        </div>
-                        <div class="flex items-center gap-2">
-                            <h2 id="detail-title" class="text-xl font-bold text-white leading-tight"></h2>
-                            <button id="copy-title-btn" class="text-slate-400 hover:text-indigo-400 p-1" title="Copy Title"><i data-lucide="copy" class="w-4 h-4"></i></button>
-                        </div>
-                        <p id="detail-notes-box" class="hidden text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-lg font-medium"></p>
-                        <div id="detail-alt-container" class="space-y-1">
-                            <p id="detail-alt-titles" class="text-xs text-slate-300 font-mono bg-slate-950/80 p-2 rounded-lg border border-slate-800/80 break-words"></p>
-                        </div>
-                        <div id="detail-description" class="text-xs text-slate-300 leading-relaxed pt-1"></div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="flex items-center space-x-1 px-4 sm:px-6 bg-slate-950 border-b border-slate-800 overflow-x-auto shrink-0">
-                <button onclick="switchDetailTab('overview')" id="detail-tab-btn-overview" class="px-4 py-2.5 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500">Overview</button>
-                <button onclick="switchDetailTab('characters')" id="detail-tab-btn-characters" class="px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white">Characters</button>
-                <button onclick="switchDetailTab('staff')" id="detail-tab-btn-staff" class="px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white">Staff / Authors</button>
-                <button onclick="switchDetailTab('stats')" id="detail-tab-btn-stats" class="px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white">Community Stats</button>
-            </div>
-
-            <div class="p-6 overflow-y-auto flex-1 space-y-6">
-                <div id="detail-tab-overview" class="space-y-6">
-                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex items-center justify-between">
-                        <div>
-                            <p class="text-xs font-semibold text-slate-400 uppercase">Current Progress</p>
-                            <p class="text-2xl font-bold text-white mt-0.5">
-                                <span id="detail-progress">0</span> / <span id="detail-total">?</span>
-                                <span id="detail-unit-label" class="text-sm font-normal text-slate-400 ml-1"></span>
-                            </p>
-                        </div>
-                        <div id="detail-progress-actions" class="flex items-center space-x-2">
-                            <button id="detail-btn-minus" class="p-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-bold border border-slate-700"><i data-lucide="minus" class="w-4 h-4"></i></button>
-                            <button id="detail-btn-plus" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg font-bold shadow-md flex items-center gap-1.5 text-sm"><i data-lucide="plus" class="w-4 h-4"></i> Increment</button>
-                        </div>
-                    </div>
-                    <div>
-                        <p class="text-xs font-semibold text-slate-400 uppercase mb-2">Genres</p>
-                        <div id="detail-genres" class="flex flex-wrap gap-1.5"></div>
-                    </div>
-                    <div>
-                        <p class="text-xs font-semibold text-slate-400 uppercase mb-2">Streaming & Reading Links</p>
-                        <div id="detail-links" class="flex flex-wrap gap-2"></div>
-                    </div>
-                </div>
-                <div id="detail-tab-characters" class="hidden space-y-4">
-                    <div id="detail-characters-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
-                </div>
-                <div id="detail-tab-staff" class="hidden space-y-4">
-                    <div id="detail-staff-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
-                </div>
-                <div id="detail-tab-stats" class="hidden space-y-4">
-                    <div id="detail-stats-container" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
-                </div>
-            </div>
-
-            <div class="bg-slate-950 p-4 border-t border-slate-800 flex flex-wrap justify-between items-center gap-2">
-                <button id="detail-delete-btn" class="px-3 py-2 bg-red-500/10 text-red-400 rounded-lg text-xs font-medium border border-red-500/20 flex items-center gap-1.5">
-                    <i data-lucide="trash-2" class="w-4 h-4"></i> Delete
-                </button>
-                <div class="flex flex-wrap gap-2">
-                    <button id="detail-toggle-share-btn" class="px-3 py-2 bg-purple-600/20 text-purple-300 border border-purple-500/30 rounded-lg text-xs font-medium flex items-center gap-1">
-                        <i data-lucide="share-2" class="w-3.5 h-3.5"></i> <span id="detail-toggle-share-text">Share Title</span>
-                    </button>
-                    <button id="detail-clone-btn" class="hidden px-3 py-2 bg-purple-600 !text-white rounded-lg text-xs font-semibold flex items-center gap-1.5">
-                        <i data-lucide="copy-plus" class="w-4 h-4"></i> Copy to My Vault
-                    </button>
-                    <button id="detail-sync-anilist-btn" class="px-3 py-2 bg-sky-600/20 text-sky-300 border border-sky-500/30 rounded-lg text-xs font-medium">Sync AniList</button>
-                    <button id="detail-sync-mal-btn" class="px-3 py-2 bg-blue-600/20 text-blue-300 border border-blue-500/30 rounded-lg text-xs font-medium">Sync MAL</button>
-                    <button id="detail-sync-simkl-btn" class="px-3 py-2 bg-amber-600/20 text-amber-300 border border-amber-500/30 rounded-lg text-xs font-medium">Sync Simkl</button>
-                    <button id="detail-sync-trakt-btn" class="px-3 py-2 bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded-lg text-xs font-medium">Sync Trakt</button>
-                    <button onclick="closeDetailModal()" class="px-3 py-2 bg-slate-800 text-slate-300 rounded-lg text-xs font-medium">Close</button>
-                    <button id="detail-edit-btn" class="px-3 py-2 bg-indigo-600 !text-white rounded-lg text-xs font-medium flex items-center gap-1.5"><i data-lucide="edit" class="w-4 h-4"></i> Edit</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Central Catalog & Quick Add Modal -->
-    <div id="api-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
-            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
-                <div class="flex items-center space-x-2">
-                    <i data-lucide="sparkles" class="w-5 h-5 text-indigo-400"></i>
-                    <h3 class="text-lg font-bold text-white">Central Catalog & Quick Add (Zero Rate-Limiting)</h3>
-                </div>
-                <div class="flex items-center gap-2">
-                    <button onclick="triggerCatalogPrefetch()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold">
-                        Prefetch Central Catalog
-                    </button>
-                    <button onclick="closeApiSearchModal()" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
-                </div>
-            </div>
-            <div class="p-6 space-y-4 flex-1 overflow-y-auto">
-                <div class="flex gap-2">
-                    <input type="text" id="api-search-input" onkeydown="if(event.key==='Enter') searchOnlineApi()" placeholder="Search local SQLite catalog cache..." class="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
-                    <button onclick="searchOnlineApi()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-xl text-sm font-medium">Search</button>
-                </div>
-                <div id="api-results" class="space-y-3 pt-2"></div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Backup & Excel Modal -->
-    <div id="data-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col">
-            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
-                <h3 class="text-lg font-bold text-white">Backup, Import & Export</h3>
-                <button onclick="closeDataModal()" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
-            </div>
-            <div class="p-6 space-y-6">
-                <div class="grid grid-cols-2 gap-3">
-                    <button onclick="exportJSON()" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center space-x-3">
-                        <i data-lucide="file-json" class="w-6 h-6 text-indigo-400"></i>
-                        <div><p class="text-sm font-semibold text-slate-200">Export JSON</p><p class="text-xs text-slate-500">Full backup file</p></div>
-                    </button>
-                    <button onclick="exportExcel()" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center space-x-3">
-                        <i data-lucide="file-spreadsheet" class="w-6 h-6 text-emerald-400"></i>
-                        <div><p class="text-sm font-semibold text-slate-200">Export Excel</p><p class="text-xs text-slate-500">Spreadsheet (.xlsx)</p></div>
-                    </button>
-                </div>
-                <div class="space-y-2 pt-4 border-t border-slate-800">
-                    <h4 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Import File into My Vault (Excel / CSV / JSON)</h4>
-                    <label class="flex flex-col items-center justify-center w-full h-28 border-2 border-slate-800 border-dashed rounded-xl cursor-pointer bg-slate-950 hover:border-indigo-500 transition-all">
-                        <div class="flex flex-col items-center justify-center pt-4 pb-4 text-center px-4">
-                            <i data-lucide="upload-cloud" class="w-6 h-6 text-slate-400 mb-1"></i>
-                            <p class="text-xs text-slate-300 font-medium">Click to upload Excel (.xlsx, .csv) or JSON file</p>
-                        </div>
-                        <input type="file" id="import-file-input" accept=".json,.xlsx,.xls,.csv,.txt" onchange="handleFileUpload(event)" class="hidden" />
-                    </label>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Split Modular Frontend Scripts (3 focused JS files in ./static/) -->
+    <!-- Split Modular Frontend Scripts -->
     <script src="/static/app-notifications.js"></script>
     <script src="/static/app-core.js"></script>
     <script src="/static/app-sync.js"></script>

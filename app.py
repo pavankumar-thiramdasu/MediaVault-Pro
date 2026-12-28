@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v5.1 — HTTP/HTTPS API Router & Multi-User Application Server
+# MediaVault Pro v5.2 — HTTP/HTTPS API Router & Multi-User Application Server
 # ==============================================================================
 # [DEV NOTE - How Web Servers & API Routers Work]:
 # In web development (and when you later connect a React frontend), this file is
@@ -75,6 +75,7 @@ from oauth_sync import (
     build_oauth_authorize_url,
     handle_oauth_callback,
     pull_from_anilist,
+    push_to_anilist,
     pull_from_mal,
     push_to_mal,
     pull_from_simkl,
@@ -91,24 +92,42 @@ LAN_MODE = False
 HTTPS_ENABLED = False
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB cap for POST payloads
 
+# Vector App Icon SVG (MediaVault Emblem)
+APP_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4f46e5" />
+      <stop offset="100%" stop-color="#9333ea" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#grad)" />
+  <path d="M34 38h60a6 6 0 0 1 6 6v40a6 6 0 0 1-6 6H34a6 6 0 0 1-6-6V44a6 6 0 0 1 6-6z" fill="#0f172a" opacity="0.85" />
+  <path d="M42 50h44M42 62h32M42 74h20" stroke="#f8fafc" stroke-width="6" stroke-linecap="round" />
+</svg>"""
+
+PWA_MANIFEST_JSON = """{
+  "name": "MediaVault Pro",
+  "short_name": "MediaVault",
+  "start_url": "/index.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "128x128",
+      "type": "image/svg+xml"
+    }
+  ]
+}"""
+
 
 class MediaVaultHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
-        """
-        [DEV NOTE - Safe Access Logging]:
-        Overrides BaseHTTPRequestHandler's default console logger so any OAuth
-        codes or session tokens in query strings are automatically redacted.
-        """
         safe_line = redact_secrets(format % args)
         print(f"[MediaVault] {self.address_string()} - {safe_line}")
 
     def is_authorized_api_call(self):
-        """
-        [DEV NOTE - Anti-CSRF Protection]:
-        Browsers prevent cross-origin websites from attaching custom headers like
-        'X-Requested-With' without a CORS preflight check. Requiring this header
-        protects all API endpoints from Cross-Site Request Forgery (CSRF).
-        """
         return self.headers.get("X-Requested-With") == "MediaVault"
 
     def get_current_user(self):
@@ -117,7 +136,8 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
 
     def get_request_base_url(self):
         host = self.headers.get("Host") or f"localhost:{PORT}"
-        scheme = "https" if HTTPS_ENABLED and not host.startswith("localhost") else "http"
+        proto_header = self.headers.get("X-Forwarded-Proto")
+        scheme = "https" if (proto_header == "https" or (HTTPS_ENABLED and not host.startswith("localhost"))) else "http"
         return f"{scheme}://{host}"
 
     def send_json(self, data, status=200):
@@ -131,13 +151,29 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     # ==========================================================================
-    # HTTP GET ROUTES (Read Data, OAuth Redirects & Static Assets)
+    # HTTP GET ROUTES (Read Data, OAuth Redirects, Favicon & Static Assets)
     # ==========================================================================
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
 
-        # 1. Handle OAuth Redirect Callbacks (/api/oauth/callback/<provider> OR /index.html?code=...)
+        # 1. Custom App Icon / Favicon / PWA Manifest Endpoints
+        if parsed.path in ["/favicon.ico", "/icon.svg"]:
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.end_headers()
+            self.wfile.write(APP_ICON_SVG.encode("utf-8"))
+            return
+
+        if parsed.path == "/manifest.json":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/manifest+json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(PWA_MANIFEST_JSON.encode("utf-8"))
+            return
+
+        # 2. Handle OAuth Redirect Callbacks
         if parsed.path.startswith("/api/oauth/callback/") or ("code" in query and parsed.path in ["/", "/index.html"]):
             if "code" not in query:
                 err = query.get("error", ["cancelled"])[0]
@@ -194,7 +230,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.wfile.write(html_out.encode("utf-8"))
             return
 
-        # 2. Start 1-Click OAuth Flow for any provider (mal, anilist, simkl, trakt)
+        # 3. Start 1-Click OAuth Flow
         if parsed.path in ["/api/oauth/start", "/api/mal/oauth-start"]:
             tok = query.get("session", [""])[0]
             user = get_user_by_session(tok)
@@ -213,13 +249,12 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        # Require custom anti-CSRF header on JSON API endpoints
         if parsed.path.startswith("/api/"):
             if not self.is_authorized_api_call():
                 self.send_json({"error": "Forbidden: Missing X-Requested-With header"}, 403)
                 return
 
-        # 3. API Status & Active User Session Check
+        # 4. API Status & Active User Session Check
         if parsed.path == "/api/status":
             user = self.get_current_user()
             if not user:
@@ -247,7 +282,6 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.send_json(resp_payload)
             return
 
-        # All API endpoints below require an authenticated user session
         if parsed.path.startswith("/api/"):
             user = self.get_current_user()
             if not user:
@@ -304,7 +338,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 q_str = query.get("q", [""])[0].strip()
                 m_type = query.get("type", ["movie"])[0].strip().lower()
                 if not q_str:
-                    self.send_json(search_local_catalog("", m_type, limit=16))
+                    self.send_json(search_local_catalog("", m_type, limit=16, exclude_user_id=user["id"]))
                     return
                 self.send_json(search_metadata(user["id"], q_str, m_type))
                 return
@@ -312,8 +346,9 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/catalog":
                 q_str = query.get("q", [""])[0].strip()
                 m_type = query.get("type", ["all"])[0].strip().lower()
+                # Automatically exclude titles already in this user's vault!
                 self.send_json({
-                    "items": search_local_catalog(q_str, m_type, limit=36),
+                    "items": search_local_catalog(q_str, m_type, limit=36, exclude_user_id=user["id"]),
                     "stats": get_catalog_stats(),
                 })
                 return
@@ -322,7 +357,6 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 self.send_json(get_release_calendar_and_alerts(user["id"]))
                 return
 
-            # Per-User Perishable App & Sync Activity Notifications
             if parsed.path == "/api/notifications":
                 self.send_json({
                     "notifications": get_user_notifications(user["id"], limit=50)
@@ -342,11 +376,6 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                     return
                 self.send_json({"error_logs": get_error_logs(50)})
                 return
-
-        if parsed.path == "/favicon.ico":
-            self.send_response(204)
-            self.end_headers()
-            return
 
         # Serve static CSS & JS files from ./static/
         if parsed.path.startswith("/static/"):
@@ -454,7 +483,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.send_json({"error": "Authentication required"}, 401)
             return
 
-        # 3. User Preferences
+        # 3. User Preferences (Supports renaming username & updating password/PIN!)
         if parsed.path == "/api/users/preferences":
             with DB_LOCK:
                 conn = get_db_connection()
@@ -464,6 +493,16 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                         "UPDATE users SET share_list = ? WHERE id = ?",
                         (1 if data["share_list"] else 0, user["id"]),
                     )
+                if data.get("new_username"):
+                    new_uname = str(data["new_username"]).strip()
+                    if new_uname and new_uname.lower() != user["username"].lower():
+                        cur.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (new_uname,))
+                        if cur.fetchone():
+                            conn.close()
+                            self.send_json({"error": f"Username '{new_uname}' is already taken."}, 400)
+                            return
+                        cur.execute("UPDATE users SET username = ? WHERE id = ?", (new_uname, user["id"]))
+                        log_security_event(user["id"], new_uname, "USERNAME_CHANGED", client_ip, f"Renamed from {user['username']}")
                 if data.get("new_password"):
                     new_pw = str(data["new_password"])
                     if len(new_pw) < 3:
@@ -479,10 +518,12 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 conn.commit()
                 conn.close()
             invalidate_session_cache(user_id=user["id"])
-            self.send_json({"success": True})
+            # Return fresh updated user object
+            fresh_user = get_user_by_session(self.headers.get("X-Session-Token", "").strip())
+            self.send_json({"success": True, "user": fresh_user})
             return
 
-        # 4. Per-User Perishable App Notifications (Add, Delete Single, Clear All)
+        # 4. Per-User Perishable App Notifications
         if parsed.path == "/api/notifications":
             action = data.get("action", "add")
             if action == "add":
@@ -503,7 +544,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             })
             return
 
-        # 5. Season & Airing Reminder Actions ('checked' hides +Add button, 'dismissed' closes alert)
+        # 5. Season & Airing Reminder Actions
         if parsed.path == "/api/reminders/action":
             rem_key = str(data.get("reminder_key") or "").strip()
             action = str(data.get("action") or "checked").strip()
@@ -513,7 +554,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.send_json({"success": True, **cal_data})
             return
 
-        # 6. Admin Error Logs Management (Clear Redacted Error Logs)
+        # 6. Admin Error Logs Management
         if parsed.path == "/api/admin/error-logs":
             if user["role"] != "admin":
                 self.send_json({"error": "Admin privileges required."}, 403)
@@ -535,32 +576,32 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.send_json({"success": True})
             return
 
-        # 8. Cross-Provider Vault Deduplication
+        # 8. Cross-Provider Vault Deduplication & Misclassified Anime Auto-Repair
         if parsed.path == "/api/items/deduplicate":
             merged_count = deduplicate_user_vault(user["id"])
             add_user_notification(
                 user["id"],
-                "Vault Deduplication",
-                f"Merged {merged_count} duplicate entries across providers.",
+                "Vault Deduplication & Repair",
+                f"Merged duplicate entries and repaired misclassified anime items ({merged_count} actions).",
                 badge="VAULT",
             )
             self.send_json({"success": True, "merged": merged_count})
             return
 
-        # 9. Prefetch & Index Central Catalog Metadata
+        # 9. Prefetch Central Catalog (Anime, Manga, Novels & Superheroes)
         if parsed.path == "/api/catalog/prefetch":
             pages = int(data.get("pages") or 2)
-            count = prefetch_central_catalog(pages=min(max(pages, 1), 4))
+            count = prefetch_central_catalog(pages=min(max(pages, 1), 3))
             add_user_notification(
                 user["id"],
                 "Catalog Prefetch Complete",
-                f"Cached {count} trending titles into local SQLite catalog.",
+                f"Cached {count} titles (Anime, Manga, Novels & Superheroes) into central SQLite catalog.",
                 badge="CATALOG",
             )
             self.send_json({"success": True, "cached": count, "stats": get_catalog_stats()})
             return
 
-        # 10. Admin Manual Database Snapshot Backup
+        # 10. Admin Database Snapshot Backup
         if parsed.path == "/api/admin/backup":
             if user["role"] != "admin":
                 self.send_json({"error": "Admin privileges required."}, 403)
@@ -688,7 +729,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             })
             return
 
-        # 13. Disconnect a user's OAuth Token
+        # 13. Disconnect OAuth Token
         if parsed.path == "/api/oauth/disconnect":
             provider = str(data.get("provider") or "").lower()
             if provider in ("mal", "anilist", "simkl", "trakt"):
@@ -749,6 +790,11 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 self.send_json({"success": True, "count": count})
                 return
 
+            if parsed.path == "/api/anilist/push":
+                res_metrics = push_to_anilist(user["id"], data.get("items", []), data.get("token"))
+                self.send_json({"success": True, **res_metrics})
+                return
+
             if parsed.path == "/api/mal/pull":
                 count = pull_from_mal(user["id"], data.get("token"))
                 self.send_json({"success": True, "count": count})
@@ -807,14 +853,14 @@ def background_catalog_sync_loop():
     """Background daemon that refreshes the local AniList catalog cache every 24 hours."""
     while True:
         try:
-            prefetch_central_catalog(pages=3)
+            prefetch_central_catalog(pages=2)
         except Exception as e:
             log_error("BG_CATALOG_SYNC", "Scheduled 24h catalog prefetch error", str(e))
         threading.Event().wait(86400)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="MediaVault Pro v5.1 - Multi-User SQLite, Smart Reminders & Delta Sync Server")
+    parser = argparse.ArgumentParser(description="MediaVault Pro v5.2 - Multi-User SQLite, Novels, Smart Reminders & Delta Sync Server")
     parser.add_argument("--lan", action="store_true", help="Enable HTTPS serving over Wi-Fi & Tailscale IP")
     parser.add_argument("--tailscale", action="store_true", help="Automatically start 'tailscale serve --bg <port>'")
     parser.add_argument("--port", type=int, default=8080, help="Port to serve on (default: 8080)")
@@ -850,7 +896,7 @@ if __name__ == "__main__":
     local_url = f"http://localhost:{PORT}/index.html"
 
     print("=" * 74)
-    print("  MediaVault Pro v5.1 - Smart Reminders, Session Cache & Multi-User Server")
+    print("  MediaVault Pro v5.2 - Novels, Superheroes, Smart Reminders & Server Pushes")
     print("=" * 74)
     print(f"  Local SQLite DB        : {os.path.abspath(DB_FILE)}")
     print("  Redacted Error Logs    : ./logs/mediavault_errors.log (and Admin UI)")

@@ -1,38 +1,32 @@
-# MediaVault Pro v5.1: Quick Start & Upgrade Guide
+# MediaVault Pro v5.2: Quick Start & Upgrade Guide
 
-This guide covers starting MediaVault Pro v5.1, connecting provider accounts, using the updated reminder and activity features, and diagnosing common synchronization problems.
+MediaVault Pro v5.2 adds a sixth Novels library, modular HTML dialogs, server-side sync pushes, resilient API retries, improved categorization, and account/catalog enhancements. This guide is based on the supplied v5.2 developer documentation; verify against your installed code.
 
-> Based on the supplied v5.1 developer documentation and upgrade notes. Verify file names, routes, and actual behavior against the code in your release. v5.2 plans mentioned elsewhere are not part of this guide.
+## 1. Before upgrading
 
-## 1. Required files
+**Back up `mediavault.db` using a SQLite-consistent backup method before replacing files.** Do not delete the database to troubleshoot sync issues: it may contain your users, library, tokens, and preferences.
+
+The v5.2 source layout is:
 
 ```text
 MediaVault_Pro/
 ├── app.py
 ├── db.py
-├── network.py
 ├── oauth_sync.py
+├── network.py                 # Unchanged
 ├── index.html
 └── static/
-    ├── styles.css
+    ├── styles.css             # Unchanged
     ├── app-core.js
     ├── app-sync.js
-    └── app-notifications.js  # New in v5.1
+    ├── app-notifications.js
+    ├── modals-account.html     # New HTML partial
+    └── modals-vault.html       # New HTML partial
 ```
 
-The SQLite database (`mediavault.db`), `logs/`, and `backups/` are runtime data. Do not commit them to a public repository.
+Keep all these files from the **same release**. The two modal partials must be served from `/static/` and loaded before the UI initializes.
 
-## 2. Back up before upgrading
-
-1. Stop the server.
-2. Make a backup of `mediavault.db` using the application's backup tool or a SQLite-consistent backup method.
-3. Keep the backup somewhere outside your repository.
-4. Install the v5.1 source files together, especially the new `static/app-notifications.js`.
-5. Restart and confirm existing accounts, media, sharing settings, and provider connections are still present.
-
-**Do not delete `mediavault.db` to fix sync problems.** Deleting it can erase accounts, saved media, sessions, tokens, and settings. Do not rely on default admin credentials after a reset.
-
-## 3. Start the server
+## 2. Start MediaVault
 
 From PowerShell in the project directory:
 
@@ -40,146 +34,143 @@ From PowerShell in the project directory:
 python app.py
 ```
 
-For LAN/Tailscale IP hosting:
+For LAN and Tailscale IP access:
 
 ```powershell
 python app.py --lan
 ```
 
-For the documented Tailscale Serve mode, if installed and configured:
+For the documented combined LAN and Tailscale Serve setup, if configured:
 
 ```powershell
-python app.py --tailscale
+python app.py --lan --tailscale
 ```
 
-The v5.1 developer document uses `http://localhost:8080/index.html` for local access. Follow the actual URL printed by your server. Do not expose an admin-capable server to untrusted networks without suitable protections.
+Open the address shown by the server (the documentation uses `http://localhost:8080/index.html`). Network hosting and HTTPS require the appropriate firewall, certificate and Tailscale setup.
 
-## 4. Configure one-click OAuth (admin)
+## 3. Admin: configure shared OAuth applications
 
 1. Sign in as an administrator.
-2. Open **1-Click OAuth & Sync** (also described in older versions as **OAuth & API Hub**).
-3. Find **Admin One-Time OAuth App Setup**.
-4. Enter the application Client ID and, where needed, Client Secret for **AniList**, **MyAnimeList (MAL)**, **Simkl**, and **Trakt**.
-5. Save the server credentials.
-6. Register the correct redirect/callback URL in each provider's developer settings.
+2. Open **1-Click OAuth & Sync**.
+3. Enter app-level Client IDs and, where needed, Client Secrets for **AniList, MAL, Simkl and Trakt**.
+4. Save the server credentials.
+5. Configure matching redirect URIs in the providers' developer portals.
 
-The app-level credentials are shared; each user authorizes their **own** provider account. Per-user tokens are stored in `user_settings`. Shared app credentials are described as stored in `server_oauth_config`.
+Each user then clicks **1-Click Connect** and approves access for their **own** provider account. Shared app credentials are not shared personal tokens. Protect `mediavault.db` and never commit tokens or secrets.
 
-> Protect the SQLite database with appropriate filesystem permissions and backups. Storing credentials in SQLite does not by itself mean they are encrypted at rest.
+## 4. First-run v5.2 checks
 
-## 5. Connect and sync a user account
+1. Open the dashboard and verify the **Novels** tab appears alongside Anime, Manga & Manhwa, Movies, TV Shows, and K-Dramas.
+2. Open **Central Catalog & Quick Add** and run **Prefetch Central Catalog** to populate available novels and superhero titles.
+3. Confirm previously added titles disappear from **your** catalog results, without affecting other users.
+4. If older imports were categorized as TV instead of Anime, back up the database and run **Deduplicate & Repair**. Review the results.
+5. Test **By Franchise / Series** grouping and the **Superhero** smart filter.
+6. Change a card's progress with +/- and verify the local update and delayed provider sync.
+7. Check **Account & List Sharing** and **Change My Username**; admin privileges should remain attached to the account.
+8. Verify the browser favicon and mobile home-screen icon metadata.
 
-1. Open **1-Click OAuth & Sync**.
-2. Select **1-Click Connect** for a provider.
-3. Approve access in the provider's authorization window.
-4. Return to the vault and check the Connected badge.
-5. Use **Pull** to import supported items and **Push** to send supported local changes.
-6. Watch the **Live Sync Status Banner** and the **App & Sync Activity Center** for results.
+## 5. What's changed in v5.2
 
-The OAuth window is intended to notify the main vault on completion. If a popup cannot close automatically, return to the original tab and refresh its connection status.
+### Novels and improved classification
 
-## 6. What's new in v5.1
+- **Light & Web Novels** use the new `novel` category.
+- AniList `NOVEL` and MAL `light_novel` / `novel` formats should route to Novels.
+- Simkl/Trakt imports should not overwrite existing anime, manga or novel categories with `tv`.
+- The deduplication workflow can repair certain incorrectly classified animated series.
 
-### Smarter sequel and airing reminders
+### More reliable background sync
 
-The calendar-bell area checks whether a new season is already in your vault:
+- AniList push now uses `/api/anilist/push` on the Python backend.
+- Push operations for AniList, MAL, Simkl and Trakt are designed to continue after browser refresh/closure **while the server remains running**.
+- Results are written to the per-user **App & Sync Activity Center** (`user_notifications`).
+- HTTP 429 and transient timeout handling uses retry/backoff; missing MAL IDs are searched locally in `catalog_cache` first.
 
-- **Not in vault:** **Add to List**, **View AniList**, **View MAL**, **Checked**, and **Dismiss** actions.
-- **Checked:** Removes the Add button while keeping the reminder visible.
-- **Dismiss:** Hides the reminder for your account.
-- **Already in vault and airing:** Shows an **Airing Now in Your List** reminder rather than suggesting another copy.
+### Faster catalog and easier discovery
 
-MAL-imported anime can be enriched using AniList relations for sequel information, English titles, and episode countdowns where data is available.
+- Prefetch includes Light Novels and Marvel/DC superhero movies/TV metadata from supported sources.
+- A **Superhero** smart filter is available.
+- The Central Catalog hides titles already owned by the signed-in user.
 
-### Two notification areas
+### Modular frontend
 
-- **Release & Season Reminders:** New seasons, airing episodes, and Up Next/Behind information.
-- **App & Sync Activity Center:** Per-user application and synchronization summaries, stored in `user_notifications`.
+- `index.html` is now the small application shell.
+- `static/modals-account.html` and `static/modals-vault.html` hold the dialogs.
+- `static/app-core.js` loads these HTML partials before accessing modal elements.
+- `static/app-notifications.js` continues to manage separate release reminders and activity notifications.
 
-The new `static/app-notifications.js` handles these separate interfaces. Toasts and a live sync banner are designed to stay visible over open modals.
+### Account and progress improvements
 
-### MAL Smart Delta Push
+- **Change My Username** can rename an account without removing its role.
+- Standard users see **Account & List Sharing**, not an admin-only heading.
+- +/- progress changes can auto-sync after a **four-second debounce**.
+- **By Franchise / Series** groups related seasons and parts.
+- `/icon.svg`, `/favicon.ico`, and `/manifest.json` provide app icon/install metadata.
 
-v5.1 compares your local list with MAL before pushing, skips unchanged items, and paces updates for changed items. Results can be reported as **synced**, **skipped**, and **failed**. This reduces redundant requests but does not guarantee immunity from provider rate limits or validation errors.
+## 6. Troubleshooting
 
-### Session and error-log improvements
+### Modals do not open after upgrading
 
-- Active session lookups are cached in `SESSION_CACHE` with a documented 5-minute TTL.
-- Session cache invalidation is intended for logout, account locks, password changes, and relevant administrative updates.
-- Sensitive values are redacted from backend/access logs.
-- Admins can inspect and clear sanitized errors using the **Admin Error Logs** interface backed by `/api/admin/error-logs`.
+- Verify both `static/modals-account.html` and `static/modals-vault.html` exist.
+- Confirm the server returns them from `/static/` rather than a 404 page.
+- Check the browser console for `loadHtmlPartials()` errors.
+- Confirm partial loading finishes before other UI initialization.
 
-### Other library features
+### AniList HTTP 429 Too Many Requests
 
-The v5.1 release continues to describe five media categories, Central Catalog & Quick Add, smart genre/tag filters, a weekly release calendar, ratings (1–10), personal episode notes, deduplication, and multi-provider metadata search.
+- Inspect rate-limit responses and `Retry-After` headers.
+- Confirm the retry/backoff path is active and requests are not being sent in uncontrolled bursts.
+- Avoid repeatedly starting the same bulk sync while an earlier one is running.
 
-## 7. Troubleshooting
+### MAL search times out or push skips items
 
-### OAuth popup completes but Connected badge stays unchanged
+- Confirm missing MAL IDs are checked in `catalog_cache` first.
+- Review synced/skipped/failed counts in the Activity Center.
+- Inspect redacted error logs and verify remote IDs, status values and progress.
+- Do not assume every 307/400 response is caused by rate limiting.
 
-- Check whether the callback succeeded.
-- Return to the vault and refresh its connection status.
-- Check popup blockers and browser console errors.
-- Ensure callback messages validate the sender origin and do not expose tokens.
+### Sync stops or shows no completion message
 
-### Trakt HTTP 401 Unauthorized
+- Confirm the server process remains running. Browser-independent does **not** mean server-restart-proof.
+- Check whether the backend accepted the push request and wrote a per-user notification.
+- Verify the correct provider is connected and its token is valid.
 
-- Confirm that the correct user's Trakt token exists and is valid.
-- Verify bearer token, API key, API version, and required headers.
-- Reconnect the account if the token was revoked or cannot be refreshed.
-- Inspect the response body rather than assuming the error is caused by one header.
+### Anime appears in TV Shows
 
-### Simkl HTTP 400 or 403
+- Confirm the item's provider IDs and existing category.
+- Back up the database, run **Deduplicate & Repair**, and review the changed items.
+- Verify category protection in Simkl/Trakt pull logic.
 
-- For 400, check payload IDs and the category arrays: `movies`, `shows`, and `anime`.
-- For 403, inspect token permissions/scopes and whether the operation is allowed for the connected account.
-- Verify provider authorization/token endpoint settings against current provider documentation.
+### Novels or superhero titles do not appear
 
-### MAL HTTP 307, 400, or timeout
+- Run catalog prefetch and check its status/errors.
+- Confirm the source has matching titles and the local cache is populated.
+- Remember that owned titles may be hidden from the current user's catalog results.
 
-- Check the returned response and error body.
-- Confirm valid MAL status enums and progress values.
-- Verify that English display titles do not replace the provider IDs used for updates.
-- Confirm the v5.1 delta-push path skips unchanged items and paces modified requests.
-- Investigate rate limiting, redirects, and network timeouts separately; HTTP 307 alone does not prove a rate-limit problem.
+### Username changes or admin controls fail
 
-### Sequel alert incorrectly asks to add an owned season
+- Check `/api/users/preferences` and the server's authorization checks.
+- Confirm the user still has the correct role after renaming.
+- Verify that standard users cannot access admin-only API routes.
 
-- Confirm the sequel is in the current user's vault.
-- Check AniList/MAL IDs and normalized-title matching.
-- Refresh enrichment data if the provider mapping is missing.
-- Use **Checked** to keep the reminder but hide the Add action, or **Dismiss** to hide it entirely.
+### Favicon or home-screen icon is missing
 
-### No sync activity or reminders appear
+- Check `/icon.svg`, `/favicon.ico`, and `/manifest.json` responses.
+- Refresh cached browser assets or remove and recreate the home-screen shortcut.
+- A manifest alone does not provide offline app support.
 
-- Confirm `static/app-notifications.js` loads without errors.
-- Verify that `user_notifications` and `dismissed_reminders` migrated successfully.
-- Check `/api/notifications`, `/api/reminders/action`, and the calendar endpoint in the server logs.
-- Ensure each user sees only their own notifications and reminder states.
+## 7. Security and release checklist
 
-### Redacted error log missing
+- [ ] Back up SQLite data and verify old accounts and media after migration.
+- [ ] Keep `mediavault.db`, `backups/`, `logs/`, tokens, secrets and certificate keys out of Git.
+- [ ] Confirm all 11 source files are deployed together.
+- [ ] Test per-user isolation for tokens, catalog owned-title filtering, and notifications.
+- [ ] Test each provider's Connect, Pull and Push operations.
+- [ ] Check retry behavior and avoid accidental duplicate updates.
+- [ ] Confirm category repair does not merge unrelated seasons/editions.
+- [ ] Test modal loading, icons, username changes and progress debounce.
+- [ ] Confirm admin-only endpoints and redacted logs remain protected.
 
-- Check that `logs/` is writable by the server process.
-- Confirm `error_logs` exists and `log_error()` is called for handled failures.
-- Verify admin permissions for `/api/admin/error-logs`.
-- Never disable redaction just to debug a token-related problem.
+## Related documentation
 
-## 8. Upgrade verification checklist
-
-- [ ] Existing users, passwords, sessions, media and sharing survive the migration.
-- [ ] `app-notifications.js` is present and loaded.
-- [ ] Each provider can connect, Pull and Push where supported.
-- [ ] MAL delta push reports meaningful synced/skipped/failed counts.
-- [ ] Checked and Dismissed season actions persist separately for each user.
-- [ ] Activity Center messages do not appear in the Release Reminders drawer.
-- [ ] Toasts and live sync status are visible while the sync modal is open.
-- [ ] Session cache is invalidated after sensitive account changes.
-- [ ] Error logs are redacted and admin-only.
-- [ ] Database, logs, backups, secrets, and private keys are excluded from Git.
-
-## Related documents
-
-- [`project_structure.md`](project_structure.md): v5.1 project layout and feature map.
-- `MediaVault_Pro_v5_1_Developer_Documentation.docx`: Detailed developer architecture and React migration notes (upload unchanged).
-
-**Version note:** The accompanying `notes 1.md` includes later **v5.2** ideas such as a sixth Novels category and split HTML modal files. Those are intentionally not documented as released v5.1 functionality here.
+- [`project_structure.md`](project_structure.md): v5.2 architecture and feature map.
+- [`MediaVault_Pro_v5_2_Developer_Documentation.md`](MediaVault_Pro_v5_2_Developer_Documentation.md): Detailed developer documentation and React roadmap.

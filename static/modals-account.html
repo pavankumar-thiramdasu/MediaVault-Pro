@@ -1,0 +1,419 @@
+<!-- ==========================================================================
+     MediaVault Pro v5.2 — HTML Partial 1: Notifications, Account, OAuth & Network
+     ========================================================================== -->
+
+<!-- 1. Dual Separated Notifications & Season Reminders Modal -->
+<div id="notifications-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+    <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
+        <div class="bg-slate-950 p-4 border-b border-slate-800 flex flex-wrap justify-between items-center gap-2">
+            <div class="flex items-center space-x-2">
+                <i data-lucide="bell" class="w-5 h-5 text-amber-400"></i>
+                <h3 class="text-base sm:text-lg font-bold text-white">Season Reminders & App Activity Center</h3>
+            </div>
+            <div class="flex items-center gap-1.5">
+                <button id="notif-tab-all" onclick="switchNotificationsTab('all')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 !text-white shadow">All</button>
+                <button id="notif-tab-reminders" onclick="switchNotificationsTab('reminders')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-slate-400 hover:text-white border border-slate-800">🗓️ Season Reminders</button>
+                <button id="notif-tab-system" onclick="switchNotificationsTab('system')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-slate-400 hover:text-white border border-slate-800">⚡ App Activity</button>
+                <button onclick="closeNotificationsModal()" class="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 ml-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+        </div>
+
+        <div class="p-6 space-y-6 overflow-y-auto flex-1">
+            <!-- Panel 1: Smart Sequel & Airing Reminders -->
+            <div id="reminders-section-wrapper" class="space-y-3">
+                <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                        <i data-lucide="bell-ring" class="w-4 h-4"></i> New Season Alerts & Currently Airing Reminders
+                    </h4>
+                    <span class="text-[11px] text-slate-400">Checks your vault before asking to add Season 2</span>
+                </div>
+                <div id="modal-reminders-list" class="space-y-2.5"></div>
+            </div>
+
+            <!-- Panel 2: Perishable App & Sync Activity Notifications -->
+            <div id="system-notifs-section-wrapper" class="space-y-3">
+                <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
+                        <i data-lucide="inbox" class="w-4 h-4"></i> Perishable App & Sync Activity Notifications
+                    </h4>
+                    <button onclick="clearAllAppNotifications()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[11px] font-semibold">
+                        Clear All Activity
+                    </button>
+                </div>
+                <div id="modal-system-notifs-list" class="space-y-2.5"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 2. Account, Selective List Sharing & Admin Control Modal (Hides Admin wording for normal users) -->
+<div id="users-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+    <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
+        <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+            <div class="flex items-center space-x-2">
+                <i data-lucide="users" class="w-5 h-5 text-purple-400"></i>
+                <h3 id="users-modal-heading" class="text-lg font-bold text-white">Account & List Sharing</h3>
+            </div>
+            <button onclick="closeUsersModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+        </div>
+
+        <div class="p-6 space-y-6 overflow-y-auto flex-1">
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <p class="text-xs font-bold uppercase text-purple-400">Signed In Account</p>
+                        <h4 id="profile-username-label" class="text-base font-bold text-white">user</h4>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer bg-slate-900 px-3 py-2 rounded-xl border border-slate-800">
+                            <input type="checkbox" id="share-my-list-checkbox" onchange="updateMyUserPreferences()" class="rounded text-indigo-600 focus:ring-0">
+                            <span>Share my selected Vault items with other users</span>
+                        </label>
+                        <button onclick="lockVaultSession()" class="px-3 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 rounded-xl text-xs font-semibold">
+                            Lock Vault
+                        </button>
+                    </div>
+                </div>
+
+                <div class="p-3 bg-slate-900 rounded-xl border border-slate-800 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                            <i data-lucide="share-2" class="w-3.5 h-3.5 text-purple-400"></i>
+                            Selective List Sharing: <b id="shared-items-counter" class="text-purple-400">0 / 0</b> titles marked for sharing
+                        </span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 pt-1">
+                        <button onclick="bulkShareItems('all')" class="px-2.5 py-1 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/40 rounded-lg text-[11px] font-semibold">Mark All Shared</button>
+                        <button onclick="bulkShareItems('none')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[11px] font-semibold">Unshare All (Private)</button>
+                        <button onclick="bulkShareItems('status', 'Completed')" class="px-2.5 py-1 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-[11px] font-semibold">+ Share Completed</button>
+                    </div>
+                </div>
+
+                <!-- Self-Service Rename Username & Change Password / PIN -->
+                <div class="pt-3 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div class="flex gap-2">
+                        <input type="text" id="self-new-username" placeholder="New Username (e.g. your name)..." class="flex-1 px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
+                        <button onclick="changeOwnUsername()" class="px-3.5 py-2 bg-purple-600 hover:bg-purple-500 !text-white rounded-xl text-xs font-semibold shrink-0">Change Username</button>
+                    </div>
+                    <div class="flex gap-2">
+                        <input type="password" id="self-new-password" placeholder="New Password or PIN (min 3 chars)..." class="flex-1 px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
+                        <button onclick="changeOwnPassword()" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-xl text-xs font-semibold shrink-0">Update PIN/Pass</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
+                <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                    <i data-lucide="share-2" class="w-4 h-4 text-indigo-400"></i> Shared Lists From Other Users
+                </h4>
+                <div id="shared-users-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+            </div>
+
+            <!-- Admin Section (Strictly hidden unless currentUser.role === 'admin') -->
+            <div id="admin-management-section" class="hidden bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-4">
+                <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                        <i data-lucide="shield-alert" class="w-4 h-4"></i> Admin User Management, Security & Error Logs
+                    </h4>
+                    <button onclick="triggerAdminDBSnapshot()" class="px-3 py-1 bg-amber-600 hover:bg-amber-500 !text-white rounded-lg text-xs font-semibold">
+                        Create DB Snapshot Backup
+                    </button>
+                </div>
+                <form onsubmit="adminCreateUser(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                    <input type="text" id="admin-new-username" required placeholder="New username..." class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
+                    <input type="password" id="admin-new-password" required placeholder="Password / PIN..." class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
+                    <select id="admin-new-role" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200 focus:border-indigo-500 focus:outline-none">
+                        <option value="user">Standard User</option>
+                        <option value="admin">Administrator</option>
+                    </select>
+                    <button type="submit" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-xl text-xs font-semibold">+ Create User</button>
+                </form>
+                <div id="admin-users-list" class="space-y-2 pt-2"></div>
+
+                <div class="pt-3 border-t border-slate-800 space-y-2">
+                    <p class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Recent Security Audit Logs</p>
+                    <div id="admin-security-logs-list" class="space-y-1.5 max-h-36 overflow-y-auto"></div>
+                </div>
+
+                <div class="pt-3 border-t border-slate-800 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <p class="text-[11px] font-bold text-rose-400 uppercase tracking-wider">Silent Redacted Application Error Logs (logs/mediavault_errors.log)</p>
+                        <button onclick="clearAdminErrorLogs()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[10px] font-semibold">Clear Error Logs</button>
+                    </div>
+                    <div id="admin-error-logs-list" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 3. Unified 1-Click OAuth & Multi-Platform Sync Modal -->
+<div id="anilist-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+    <div class="bg-slate-900 border border-slate-800 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[92vh]">
+        <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+            <div class="flex items-center space-x-2">
+                <i data-lucide="refresh-cw" class="w-5 h-5 text-sky-400"></i>
+                <h3 class="text-lg font-bold text-white">1-Click OAuth Connections & Refresh-Proof Sync</h3>
+            </div>
+            <button onclick="closeAniListModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+        </div>
+
+        <div class="p-6 space-y-5 overflow-y-auto flex-1">
+            <!-- Live Sync Status Banner Inside Modal -->
+            <div id="sync-modal-live-status" class="hidden px-4 py-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2">
+                <span id="sync-modal-live-status-text">Ready to sync...</span>
+                <button onclick="openNotificationsModalView('system')" class="px-2.5 py-1 bg-slate-900/80 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold shrink-0">
+                    View Activity Center ↗
+                </button>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3.5 rounded-xl border border-slate-800">
+                <p class="text-xs text-slate-300">
+                    All Pull & Push operations run on the Python backend (refreshing the page will never stop a push).
+                </p>
+                <label class="flex items-center gap-2 text-xs text-emerald-300 font-semibold cursor-pointer bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-800">
+                    <input type="checkbox" id="auto-sync-progress-checkbox" checked onchange="toggleAutoSyncOnProgress(this.checked)" class="rounded text-emerald-500 focus:ring-0">
+                    <span>Auto-Push 4s after clicking + / - Progress</span>
+                </label>
+            </div>
+
+            <!-- 4-Provider OAuth Grid -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <!-- 1. ANILIST -->
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between">
+                            <h4 class="text-xs font-bold text-sky-400 uppercase tracking-wider flex items-center gap-1.5">
+                                <i data-lucide="layers" class="w-4 h-4"></i> AniList (Anime, Manga & Novels)
+                            </h4>
+                            <span id="anilist-user-badge" class="text-[11px] text-slate-400 font-medium">Not Connected</span>
+                        </div>
+                        <div class="flex flex-wrap gap-2 pt-1">
+                            <button onclick="startOAuthLogin('anilist')" class="px-3 py-2 bg-sky-600 hover:bg-sky-500 !text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow">
+                                <i data-lucide="external-link" class="w-3.5 h-3.5"></i> 1-Click Connect AniList
+                            </button>
+                            <button onclick="disconnectOAuthProvider('anilist')" class="px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs">Unlink</button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 pt-3 border-t border-slate-800/80">
+                        <button onclick="pullFromAniList()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-sky-400 flex items-center justify-center gap-1.5">
+                            <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Pull List
+                        </button>
+                        <button onclick="pushAllToAniList()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5">
+                            <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i> Smart Delta Push
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 2. MYANIMELIST (MAL) -->
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between">
+                            <h4 class="text-xs font-bold text-blue-400 uppercase tracking-wider flex items-center gap-1.5">
+                                <i data-lucide="globe" class="w-4 h-4"></i> MyAnimeList (Anime, Manga & Novels)
+                            </h4>
+                            <span id="mal-status-badge" class="text-[11px] text-slate-400 font-medium">Not Connected</span>
+                        </div>
+                        <div class="flex flex-wrap gap-2 pt-1">
+                            <button onclick="startOAuthLogin('mal')" class="px-3 py-2 bg-blue-600 hover:bg-blue-500 !text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow">
+                                <i data-lucide="external-link" class="w-3.5 h-3.5"></i> 1-Click Connect MAL
+                            </button>
+                            <button onclick="disconnectOAuthProvider('mal')" class="px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs">Unlink</button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 pt-3 border-t border-slate-800/80">
+                        <button onclick="pullFromMAL()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-blue-400 flex items-center justify-center gap-1.5">
+                            <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Pull List
+                        </button>
+                        <button onclick="pushAllToMAL()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5">
+                            <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i> Smart Delta Push
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 3. SIMKL -->
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between">
+                            <h4 class="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                                <i data-lucide="tv-2" class="w-4 h-4"></i> Simkl (Movies, TV, Anime & K-Drama)
+                            </h4>
+                            <span id="simkl-status-badge" class="text-[11px] text-slate-400 font-medium">Not Connected</span>
+                        </div>
+                        <div class="flex flex-wrap gap-2 pt-1">
+                            <button onclick="startOAuthLogin('simkl')" class="px-3 py-2 bg-amber-600 hover:bg-amber-500 !text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow">
+                                <i data-lucide="external-link" class="w-3.5 h-3.5"></i> 1-Click Connect Simkl
+                            </button>
+                            <button onclick="disconnectOAuthProvider('simkl')" class="px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs">Unlink</button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 pt-3 border-t border-slate-800/80">
+                        <button onclick="pullFromSimkl()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-amber-400 flex items-center justify-center gap-1.5">
+                            <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Pull All
+                        </button>
+                        <button onclick="pushAllToSimkl()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5">
+                            <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i> Push List
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 4. TRAKT.TV -->
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between">
+                            <h4 class="text-xs font-bold text-rose-400 uppercase tracking-wider flex items-center gap-1.5">
+                                <i data-lucide="film" class="w-4 h-4"></i> Trakt.tv (Movies, TV & K-Drama)
+                            </h4>
+                            <span id="trakt-status-badge" class="text-[11px] text-slate-400 font-medium">Not Connected</span>
+                        </div>
+                        <div class="flex flex-wrap gap-2 pt-1">
+                            <button onclick="startOAuthLogin('trakt')" class="px-3 py-2 bg-rose-600 hover:bg-rose-500 !text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow">
+                                <i data-lucide="external-link" class="w-3.5 h-3.5"></i> 1-Click Connect Trakt
+                            </button>
+                            <button onclick="disconnectOAuthProvider('trakt')" class="px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs">Unlink</button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 pt-3 border-t border-slate-800/80">
+                        <button onclick="pullFromTrakt()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-rose-400 flex items-center justify-center gap-1.5">
+                            <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Pull All
+                        </button>
+                        <button onclick="pushAllToTrakt()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5">
+                            <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i> Push List
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ADMIN ONE-TIME SERVER OAUTH APP CREDENTIALS SETUP -->
+            <div id="admin-oauth-setup-box" class="hidden bg-slate-950 p-4 rounded-xl border border-amber-500/30 space-y-3">
+                <div class="flex items-center justify-between">
+                    <h4 class="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                        <i data-lucide="key" class="w-4 h-4"></i> Admin One-Time OAuth App Setup (Shared by All Users)
+                    </h4>
+                    <span class="text-[11px] text-slate-400">Set once here so no user ever has to create API keys</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <input type="text" id="srv-anilist-cid" placeholder="AniList Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
+                    <input type="password" id="srv-anilist-sec" placeholder="AniList Client Secret" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
+                    <input type="text" id="srv-mal-cid" placeholder="MAL Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
+                    <input type="password" id="srv-mal-sec" placeholder="MAL Client Secret (Optional)" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
+                    <input type="text" id="srv-simkl-cid" placeholder="Simkl Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
+                    <input type="password" id="srv-simkl-sec" placeholder="Simkl Client Secret" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
+                    <input type="text" id="srv-trakt-cid" placeholder="Trakt Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
+                    <input type="password" id="srv-trakt-sec" placeholder="Trakt Client Secret" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
+                </div>
+                <div class="flex justify-end">
+                    <button onclick="saveServerOAuthConfig()" class="px-4 py-2 bg-amber-600 hover:bg-amber-500 !text-white rounded-xl text-xs font-semibold">
+                        Save Server OAuth App Credentials
+                    </button>
+                </div>
+            </div>
+
+            <!-- Manual Token Override Accordion -->
+            <details class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 text-xs">
+                <summary class="cursor-pointer font-semibold text-slate-400 hover:text-white">Advanced: Manual Personal Token Override (Optional)</summary>
+                <div class="space-y-3 pt-3 mt-2 border-t border-slate-800">
+                    <div class="flex gap-2">
+                        <input type="password" id="anilist-token-input" placeholder="Manual AniList Token..." class="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-slate-200 font-mono">
+                        <button onclick="saveAndVerifyToken()" class="px-3 py-1.5 bg-sky-600 !text-white rounded-lg font-semibold">Save AniList</button>
+                    </div>
+                    <div class="flex gap-2">
+                        <input type="password" id="mal-token-input" placeholder="Manual MAL Token..." class="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-slate-200 font-mono">
+                        <button onclick="saveMalConfig()" class="px-3 py-1.5 bg-blue-600 !text-white rounded-lg font-semibold">Save MAL</button>
+                    </div>
+                    <div class="flex gap-2">
+                        <input type="password" id="simkl-token-input" placeholder="Manual Simkl Token..." class="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-slate-200 font-mono">
+                        <button onclick="saveSimklConfig()" class="px-3 py-1.5 bg-amber-600 !text-white rounded-lg font-semibold">Save Simkl</button>
+                    </div>
+                    <div class="flex gap-2">
+                        <input type="password" id="trakt-token-input" placeholder="Manual Trakt Token..." class="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-slate-200 font-mono">
+                        <button onclick="saveTraktConfig()" class="px-3 py-1.5 bg-rose-600 !text-white rounded-lg font-semibold">Save Trakt</button>
+                    </div>
+                </div>
+            </details>
+        </div>
+    </div>
+</div>
+
+<!-- 4. Tailscale & Local Wi-Fi Mobile Access Modal -->
+<div id="network-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+    <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[92vh]">
+        <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+            <div class="flex items-center space-x-2.5">
+                <i data-lucide="smartphone" class="w-5 h-5 text-emerald-400"></i>
+                <h3 class="text-lg font-bold text-white">Mobile, Tablet & Tailscale VPN Access</h3>
+            </div>
+            <button onclick="closeNetworkModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+        </div>
+
+        <div class="p-6 space-y-5 overflow-y-auto flex-1">
+            <div id="sqlite-status-banner" class="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between">
+                <div class="flex items-center space-x-3">
+                    <i data-lucide="database" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                    <div>
+                        <p id="sqlite-status-title" class="text-xs font-bold text-emerald-400">SQLite Server Active — Local-Only Mode (127.0.0.1:8080)</p>
+                        <p id="sqlite-status-desc" class="text-[11px] text-slate-400">Listening only on this laptop (127.0.0.1). Run 'python app.py --lan' to serve over Wi-Fi & Tailscale IP.</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
+                    <div class="space-y-1.5">
+                        <span id="lan-badge" class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">DISABLED (RUN --LAN)</span>
+                        <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
+                            <i data-lucide="wifi" class="w-3.5 h-3.5 text-emerald-400"></i> Same Wi-Fi (HTTPS)
+                        </h4>
+                    </div>
+                    <div id="lan-qr-box" class="flex justify-center items-center py-2 min-h-[148px]"></div>
+                    <div class="flex items-center gap-1.5">
+                        <input type="text" id="lan-url-input" readonly value="Run: python app.py --lan" class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-emerald-300">
+                        <button onclick="copyToClipboard(document.getElementById('lan-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
+                    </div>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
+                    <div class="space-y-1.5">
+                        <span id="ts-ip-badge" class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">DISABLED (RUN --LAN)</span>
+                        <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
+                            <i data-lucide="shield" class="w-3.5 h-3.5 text-indigo-400"></i> Tailscale IP (HTTPS)
+                        </h4>
+                    </div>
+                    <div id="tailscale-qr-box" class="flex justify-center items-center py-2 min-h-[148px]"></div>
+                    <div class="flex items-center gap-1.5">
+                        <input type="text" id="tailscale-url-input" readonly value="Run: python app.py --lan" class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-indigo-300">
+                        <button onclick="copyToClipboard(document.getElementById('tailscale-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
+                    </div>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
+                    <div class="space-y-1.5">
+                        <span id="ts-serve-badge" class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">NOT HOSTING</span>
+                        <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
+                            <i data-lucide="globe" class="w-3.5 h-3.5 text-sky-400"></i> Tailscale Serve (.ts.net)
+                        </h4>
+                    </div>
+                    <div id="ts-serve-qr-box" class="flex justify-center items-center py-2 min-h-[148px]"></div>
+                    <div class="flex items-center gap-1.5">
+                        <input type="text" id="ts-serve-url-input" readonly value="Not hosting" class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-sky-300">
+                        <button onclick="copyToClipboard(document.getElementById('ts-serve-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span id="ts-serve-dns-label" class="text-[11px] text-slate-400 font-mono truncate">Command: tailscale serve --bg 8080</span>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button onclick="toggleTailscaleServeFromUI('start')" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shadow">Start tailscale serve --bg</button>
+                        <button onclick="toggleTailscaleServeFromUI('stop')" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold">Stop</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

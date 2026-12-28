@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v5.1 — Multi-User SQLite Database, Session Cache & Error Logger
+# MediaVault Pro v5.2 — Multi-User SQLite Database, Session Cache & Error Logger
 # ==============================================================================
 # [DEV NOTE - Architecture]:
 # In a full-stack web app (and when you later upgrade the frontend to React),
@@ -29,13 +29,12 @@ MAX_FAILED_LOGINS = 5
 DB_LOCK = threading.RLock()
 
 # [DEV NOTE - In-Memory Session Cache]:
-# Instead of querying SQLite on every single API request, we cache validated
-# session tokens in RAM for 5 minutes (300s). Each entry is keyed by the unique
-# session token and strictly bound to that user's ID.
+# Caches validated session tokens in RAM for 5 minutes (300s), strictly keyed
+# by token and isolated per user.
 SESSION_CACHE = {}
 SESSION_CACHE_TTL = 300  # seconds
 
-DEFAULT_MAL_CLIENT_ID = ""
+DEFAULT_MAL_CLIENT_ID = "REDACTED_MAL_CLIENT_ID"
 
 # Default App-Level OAuth Config (Admin can update these once in the UI for all users)
 DEFAULT_SERVER_OAUTH = {
@@ -190,8 +189,8 @@ def create_rolling_backup(max_backups=5):
 def init_sqlite_db():
     """
     Initializes multi-user SQLite tables and non-destructively migrates existing
-    databases to support Session Caching, Per-User App Notifications, Checked
-    Season Reminders, Personal Scores/Notes, and Redacted Error Logs.
+    databases. Checks if ANY admin role exists before creating default 'admin',
+    so renaming your admin username persists cleanly across restarts.
     """
     with DB_LOCK:
         conn = get_db_connection()
@@ -244,8 +243,8 @@ def init_sqlite_db():
                 (k, v),
             )
 
-        # Ensure default 'admin' account exists
-        cur.execute("SELECT id FROM users WHERE id = 'user-admin' OR LOWER(username) = 'admin'")
+        # Ensure at least one 'admin' role account exists (allows renaming 'admin' to your own name!)
+        cur.execute("SELECT id FROM users WHERE role = 'admin' OR id = 'user-admin' LIMIT 1")
         admin_row = cur.fetchone()
         if not admin_row:
             pw_hash, salt = hash_password("admin123")
@@ -253,7 +252,7 @@ def init_sqlite_db():
                 INSERT INTO users (id, username, password_hash, salt, role, is_locked, failed_attempts, share_list, created_at)
                 VALUES (?, ?, ?, ?, 'admin', 0, 0, 0, ?)
             """, ("user-admin", "admin", pw_hash, salt, datetime.now(timezone.utc).isoformat()))
-            print("[Multi-User Init] Created default admin user -> username: admin | password: admin123")
+            print("[Multi-User Init] Created initial admin user -> username: admin | password: admin123")
 
         # 5. Media Table & Non-Destructive Schema Migrations
         cur.execute("""
@@ -368,7 +367,6 @@ def init_sqlite_db():
         """)
 
         # 9. Per-User Perishable App & Sync Notifications Table
-        # [DEV NOTE]: Strictly separated from Anime/Manga Season Reminders!
         cur.execute("""
             CREATE TABLE IF NOT EXISTS user_notifications (
                 id TEXT PRIMARY KEY,
@@ -382,7 +380,6 @@ def init_sqlite_db():
         """)
 
         # 10. Per-User Checked / Dismissed Season Reminders Table
-        # [DEV NOTE]: Stores 'checked' (hides +Add button) or 'dismissed' (hides card)
         cur.execute("""
             CREATE TABLE IF NOT EXISTS dismissed_reminders (
                 user_id TEXT NOT NULL,
@@ -414,7 +411,6 @@ def add_user_notification(user_id, title, message, badge="SYNC", thumbnail=""):
                 INSERT INTO user_notifications (id, user_id, badge, title, message, thumbnail, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             """, (notif_id, user_id, str(badge).upper(), str(title), str(message), str(thumbnail or ""), now_str))
-            # Keep latest 100 notifications per user
             cur.execute("""
                 DELETE FROM user_notifications
                 WHERE user_id = ? AND id NOT IN (
@@ -637,7 +633,6 @@ def authenticate_user(username, password, ip_addr="127.0.0.1"):
         }
         conn.close()
 
-        # Store in RAM Session Cache
         SESSION_CACHE[token] = {
             "user": dict(user_dict),
             "expires_at": expires,
@@ -757,7 +752,7 @@ def list_shared_users(exclude_user_id):
 
 
 # ==============================================================================
-# PER-USER MEDIA, DEDUPLICATION & SETTINGS CRUD
+# PER-USER MEDIA, AUTO-REPAIR DEDUPLICATION & SETTINGS CRUD
 # ==============================================================================
 def _normalize_title(title):
     if not title:
@@ -879,13 +874,26 @@ def _upsert_item_cursor(cur, user_id, item):
 
 def deduplicate_user_vault(user_id):
     """
-    Cross-Provider ID Deduplication & Unified Vault Reconciliation:
-    Merges duplicate items that share anilistId, malId, simklId, traktId, tmdbId, imdbId,
-    or normalized title within the same media category.
+    [DEV NOTE - Cross-Provider Deduplication & Misclassified Anime Auto-Repair]:
+    1. Automatically repairs any 'tv' item that has an anilistId, malId, or 'Anime'
+       genre back into the 'anime' category.
+    2. Merges duplicate items across providers (AniList, MAL, Simkl, Trakt).
     """
     items = get_all_items(user_id)
-    if len(items) < 2:
+    if not items:
         return 0
+
+    repaired_count = 0
+    for item in items:
+        genres_lower = [str(g).lower() for g in (item.get("genres") or [])]
+        if item.get("type") == "tv" and (
+            item.get("anilistId")
+            or item.get("malId")
+            or "anime" in genres_lower
+            or "donghua" in genres_lower
+        ):
+            item["type"] = "anime"
+            repaired_count += 1
 
     merged_list = []
     removed_ids = []
@@ -894,7 +902,11 @@ def deduplicate_user_vault(user_id):
         norm_t = _normalize_title(item.get("title"))
         match = None
         for cand in merged_list:
-            if cand.get("type") != item.get("type"):
+            # Allow merging if types match OR if one was 'anime' and the other was 'tv' with a matching ID/title
+            compatible_types = (cand.get("type") == item.get("type")) or (
+                {cand.get("type"), item.get("type")} == {"anime", "tv"}
+            )
+            if not compatible_types:
                 continue
             same_id = (
                 (item.get("anilistId") and cand.get("anilistId") == item.get("anilistId"))
@@ -904,7 +916,7 @@ def deduplicate_user_vault(user_id):
                 or (item.get("tmdbId") and cand.get("tmdbId") == item.get("tmdbId"))
                 or (item.get("imdbId") and cand.get("imdbId") == item.get("imdbId"))
             )
-            same_title = bool(norm_t and norm_t == _normalize_title(cand.get("title")))
+            same_title = bool(norm_t and norm_t == _normalize_title(cand.get("title")) and cand.get("type") == item.get("type"))
             if same_id or same_title:
                 match = cand
                 break
@@ -913,6 +925,8 @@ def deduplicate_user_vault(user_id):
             merged_list.append(dict(item))
         else:
             removed_ids.append(item["id"])
+            if item.get("type") == "anime" and match.get("type") == "tv":
+                match["type"] = "anime"
             for k in ["anilistId", "malId", "simklId", "traktId", "tmdbId", "imdbId", "thumbnail", "description", "links", "release_status", "airing_day", "sequel_alert", "notes"]:
                 if not match.get(k) and item.get(k):
                     match[k] = item[k]
@@ -935,7 +949,7 @@ def deduplicate_user_vault(user_id):
             match["genres"] = sorted(list(set((match.get("genres") or []) + (item.get("genres") or []))))
             match["custom_tags"] = sorted(list(set((match.get("custom_tags") or []) + (item.get("custom_tags") or []))))
 
-    if not removed_ids:
+    if not removed_ids and repaired_count == 0:
         return 0
 
     with DB_LOCK:
@@ -948,7 +962,7 @@ def deduplicate_user_vault(user_id):
         conn.commit()
         conn.close()
 
-    return len(removed_ids)
+    return len(removed_ids) + repaired_count
 
 
 def update_items_sharing(user_id, mode, status_filter=None, item_id=None, is_shared=False):
@@ -1016,7 +1030,7 @@ def delete_user_setting(user_id, key):
 
 
 # ==============================================================================
-# CENTRALIZED LOCAL METADATA CATALOG CACHE (ZERO RATE-LIMITING)
+# CENTRALIZED LOCAL METADATA CATALOG CACHE (WITH PER-USER OWNED FILTERING)
 # ==============================================================================
 def upsert_catalog_items(items_list):
     if not items_list:
@@ -1082,7 +1096,27 @@ def upsert_catalog_items(items_list):
     return count
 
 
-def search_local_catalog(query_str="", media_type=None, limit=24):
+def search_local_catalog(query_str="", media_type=None, limit=24, exclude_user_id=None):
+    """
+    [DEV NOTE - Per-User Owned Item Filtering in Central Catalog]:
+    Searches the shared catalog_cache table. When exclude_user_id is provided,
+    any title already present in that user's personal vault (matched by ID or
+    normalized title) is automatically hidden from their Quick Add results,
+    while still remaining visible to other users!
+    """
+    owned_anilist, owned_mal, owned_simkl, owned_titles = set(), set(), set(), set()
+    if exclude_user_id:
+        user_items = get_all_items(exclude_user_id)
+        for ui in user_items:
+            if ui.get("anilistId"):
+                owned_anilist.add(int(ui["anilistId"]))
+            if ui.get("malId"):
+                owned_mal.add(int(ui["malId"]))
+            if ui.get("simklId"):
+                owned_simkl.add(int(ui["simklId"]))
+            if ui.get("title"):
+                owned_titles.add(_normalize_title(ui["title"]))
+
     with DB_LOCK:
         conn = get_db_connection()
         conn.row_factory = sqlite3.Row
@@ -1097,7 +1131,8 @@ def search_local_catalog(query_str="", media_type=None, limit=24):
             sql += " AND (LOWER(title) LIKE ? OR LOWER(altTitles) LIKE ? OR LOWER(genres) LIKE ?)"
             params.extend([q_like, q_like, q_like])
         sql += " ORDER BY CASE WHEN next_airing_at > 0 THEN 0 ELSE 1 END, mean_score DESC, season_year DESC LIMIT ?"
-        params.append(int(limit))
+        # Fetch extra rows so filtering out owned titles still fills the requested limit
+        params.append(int(limit) * 4 if exclude_user_id else int(limit))
         cur.execute(sql, tuple(params))
         rows = cur.fetchall()
         conn.close()
@@ -1105,9 +1140,20 @@ def search_local_catalog(query_str="", media_type=None, limit=24):
     res = []
     for r in rows:
         d = dict(r)
+        if exclude_user_id:
+            if d.get("anilistId") and int(d["anilistId"]) in owned_anilist:
+                continue
+            if d.get("malId") and int(d["malId"]) in owned_mal:
+                continue
+            if d.get("simklId") and int(d["simklId"]) in owned_simkl:
+                continue
+            if d.get("title") and _normalize_title(d["title"]) in owned_titles:
+                continue
         d["genres"] = _parse_json_list(d.get("genres"))
         d["relations"] = _parse_json_list(d.get("relations_json"))
         res.append(d)
+        if len(res) >= int(limit):
+            break
     return res
 
 
