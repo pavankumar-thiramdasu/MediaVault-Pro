@@ -1,5 +1,5 @@
 // ============================================================================
-// MediaVault Pro — Core UI, Multi-User, Selective Sharing & Storage (app-core.js)
+// MediaVault Pro — Core UI, Multi-User, Calendar, Genres, Tags & Storage (app-core.js)
 // ============================================================================
 
 let isSidebarExpanded = false;
@@ -57,10 +57,13 @@ function getStatusesForType(type) {
     return type === 'manga' ? MANGA_STATUSES : WATCH_STATUSES;
 }
 
-let currentType = 'manga';
+let currentType = 'anime';
 let currentViewMode = 'grid';
 let currentGroupBy = 'status';
 let currentStatusFilter = 'ALL';
+let currentTagFilter = 'ALL';
+let selectedGenres = new Set();
+let genreMatchMode = 'ALL'; // 'ALL' (AND) or 'ANY' (OR)
 let searchQuery = '';
 let searchDebounceTimer = null;
 const progressSaveTimers = {};
@@ -69,6 +72,8 @@ let mediaItems = [];
 let db = null;
 let usePythonSQLite = false;
 let activeDetailItem = null;
+let globalNotifications = [];
+let globalCalendarData = {};
 
 // Multi-User & OAuth State
 let currentUser = null;
@@ -206,6 +211,7 @@ async function handleLoginSubmit(e) {
         await loadItems();
         renderApp();
         if (typeof refreshOAuthStatusBadges === 'function') refreshOAuthStatusBadges();
+        fetchCalendarAndNotifications();
         showToast(`Unlocked ${currentUser.username}'s Vault!`, 'success');
     } catch (err) {
         errEl.innerText = 'Network error connecting to server';
@@ -260,7 +266,159 @@ async function switchVaultOwner(ownerId) {
     renderApp();
 }
 
-// --- SELECTIVE LIST SHARING ---
+// --- CALENDAR & NOTIFICATIONS ---
+async function fetchCalendarAndNotifications() {
+    if (!usePythonSQLite || !currentUser) return;
+    try {
+        const res = await apiFetch('/api/calendar', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        globalCalendarData = data.calendar || {};
+        globalNotifications = data.alerts || [];
+        updateNotificationBadgeCount();
+    } catch (e) {}
+}
+
+function updateNotificationBadgeCount() {
+    const badge = document.getElementById('notif-badge-count');
+    if (!badge) return;
+    if (globalNotifications.length > 0) {
+        badge.innerText = globalNotifications.length;
+        badge.classList.remove('hidden');
+    } else {
+        badge.classList.add('hidden');
+    }
+}
+
+// function openNotificationsModal() {
+//     const box = document.getElementById('notifications-list');
+//     document.getElementById('notifications-modal').classList.remove('hidden');
+//     if (!box) return;
+
+//     if (globalNotifications.length === 0) {
+//         box.innerHTML = `<p class="text-xs text-slate-500 py-6 text-center">No upcoming episode releases or sequel alerts right now.</p>`;
+//         return;
+//     }
+
+//     box.innerHTML = globalNotifications.map(n => `
+//         <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex items-center gap-3.5">
+//             <img src="${escapeHtml(n.thumbnail || 'https://placehold.co/100x150')}" class="w-12 h-16 object-cover rounded border border-slate-800 shrink-0">
+//             <div class="flex-1 min-w-0">
+//                 <div class="flex items-center gap-2 mb-0.5">
+//                     <span class="px-2 py-0.5 text-[9px] font-bold uppercase rounded ${n.kind === 'sequel' ? 'bg-purple-600/20 text-purple-300 border border-purple-500/40' : 'bg-sky-600/20 text-sky-300 border border-sky-500/40'}">${escapeHtml(n.badge)}</span>
+//                     <span class="text-[10px] text-slate-400 capitalize">${escapeHtml(n.type)}</span>
+//                 </div>
+//                 <h4 class="text-xs font-bold text-white truncate">${escapeHtml(n.title)}</h4>
+//                 <p class="text-[11px] text-slate-300 mt-0.5">${escapeHtml(n.message)}</p>
+//             </div>
+//             ${n.kind === 'sequel' && n.anilistId ? `
+//                 <button onclick="importSequelFromNotification(${n.anilistId}, '${escapeJsString(n.title)}', '${escapeJsString(n.type)}')" class="px-3 py-1.5 bg-indigo-600 !text-white rounded-lg text-xs font-semibold shrink-0">
+//                     + Add Season
+//                 </button>
+//             ` : ''}
+//         </div>
+//     `).join('');
+//     lucide.createIcons();
+// }
+
+
+function openNotificationsModal() {
+    const box = document.getElementById('notifications-list');
+    document.getElementById('notifications-modal').classList.remove('hidden');
+    if (!box) return;
+
+    if (globalNotifications.length === 0) {
+        box.innerHTML = `<p class="text-xs text-slate-500 py-6 text-center">No notifications or sync events recorded.</p>`;
+        return;
+    }
+
+    box.innerHTML = globalNotifications.map(n => `
+        <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex items-center justify-between gap-3.5">
+            <div class="flex items-center gap-3.5 min-w-0 flex-1">
+                ${n.thumbnail ? `<img src="${escapeHtml(n.thumbnail)}" class="w-10 h-14 object-cover rounded border border-slate-800 shrink-0">` : ''}
+                <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2 mb-0.5">
+                        <span class="px-2 py-0.5 text-[9px] font-bold uppercase rounded bg-indigo-600/20 text-indigo-300 border border-indigo-500/40">${escapeHtml(n.badge || 'INFO')}</span>
+                        <span class="text-[10px] text-slate-500">${escapeHtml(n.timestamp || '')}</span>
+                    </div>
+                    <h4 class="text-xs font-bold text-white truncate">${escapeHtml(n.title)}</h4>
+                    <p class="text-[11px] text-slate-300 mt-0.5">${escapeHtml(n.message)}</p>
+                </div>
+            </div>
+            <button onclick="removeNotification('${n.id}')" class="text-slate-500 hover:text-red-400 p-1.5 rounded-lg hover:bg-slate-900 shrink-0" title="Delete notification">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+    `).join('');
+    lucide.createIcons();
+}
+
+
+function closeNotificationsModal() { document.getElementById('notifications-modal').classList.add('hidden'); }
+
+async function importSequelFromNotification(anilistId, title, mtype) {
+    closeNotificationsModal();
+    const item = {
+        id: `anilist-${anilistId}`,
+        type: mtype || 'anime',
+        anilistId: parseInt(anilistId),
+        title: title,
+        status: 'Plan to Watch',
+        progress: 0,
+        total: 0,
+        is_shared: false
+    };
+    await saveItemToDB(item);
+    await loadItems();
+    renderApp();
+    showToast(`Added "${title}" to your Plan to Watch list!`, 'success');
+}
+
+function openCalendarModal() {
+    const box = document.getElementById('calendar-days-container');
+    document.getElementById('calendar-modal').classList.remove('hidden');
+    if (!box) return;
+
+    const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Upcoming / TBA"];
+    box.innerHTML = days.map(d => {
+        const list = globalCalendarData[d] || [];
+        return `
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
+                <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-indigo-400">${escapeHtml(d)}</h4>
+                    <span class="px-2 py-0.5 text-[10px] bg-slate-900 text-slate-400 rounded-full">${list.length}</span>
+                </div>
+                <div class="space-y-2">
+                    ${list.length === 0 ? `<p class="text-[11px] text-slate-500 italic">No releases scheduled</p>` : list.map(i => `
+                        <div onclick="closeCalendarModal(); openDetailModal('${escapeJsString(i.id)}')" class="bg-slate-900 hover:border-indigo-500 border border-slate-800 p-2.5 rounded-lg flex items-center gap-2.5 cursor-pointer transition-all">
+                            <img src="${escapeHtml(i.thumbnail || 'https://placehold.co/100x150')}" class="w-9 h-12 object-cover rounded shrink-0">
+                            <div class="min-w-0 flex-1">
+                                <p class="text-xs font-bold text-white truncate">${escapeHtml(i.title)}</p>
+                                <p class="text-[10px] text-slate-400">Ep ${i.nextEp} • ${escapeHtml(i.status)}</p>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+        `;
+    }).join('');
+    lucide.createIcons();
+}
+function closeCalendarModal() { document.getElementById('calendar-modal').classList.add('hidden'); }
+
+// --- PICK FOR ME / SPIN THE WHEEL ---
+function spinTheWheel() {
+    const eligible = mediaItems.filter(i => i.type === currentType && ['Plan to Watch', 'Plan to Read', 'Watching', 'Reading'].includes(i.status));
+    if (eligible.length === 0) {
+        showToast('No unwatched items found in this category!', 'error');
+        return;
+    }
+    const pick = eligible[Math.floor(Math.random() * eligible.length)];
+    openDetailModal(pick.id);
+    showToast(`🎲 Picked for you: "${pick.title}"!`, 'success');
+}
+
+// --- SELECTIVE LIST SHARING & DEDUPLICATION ---
 function updateSharedCounterLabel() {
     const counterEl = document.getElementById('shared-items-counter');
     if (!counterEl) return;
@@ -315,6 +473,25 @@ async function bulkShareItems(mode, statusFilter = null) {
     }
 }
 
+async function runVaultDeduplication() {
+    if (isReadOnlyVault()) return;
+    try {
+        const res = await apiFetch('/api/items/deduplicate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({})
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            await loadItems();
+            renderApp();
+            showToast(`Deduplicated Vault! Merged ${data.merged} duplicate entries.`, 'success');
+        }
+    } catch (e) {
+        showToast('Deduplication failed', 'error');
+    }
+}
+
 // --- USERS, SHARING & ADMIN MODAL ---
 async function openUsersModal() {
     if (!usePythonSQLite) {
@@ -361,6 +538,8 @@ async function refreshUsersModalData() {
 
         const adminSec = document.getElementById('admin-management-section');
         const adminList = document.getElementById('admin-users-list');
+        const secLogsBox = document.getElementById('admin-security-logs-list');
+
         if (currentUser.role === 'admin' && data.all_users) {
             adminSec.classList.remove('hidden');
             adminList.innerHTML = data.all_users.map(u => {
@@ -389,6 +568,19 @@ async function refreshUsersModalData() {
                     </div>
                 `;
             }).join('');
+
+            if (secLogsBox && data.security?.logs) {
+                secLogsBox.innerHTML = data.security.logs.slice(0, 10).map(l => `
+                    <div class="bg-slate-900 px-3 py-2 rounded-lg border border-slate-800 text-[11px] flex items-center justify-between gap-2 font-mono">
+                        <div>
+                            <span class="text-indigo-400 font-bold">${escapeHtml(l.action)}</span>
+                            <span class="text-slate-400 ml-2">(${escapeHtml(l.username || 'System')})</span>
+                            <span class="text-slate-500 text-[10px] ml-2">${escapeHtml(l.details || '')}</span>
+                        </div>
+                        <span class="text-slate-500 text-[10px]">${escapeHtml(l.timestamp.replace('T', ' ').substring(0, 19))}</span>
+                    </div>
+                `).join('') || '<p class="text-xs text-slate-500">No security logs recorded yet.</p>';
+            }
         } else {
             adminSec.classList.add('hidden');
         }
@@ -508,7 +700,7 @@ function copyByIdToMyVault(id) {
 // --- HYBRID STORAGE ENGINE (SQLite + IndexedDB Fallback) ---
 function initDB() {
     return new Promise((resolve, reject) => {
-        const req = indexedDB.open('MediaVaultProDB_v2', 1);
+        const req = indexedDB.open('MediaVaultProDB_v5', 1);
         req.onupgradeneeded = (e) => {
             const dbInstance = e.target.result;
             if (!dbInstance.objectStoreNames.contains('media')) dbInstance.createObjectStore('media', { keyPath: 'id' });
@@ -536,6 +728,7 @@ async function checkPythonBackend() {
             serverOAuthConfigCache = data.server_oauth_config || {};
             hideLockOverlay();
             updateUserUIHeader();
+            fetchCalendarAndNotifications();
             return true;
         }
     } catch (e) {
@@ -624,10 +817,12 @@ async function syncToSQLite() {
     showToast(`Synced ${mediaItems.length} items to SQLite DB!`, 'success');
 }
 
-// --- LIBRARY TYPE SWITCHER & RENDERER ---
+// --- LIBRARY TYPE SWITCHER, SMART TAGS & MULTI-GENRE FILTER BAR ---
 function switchType(type) {
     currentType = type;
     currentStatusFilter = 'ALL';
+    currentTagFilter = 'ALL';
+    selectedGenres.clear();
     const types = ['anime', 'manga', 'movie', 'tv', 'kdrama'];
     const activeColors = {
         anime: 'bg-indigo-600 !text-white shadow-md',
@@ -648,6 +843,8 @@ function switchType(type) {
         }
     });
     renderStatusTabs();
+    renderTagFilterPills();
+    renderGenreFilterBar();
     renderApp();
 }
 
@@ -664,7 +861,116 @@ function renderStatusTabs() {
     }).join('');
 }
 
+function renderTagFilterPills() {
+    const container = document.getElementById('tag-filters-container');
+    if (!container) return;
+    const baseTags = ['ALL', '🔥 Airing', '⏳ Almost Done', '🍿 Binge', '⭐ Favorite'];
+    const extraTags = new Set();
+    mediaItems.filter(i => i.type === currentType).forEach(i => {
+        (i.custom_tags || []).forEach(t => {
+            if (t && !['Binge', 'Favorite'].includes(t)) extraTags.add(`🏷️ ${t}`);
+        });
+    });
+    const allPills = [...baseTags, ...Array.from(extraTags)];
+    container.innerHTML = allPills.map(tag => {
+        const isActive = currentTagFilter === tag;
+        const cls = isActive ? 'bg-purple-600 !text-white font-bold' : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white';
+        return `<button onclick="setTagFilter('${escapeJsString(tag)}')" class="px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap ${cls}">${escapeHtml(tag)}</button>`;
+    }).join('');
+}
+
+function getItemGenresAndThemes(item) {
+    const set = new Set((item.genres || []).map(g => g.trim()).filter(Boolean));
+    (item.custom_tags || []).forEach(t => { if (t) set.add(t.trim()); });
+    const textBlob = `${item.title || ''} ${item.altTitles || ''} ${item.description || ''}`.toLowerCase();
+    if (textBlob.includes('isekai') || textBlob.includes('another world') || textBlob.includes('reincarnat')) {
+        set.add('Isekai');
+    }
+    return Array.from(set);
+}
+
+function renderGenreFilterBar() {
+    const container = document.getElementById('genre-pills-container');
+    const summaryEl = document.getElementById('selected-genres-summary');
+    const clearBtn = document.getElementById('clear-genres-btn');
+    const modeBtn = document.getElementById('genre-match-mode-btn');
+    if (!container) return;
+
+    const genreCounts = {};
+    mediaItems.filter(i => i.type === currentType).forEach(item => {
+        getItemGenresAndThemes(item).forEach(g => {
+            genreCounts[g] = (genreCounts[g] || 0) + 1;
+        });
+    });
+
+    const sortedGenres = Object.keys(genreCounts).sort((a, b) => a.localeCompare(b));
+
+    if (summaryEl) {
+        if (selectedGenres.size === 0) {
+            summaryEl.innerText = 'All Genres (Click multiple genres below to filter)';
+            summaryEl.className = 'text-[11px] text-slate-400 font-medium';
+        } else {
+            const joiner = genreMatchMode === 'ALL' ? ' + ' : ' OR ';
+            summaryEl.innerText = Array.from(selectedGenres).join(joiner);
+            summaryEl.className = 'text-[11px] text-emerald-400 font-bold';
+        }
+    }
+    if (clearBtn) {
+        clearBtn.classList.toggle('hidden', selectedGenres.size === 0);
+    }
+    if (modeBtn) {
+        modeBtn.innerText = genreMatchMode === 'ALL' ? 'Mode: Match ALL (AND)' : 'Mode: Match ANY (OR)';
+        modeBtn.className = genreMatchMode === 'ALL'
+            ? 'px-2.5 py-1 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 rounded-lg text-[10px] font-semibold transition-all'
+            : 'px-2.5 py-1 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 rounded-lg text-[10px] font-semibold transition-all';
+    }
+
+    if (sortedGenres.length === 0) {
+        container.innerHTML = `<span class="text-[11px] text-slate-500 italic">No genres available in this category yet.</span>`;
+        return;
+    }
+
+    container.innerHTML = sortedGenres.map(g => {
+        const isSelected = selectedGenres.has(g);
+        const cnt = genreCounts[g];
+        const cls = isSelected
+            ? 'bg-emerald-600 !text-white font-bold border border-emerald-400 shadow-sm'
+            : 'bg-slate-950 text-slate-300 hover:text-white hover:border-slate-700 border border-slate-800';
+        return `
+            <button onclick="toggleGenreSelection('${escapeJsString(g)}')" class="px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap flex items-center gap-1 transition-all ${cls}">
+                ${isSelected ? '<span>✓</span>' : ''}
+                <span>${escapeHtml(g)}</span>
+                <span class="text-[9px] opacity-75">(${cnt})</span>
+            </button>
+        `;
+    }).join('');
+}
+
+function toggleGenreSelection(genre) {
+    if (selectedGenres.has(genre)) {
+        selectedGenres.delete(genre);
+    } else {
+        selectedGenres.add(genre);
+    }
+    renderGenreFilterBar();
+    renderApp();
+}
+
+function clearGenreFilters() {
+    selectedGenres.clear();
+    renderGenreFilterBar();
+    renderApp();
+}
+
+function toggleGenreMatchMode() {
+    genreMatchMode = genreMatchMode === 'ALL' ? 'ANY' : 'ALL';
+    renderGenreFilterBar();
+    renderApp();
+}
+
 function setStatusFilter(s) { currentStatusFilter = s; renderStatusTabs(); renderApp(); }
+function setTagFilter(t) { currentTagFilter = t; renderTagFilterPills(); renderApp(); }
+
 function handleSearch(val) {
     clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => { searchQuery = val.trim().toLowerCase(); renderApp(); }, 150);
@@ -677,16 +983,48 @@ function updateCounts() {
         const el = document.getElementById(`badge-${t}-count`);
         if (el) el.innerText = mediaItems.filter(i => i.type === t).length;
     });
+    renderGenreFilterBar();
+    renderTagFilterPills();
 }
+
+function int(v) { return parseInt(v) || 0; }
 
 function getFilteredItems() {
     return mediaItems.filter(i => {
         if (i.type !== currentType) return false;
         if (currentStatusFilter !== 'ALL' && i.status !== currentStatusFilter) return false;
+
+        if (currentTagFilter !== 'ALL') {
+            const tags = i.custom_tags || [];
+            const prog = int(i.progress || 0);
+            const tot = int(i.total || 0);
+            if (currentTagFilter === '🔥 Airing' && i.release_status !== 'RELEASING') return false;
+            else if (currentTagFilter === '⏳ Almost Done' && !(tot > 0 && prog >= tot - 2 && prog < tot)) return false;
+            else if (currentTagFilter === '🍿 Binge' && !tags.includes('Binge')) return false;
+            else if (currentTagFilter === '⭐ Favorite' && !tags.includes('Favorite')) return false;
+            else if (currentTagFilter.startsWith('🏷️ ')) {
+                const rawTag = currentTagFilter.replace('🏷️ ', '');
+                if (!tags.includes(rawTag)) return false;
+            }
+        }
+
+        // Multi-Genre Filter Check (supports Match ALL or Match ANY)
+        if (selectedGenres.size > 0) {
+            const itemGenresLower = getItemGenresAndThemes(i).map(g => g.toLowerCase());
+            const selArr = Array.from(selectedGenres).map(g => g.toLowerCase());
+            if (genreMatchMode === 'ALL') {
+                const matchesAll = selArr.every(sg => itemGenresLower.includes(sg));
+                if (!matchesAll) return false;
+            } else {
+                const matchesAny = selArr.some(sg => itemGenresLower.includes(sg));
+                if (!matchesAny) return false;
+            }
+        }
+
         if (searchQuery) {
             const matchTitle = i.title?.toLowerCase().includes(searchQuery);
             const matchAlt = i.altTitles?.toLowerCase().includes(searchQuery);
-            const matchGenre = (i.genres || []).some(g => g.toLowerCase().includes(searchQuery));
+            const matchGenre = getItemGenresAndThemes(i).some(g => g.toLowerCase().includes(searchQuery));
             if (!matchTitle && !matchAlt && !matchGenre) return false;
         }
         return true;
@@ -698,7 +1036,7 @@ function renderApp() {
     if (!container) return;
     const items = getFilteredItems();
     if (items.length === 0) {
-        container.innerHTML = `<div class="text-center py-20 text-slate-500">No items found in this category.</div>`;
+        container.innerHTML = `<div class="text-center py-20 text-slate-500">No items found matching your current filters.</div>`;
         return;
     }
     container.innerHTML = '';
@@ -740,8 +1078,11 @@ function createGridCard(item) {
     const safeThumb = escapeHtml(item.thumbnail || 'https://placehold.co/300x450/1e293b/94a3b8?text=No+Cover');
     const readOnly = isReadOnlyVault();
     const isShared = !!item.is_shared;
+    const prog = int(item.progress);
+    const tot = int(item.total);
+    const pct = tot > 0 ? Math.min(100, Math.round((prog / tot) * 100)) : 0;
 
-    card.className = 'group bg-slate-900 border border-slate-800 hover:border-indigo-500 rounded-xl sm:rounded-2xl overflow-hidden shadow flex flex-col cursor-pointer transition-all';
+    card.className = 'group bg-slate-900 border border-slate-800 hover:border-indigo-500 rounded-xl sm:rounded-2xl overflow-hidden shadow flex flex-col cursor-pointer transition-all relative';
     card.onclick = (e) => { if (!e.target.closest('.no-click')) openDetailModal(item.id); };
     card.innerHTML = `
         <div class="relative aspect-[2/3] w-full bg-slate-950 overflow-hidden">
@@ -753,6 +1094,9 @@ function createGridCard(item) {
                     <i data-lucide="share-2" class="w-3 h-3"></i>
                 </button>
             ` : ''}
+            <div class="absolute bottom-0 left-0 right-0 h-1 bg-slate-950/90">
+                <div class="h-full bg-indigo-500 transition-all" style="width: ${pct}%"></div>
+            </div>
         </div>
         <div class="p-1.5 sm:p-2.5 flex-1 flex flex-col justify-between space-y-1">
             <div>
@@ -761,12 +1105,12 @@ function createGridCard(item) {
             </div>
             <div class="flex items-center justify-between no-click pt-1 border-t border-slate-800">
                 ${readOnly ? `
-                    <span class="text-[9px] sm:text-xs font-bold text-indigo-400">${item.progress || 0}/${item.total || '?'}</span>
+                    <span class="text-[9px] sm:text-xs font-bold text-indigo-400">${prog}/${tot || '?'}</span>
                     <button onclick="copyByIdToMyVault('${safeIdJs}')" class="px-1.5 py-0.5 bg-purple-600 !text-white rounded text-[9px] font-semibold">+ Copy</button>
                 ` : `
                     <div class="flex items-center space-x-1 bg-slate-950 p-0.5 rounded border border-slate-800">
                         <button onclick="adjustProgress('${safeIdJs}', -1)" class="p-0.5 hover:bg-slate-800 text-slate-300 rounded"><i data-lucide="minus" class="w-2.5 h-2.5"></i></button>
-                        <span data-progress-id="${safeIdAttr}" class="text-[9px] sm:text-xs font-bold text-indigo-400 px-0.5">${item.progress || 0}/${item.total || '?'}</span>
+                        <span data-progress-id="${safeIdAttr}" class="text-[9px] sm:text-xs font-bold text-indigo-400 px-0.5">${prog}/${tot || '?'}</span>
                         <button onclick="adjustProgress('${safeIdJs}', 1)" class="p-0.5 bg-indigo-600 !text-white rounded"><i data-lucide="plus" class="w-2.5 h-2.5"></i></button>
                     </div>
                 `}
@@ -989,6 +1333,7 @@ function openEditModal(id = null) {
             document.getElementById('edit-progress').value = item.progress || 0;
             document.getElementById('edit-total').value = item.total || 0;
             document.getElementById('edit-genres').value = (item.genres || []).join(', ');
+            document.getElementById('edit-tags').value = (item.custom_tags || []).join(', ');
             document.getElementById('edit-links').value = item.links || '';
             document.getElementById('edit-description').value = item.description || '';
             document.getElementById('edit-is-shared').checked = !!item.is_shared;
@@ -1022,6 +1367,7 @@ async function handleSaveItem(e) {
         progress: parseInt(document.getElementById('edit-progress').value) || 0,
         total: parseInt(document.getElementById('edit-total').value) || 0,
         genres: document.getElementById('edit-genres').value.split(',').map(g => g.trim()).filter(Boolean),
+        custom_tags: document.getElementById('edit-tags').value.split(',').map(t => t.trim()).filter(Boolean),
         links: document.getElementById('edit-links').value.trim(),
         description: document.getElementById('edit-description').value.trim(),
         is_shared: document.getElementById('edit-is-shared').checked
@@ -1033,7 +1379,7 @@ async function handleSaveItem(e) {
     showToast('Saved to your personal vault!', 'success');
 }
 
-// --- BACKUP, EXCEL EXPORT & NETWORK MODAL ---
+// --- BACKUP, EXCEL EXPORT & NETWORK MODAL (WITH QR CODES) ---
 function openDataModal() { document.getElementById('data-modal').classList.remove('hidden'); }
 function closeDataModal() { document.getElementById('data-modal').classList.add('hidden'); }
 
@@ -1050,13 +1396,23 @@ function exportExcel() {
     const ws = XLSX.utils.json_to_sheet(mediaItems.map(i => ({
         ID: i.id, Type: i.type, Title: i.title, AlternateTitles: i.altTitles,
         Status: i.status, Progress: i.progress, Total: i.total,
-        Genres: (i.genres || []).join(', '), ThumbnailURL: i.thumbnail,
+        Genres: (i.genres || []).join(', '), Tags: (i.custom_tags || []).join(', '), ThumbnailURL: i.thumbnail,
         Links: i.links, Description: i.description, Shared: i.is_shared ? 'Yes' : 'No'
     })));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "MediaVault");
     XLSX.writeFile(wb, 'MediaVault_Export.xlsx');
     showToast('Exported Excel', 'success');
+}
+
+async function triggerAdminDBSnapshot() {
+    const res = await apiFetch('/api/admin/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
+    const data = await res.json();
+    if (res.ok && data.success) {
+        showToast(`Created SQLite backup snapshot! (${data.backup_path})`, 'success');
+    } else {
+        showToast(data.error || 'Backup failed', 'error');
+    }
 }
 
 async function handleFileUpload(e) {
@@ -1091,6 +1447,7 @@ async function handleFileUpload(e) {
                     progress: parseInt(r.Progress || r.progress || 0),
                     total: parseInt(r.Total || r.total || 0),
                     genres: r.Genres ? String(r.Genres).split(',').map(g => g.trim()) : [],
+                    custom_tags: r.Tags ? String(r.Tags).split(',').map(t => t.trim()) : [],
                     links: r.Links || r.links || '',
                     description: r.Description || r.description || '',
                     is_shared: String(r.Shared || '').toLowerCase() === 'yes'
@@ -1104,17 +1461,115 @@ async function handleFileUpload(e) {
     }
 }
 
+function renderQrOrPlaceholder(boxId, url, placeholderHtml) {
+    const box = document.getElementById(boxId);
+    if (!box) return;
+    box.innerHTML = '';
+    if (url && url.startsWith('http')) {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'bg-white p-2.5 rounded-xl shadow-md inline-block';
+        box.appendChild(wrapper);
+        if (typeof QRCode !== 'undefined') {
+            new QRCode(wrapper, {
+                text: url,
+                width: 124,
+                height: 124,
+                colorDark: '#0f172a',
+                colorLight: '#ffffff',
+                correctLevel: QRCode.CorrectLevel.M
+            });
+        } else {
+            const img = document.createElement('img');
+            img.src = `https://api.qrserver.com/v1/create-qr-code/?size=124x124&data=${encodeURIComponent(url)}`;
+            img.className = 'w-[124px] h-[124px]';
+            wrapper.appendChild(img);
+        }
+    } else {
+        box.innerHTML = `
+            <div class="w-36 h-36 rounded-xl border border-slate-800 bg-slate-900/50 flex items-center justify-center p-3 text-center text-[11px] text-slate-500 leading-relaxed">
+                ${placeholderHtml}
+            </div>
+        `;
+    }
+}
+
 async function openNetworkModal() {
     document.getElementById('network-modal').classList.remove('hidden');
+    lucide.createIcons();
     try {
         const res = await apiFetch('/api/network-info', { cache: 'no-store' });
         if (!res.ok) return;
         const info = await res.json();
+
+        // Top Banner Status
+        const titleEl = document.getElementById('sqlite-status-title');
+        const descEl = document.getElementById('sqlite-status-desc');
+        if (titleEl && descEl) {
+            if (info.lan_mode) {
+                titleEl.innerText = `SQLite Server Active — LAN & Tailscale HTTPS Mode (Port ${info.port})`;
+                descEl.innerText = `Serving encrypted HTTPS over Wi-Fi (${info.lan_ip || 'active'}) and Tailscale.`;
+            } else {
+                titleEl.innerText = `SQLite Server Active — Local-Only Mode (127.0.0.1:${info.port})`;
+                descEl.innerText = `Listening only on this laptop (127.0.0.1). Run 'python app.py --lan' to serve over Wi-Fi & Tailscale IP.`;
+            }
+        }
+
+        // 1. Same Wi-Fi (HTTPS) Card
+        const lanBadge = document.getElementById('lan-badge');
         document.getElementById('lan-url-input').value = info.lan_url || 'Run: python app.py --lan';
+        if (info.lan_url) {
+            if (lanBadge) {
+                lanBadge.innerText = 'HOSTING ACTIVE';
+                lanBadge.className = 'inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded';
+            }
+            renderQrOrPlaceholder('lan-qr-box', info.lan_url, '');
+        } else {
+            if (lanBadge) {
+                lanBadge.innerText = 'DISABLED (RUN --LAN)';
+                lanBadge.className = 'inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded';
+            }
+            renderQrOrPlaceholder('lan-qr-box', null, 'Disabled in Local-Only mode.<br>Use python app.py --lan');
+        }
+
+        // 2. Tailscale IP (HTTPS) Card
+        const tsIpBadge = document.getElementById('ts-ip-badge');
         document.getElementById('tailscale-url-input').value = info.tailscale_ip_url || 'Run: python app.py --lan';
+        if (info.tailscale_ip_url) {
+            if (tsIpBadge) {
+                tsIpBadge.innerText = 'HOSTING ACTIVE';
+                tsIpBadge.className = 'inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 rounded';
+            }
+            renderQrOrPlaceholder('tailscale-qr-box', info.tailscale_ip_url, '');
+        } else {
+            if (tsIpBadge) {
+                tsIpBadge.innerText = 'DISABLED (RUN --LAN)';
+                tsIpBadge.className = 'inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded';
+            }
+            renderQrOrPlaceholder('tailscale-qr-box', null, 'Requires python<br>app.py --lan');
+        }
+
+        // 3. Tailscale Serve (.ts.net) Card
+        const tsServeBadge = document.getElementById('ts-serve-badge');
+        const tsDnsLabel = document.getElementById('ts-serve-dns-label');
         document.getElementById('ts-serve-url-input').value = info.tailscale_serve_url || `Run: tailscale serve --bg ${info.port}`;
+        if (info.tailscale_serve_url) {
+            if (tsServeBadge) {
+                tsServeBadge.innerText = 'HOSTING ACTIVE';
+                tsServeBadge.className = 'inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-sky-500/20 text-sky-400 border border-sky-500/30 rounded';
+            }
+            if (tsDnsLabel) tsDnsLabel.innerText = `Hosting active on: ${info.tailscale_serve_url}`;
+            renderQrOrPlaceholder('ts-serve-qr-box', info.tailscale_serve_url, '');
+        } else {
+            if (tsServeBadge) {
+                tsServeBadge.innerText = 'NOT HOSTING';
+                tsServeBadge.className = 'inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded';
+            }
+            if (tsDnsLabel) tsDnsLabel.innerText = `Command: tailscale serve --bg ${info.port}`;
+            renderQrOrPlaceholder('ts-serve-qr-box', null, `Click 'Start tailscale serve --bg' below`);
+        }
     } catch (e) {}
 }
+
 function closeNetworkModal() { document.getElementById('network-modal').classList.add('hidden'); }
 
 async function toggleTailscaleServeFromUI(action = 'start') {
@@ -1144,7 +1599,9 @@ window.onload = async () => {
     const urlParams = new URLSearchParams(window.location.search);
     if (urlParams.get('oauth_success')) {
         const prov = urlParams.get('oauth_success').toUpperCase();
-        showToast(`${prov} OAuth Connected! Your personal token is now saved.`, 'success');
+        await checkPythonBackend();
+        showToast(`${prov} OAuth Connected! Token saved to SQLite.`, 'success');
+        if (typeof refreshOAuthStatusBadges === 'function') refreshOAuthStatusBadges();
         window.history.replaceState({}, document.title, window.location.pathname);
     } else if (urlParams.get('oauth_error')) {
         showToast(`OAuth Error: ${urlParams.get('oauth_error')}`, 'error');
@@ -1155,9 +1612,14 @@ window.onload = async () => {
 window.addEventListener('message', async (event) => {
     if (event.data && event.data.type === 'OAUTH_SUCCESS') {
         const prov = event.data.provider.toUpperCase();
+        await checkPythonBackend();
         showToast(`${prov} OAuth Connected Successfully!`, 'success');
         if (typeof refreshOAuthStatusBadges === 'function') {
             await refreshOAuthStatusBadges();
+        }
+        const aniModal = document.getElementById('anilist-modal');
+        if (aniModal && !aniModal.classList.contains('hidden') && typeof openSyncSettingsModal === 'function') {
+            openSyncSettingsModal();
         }
     }
 });

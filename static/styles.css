@@ -76,3 +76,11 @@ html:not(.dark) ::-webkit-scrollbar-track {
     -webkit-box-orient: vertical;
     overflow: hidden;
 }
+
+@keyframes pulse-subtle {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.6; }
+}
+.animate-pulse-subtle {
+    animation: pulse-subtle 2.5s infinite ease-in-out;
+}

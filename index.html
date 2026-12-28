@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MediaVault Pro — Anime, Manga, Movies, TV & K-Drama</title>
+    <title>MediaVault Pro v5.0 — Anime, Manga, Movies, TV & K-Drama</title>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -32,6 +32,8 @@
     <script src="https://unpkg.com/lucide@latest"></script>
     <!-- SheetJS for Excel / CSV Upload & Export -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <!-- QRCode.js for Mobile & Tailscale QR Generation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <!-- External Custom Styles -->
     <link rel="stylesheet" href="/static/styles.css">
 </head>
@@ -86,11 +88,11 @@
                     <h1 class="text-base font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent truncate leading-tight">
                         MediaVault
                     </h1>
-                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">Local Vault</p>
+                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v5.0 Local Vault</p>
                 </div>
             </div>
 
-            <!-- 5-Category Library Switcher (Anime, Manga, Movies, TV Shows, K-Dramas) -->
+            <!-- 5-Category Library Switcher -->
             <div class="space-y-1.5 border-t border-slate-800/80 pt-3">
                 <p class="sidebar-label hidden px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Library</p>
 
@@ -123,18 +125,36 @@
                 </button>
 
                 <button id="tab-btn-kdrama" onclick="switchType('kdrama'); closeSidebarOnMobile();" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="Subtitles" class="w-4 h-4 shrink-0"></i>
+                    <i data-lucide="subtitles" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Korean Dramas</span>
                     <span id="badge-kdrama-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Korean Dramas</span>
                 </button>
             </div>
 
-            <!-- Action Tools -->
+            <!-- Action Tools & New Features -->
             <div class="space-y-1.5 border-t border-slate-800/80 pt-3">
                 <p class="sidebar-label hidden px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Actions & Tools</p>
 
-                <button onclick="closeSidebarOnMobile(); openUsersModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                <button onclick="closeSidebarOnMobile(); openCalendarModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="calendar" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Release Calendar</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Release Calendar</span>
+                </button>
+
+                <button onclick="closeSidebarOnMobile(); spinTheWheel();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="shuffle" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">🎲 Pick For Me</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">🎲 Pick For Me (Randomizer)</span>
+                </button>
+
+                <button onclick="closeSidebarOnMobile(); runVaultDeduplication();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="git-merge" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Deduplicate Vault</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Deduplicate Vault (Merge Cross-Provider IDs)</span>
+                </button>
+
+                <button onclick="closeSidebarOnMobile(); openUsersModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="users" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Users, Sharing & Admin</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Users, Sharing & Admin</span>
@@ -142,8 +162,8 @@
 
                 <button onclick="closeSidebarOnMobile(); openApiSearchModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="sparkles" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Auto Fetch Metadata</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Auto Fetch Metadata</span>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Central Catalog & Quick Add</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Central Catalog & Quick Add</span>
                 </button>
 
                 <button onclick="closeSidebarOnMobile(); openEditModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
@@ -201,7 +221,7 @@
             <div class="flex items-center justify-between gap-2">
                 <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Database</span>
                 <span id="db-mode-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                    SQLite
+                    SQLite v5.0
                 </span>
             </div>
         </div>
@@ -241,6 +261,12 @@
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between sm:justify-end gap-2.5">
+                    <!-- Notification Bell Button -->
+                    <button onclick="openNotificationsModal()" class="relative p-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300" title="Notifications & Sequel Alerts">
+                        <i data-lucide="bell" class="w-4 h-4 text-amber-400"></i>
+                        <span id="notif-badge-count" class="absolute -top-1 -right-1 px-1.5 py-0.2 bg-red-600 text-[9px] font-bold text-white rounded-full hidden">0</span>
+                    </button>
+
                     <div class="flex items-center space-x-1.5">
                         <span class="text-xs text-slate-400 font-medium uppercase tracking-wider">Vault:</span>
                         <select id="vault-owner-select" onchange="switchVaultOwner(this.value)" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-indigo-300 font-semibold focus:outline-none focus:border-indigo-500">
@@ -268,12 +294,92 @@
                 </div>
             </div>
 
-            <!-- Horizontal Status Filter Tabs -->
-            <div class="flex items-center space-x-1.5 overflow-x-auto pb-1 border-b border-slate-800/80" id="status-tabs-container"></div>
+            <!-- Horizontal Status Filter Tabs & Smart Tag Pills
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1 border-b border-slate-800/80">
+                <div class="flex items-center space-x-1.5 overflow-x-auto pb-1" id="status-tabs-container"></div>
+                <div class="flex items-center space-x-1 overflow-x-auto pb-1 shrink-0" id="tag-filters-container"></div>
+            </div> -->
+
+            <!-- Horizontal Status Filter Tabs & Smart Tag Pills -->
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1 border-b border-slate-800/80">
+                <div class="flex items-center space-x-1.5 overflow-x-auto pb-1" id="status-tabs-container"></div>
+                <div class="flex items-center space-x-1 overflow-x-auto pb-1 shrink-0" id="tag-filters-container"></div>
+            </div>
+
+            <!-- Interactive Multi-Genre Filter Bar -->
+            <div class="bg-slate-900/50 border border-slate-800/80 rounded-xl px-3 py-2 flex flex-col gap-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                            <i data-lucide="filter" class="w-3.5 h-3.5 text-indigo-400"></i>
+                            Filter by Genres:
+                        </span>
+                        <span id="selected-genres-summary" class="text-[11px] text-emerald-400 font-semibold">All Genres</span>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <button id="genre-match-mode-btn" onclick="toggleGenreMatchMode()" class="px-2.5 py-1 bg-slate-950 hover:bg-slate-800 text-indigo-300 border border-slate-800 rounded-lg text-[10px] font-semibold transition-all" title="Switch between matching ALL selected genres vs ANY selected genre">
+                            Mode: Match ALL (AND)
+                        </button>
+                        <button id="clear-genres-btn" onclick="clearGenreFilters()" class="hidden px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg text-[10px] font-semibold transition-all">
+                            Clear Genres ✕
+                        </button>
+                    </div>
+                </div>
+                <div id="genre-pills-container" class="flex items-center gap-1.5 overflow-x-auto pb-1 pt-0.5"></div>
+            </div>
+
         </section>
 
         <!-- Main Content Container -->
         <main class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 flex-1 w-full" id="content-container"></main>
+    </div>
+
+    <!-- Notifications & Sequel Alerts Modal
+    <div id="notifications-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
+            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+                <div class="flex items-center space-x-2">
+                    <i data-lucide="bell" class="w-5 h-5 text-amber-400"></i>
+                    <h3 class="text-lg font-bold text-white">Notifications, Airing & Sequel Alerts</h3>
+                </div>
+                <button onclick="closeNotificationsModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <div id="notifications-list" class="p-6 space-y-3 overflow-y-auto flex-1"></div>
+        </div>
+    </div> -->
+
+    <!-- Notifications & Sequel Alerts Modal -->
+    <div id="notifications-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
+            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+                <div class="flex items-center space-x-2">
+                    <i data-lucide="bell" class="w-5 h-5 text-amber-400"></i>
+                    <h3 class="text-lg font-bold text-white">Notifications & Sync Activity Center</h3>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button onclick="clearAllNotifications()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold">Clear All</button>
+                    <button onclick="closeNotificationsModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+                </div>
+            </div>
+            <div id="notifications-list" class="p-6 space-y-3 overflow-y-auto flex-1"></div>
+        </div>
+    </div>
+
+
+    <!-- Weekly Release Calendar Modal -->
+    <div id="calendar-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-slate-800 w-full max-w-5xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[92vh]">
+            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+                <div class="flex items-center space-x-2">
+                    <i data-lucide="calendar" class="w-5 h-5 text-indigo-400"></i>
+                    <h3 class="text-lg font-bold text-white">Weekly Release Calendar & Airing Schedule</h3>
+                </div>
+                <button onclick="closeCalendarModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <div class="p-6 overflow-y-auto flex-1">
+                <div id="calendar-days-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"></div>
+            </div>
+        </div>
     </div>
 
     <!-- Users, Selective List Sharing & Admin User Management Modal -->
@@ -315,11 +421,9 @@
                             </span>
                         </div>
                         <div class="flex flex-wrap items-center gap-2 pt-1">
-                            <button onclick="bulkShareItems('all')" class="px-2.5 py-1 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 rounded-lg text-[11px] font-semibold">Mark All Shared</button>
+                            <button onclick="bulkShareItems('all')" class="px-2.5 py-1 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/40 rounded-lg text-[11px] font-semibold">Mark All Shared</button>
                             <button onclick="bulkShareItems('none')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[11px] font-semibold">Unshare All (Private)</button>
-                            <button onclick="bulkShareItems('status', 'Completed')" class="px-2.5 py-1 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 rounded-lg text-[11px] font-semibold">+ Share Completed</button>
-                            <button onclick="bulkShareItems('status', 'Watching')" class="px-2.5 py-1 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-lg text-[11px] font-semibold">+ Share Watching</button>
-                            <button onclick="bulkShareItems('status', 'Reading')" class="px-2.5 py-1 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-lg text-[11px] font-semibold">+ Share Reading</button>
+                            <button onclick="bulkShareItems('status', 'Completed')" class="px-2.5 py-1 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-[11px] font-semibold">+ Share Completed</button>
                         </div>
                     </div>
 
@@ -339,8 +443,11 @@
                 <div id="admin-management-section" class="hidden bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-4">
                     <div class="flex items-center justify-between border-b border-slate-800 pb-2">
                         <h4 class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                            <i data-lucide="shield-alert" class="w-4 h-4"></i> Admin User Management & Locking
+                            <i data-lucide="shield-alert" class="w-4 h-4"></i> Admin User Management & Security Audit Logs
                         </h4>
+                        <button onclick="triggerAdminDBSnapshot()" class="px-3 py-1 bg-amber-600 hover:bg-amber-500 !text-white rounded-lg text-xs font-semibold">
+                            Create DB Snapshot Backup
+                        </button>
                     </div>
                     <form onsubmit="adminCreateUser(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                         <input type="text" id="admin-new-username" required placeholder="New username..." class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
@@ -352,6 +459,10 @@
                         <button type="submit" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-xl text-xs font-semibold">+ Create User</button>
                     </form>
                     <div id="admin-users-list" class="space-y-2 pt-2"></div>
+                    <div class="pt-3 border-t border-slate-800 space-y-2">
+                        <p class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Recent Security Audit Logs</p>
+                        <div id="admin-security-logs-list" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -365,14 +476,12 @@
                     <i data-lucide="refresh-cw" class="w-5 h-5 text-sky-400"></i>
                     <h3 class="text-lg font-bold text-white">1-Click OAuth Connections & Sync (AniList, MAL, Simkl & Trakt)</h3>
                 </div>
-                <button onclick="closeAniListModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
-                    <i data-lucide="x" class="w-5 h-5"></i>
-                </button>
+                <button onclick="closeAniListModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
             </div>
 
             <div class="p-6 space-y-6 overflow-y-auto flex-1">
                 <p class="text-xs text-slate-400">
-                    Connect your accounts with <strong>1-Click OAuth</strong>—no need for every user to manually create or paste API tokens! Once you approve access on the official site, your token is saved to your personal MediaVault profile automatically.
+                    Connect your accounts with <strong>1-Click OAuth</strong>. Your tokens are securely saved to your personal SQLite profile.
                 </p>
 
                 <!-- 4-Provider OAuth Grid -->
@@ -429,12 +538,12 @@
                         </div>
                     </div>
 
-                    <!-- 3. SIMKL OAUTH CARD (Anime, Movies, TV & K-Dramas) -->
+                    <!-- 3. SIMKL OAUTH CARD -->
                     <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
                         <div class="space-y-2">
                             <div class="flex items-center justify-between">
                                 <h4 class="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-                                    <i data-lucide="tv-2" class="w-4 h-4"></i> Simkl (Anime, Movies, TV & K-Drama)
+                                    <i data-lucide="tv-2" class="w-4 h-4"></i> Simkl (Movies, TV & K-Drama)
                                 </h4>
                                 <span id="simkl-status-badge" class="text-[11px] text-slate-400 font-medium">Not Connected</span>
                             </div>
@@ -455,7 +564,7 @@
                         </div>
                     </div>
 
-                    <!-- 4. TRAKT.TV OAUTH CARD (Movies, TV Shows & K-Dramas) -->
+                    <!-- 4. TRAKT.TV OAUTH CARD -->
                     <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
                         <div class="space-y-2">
                             <div class="flex items-center justify-between">
@@ -490,13 +599,6 @@
                         </h4>
                         <span class="text-[11px] text-slate-400">Set once here so no user ever has to create API keys</span>
                     </div>
-                    <p class="text-[11px] text-slate-400">
-                        Redirect URIs to register:
-                        <code class="text-slate-200">http://localhost:8080/api/oauth/callback/anilist</code> |
-                        <code class="text-slate-200">http://localhost:8080/index.html</code> (MAL) |
-                        <code class="text-slate-200">http://localhost:8080/api/oauth/callback/simkl</code> |
-                        <code class="text-slate-200">http://localhost:8080/api/oauth/callback/trakt</code>
-                    </p>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                         <input type="text" id="srv-anilist-cid" placeholder="AniList Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
                         <input type="password" id="srv-anilist-sec" placeholder="AniList Client Secret" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
@@ -507,7 +609,6 @@
                         <input type="text" id="srv-trakt-cid" placeholder="Trakt Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
                         <input type="password" id="srv-trakt-sec" placeholder="Trakt Client Secret" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
                     </div>
-                    
                     <div class="flex justify-end">
                         <button onclick="saveServerOAuthConfig()" class="px-4 py-2 bg-amber-600 hover:bg-amber-500 !text-white rounded-xl text-xs font-semibold">
                             Save Server OAuth App Credentials
@@ -515,7 +616,7 @@
                     </div>
                 </div>
 
-                <!-- Optional Manual Token Override Accordion -->
+                <!-- Manual Token Override Accordion -->
                 <details class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 text-xs">
                     <summary class="cursor-pointer font-semibold text-slate-400 hover:text-white">Advanced: Manual Personal Token Override (Optional)</summary>
                     <div class="space-y-3 pt-3 mt-2 border-t border-slate-800">
@@ -527,7 +628,6 @@
                             <input type="password" id="mal-token-input" placeholder="Manual MAL Token..." class="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-slate-200 font-mono">
                             <button onclick="saveMalConfig()" class="px-3 py-1.5 bg-blue-600 !text-white rounded-lg font-semibold">Save MAL</button>
                         </div>
-                        <!-- Added Simkl & Trakt Manual Inputs Below -->
                         <div class="flex gap-2">
                             <input type="password" id="simkl-token-input" placeholder="Manual Simkl Token..." class="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-slate-200 font-mono">
                             <button onclick="saveSimklConfig()" class="px-3 py-1.5 bg-amber-600 !text-white rounded-lg font-semibold">Save Simkl</button>
@@ -542,7 +642,7 @@
         </div>
     </div>
 
-    <!-- Tailscale & Local Wi-Fi Mobile Access Modal -->
+    <!-- Tailscale & Local Wi-Fi Mobile Access Modal
     <div id="network-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
         <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
             <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
@@ -550,17 +650,15 @@
                     <i data-lucide="smartphone" class="w-5 h-5 text-emerald-400"></i>
                     <h3 class="text-lg font-bold text-white">Mobile, Tablet & Tailscale VPN Access</h3>
                 </div>
-                <button onclick="closeNetworkModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
-                    <i data-lucide="x" class="w-5 h-5"></i>
-                </button>
+                <button onclick="closeNetworkModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
             </div>
             <div class="p-6 space-y-5 overflow-y-auto flex-1">
                 <div class="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between">
                     <div class="flex items-center space-x-2.5">
                         <i data-lucide="database" class="w-5 h-5 text-emerald-400 shrink-0"></i>
                         <div>
-                            <p id="sqlite-status-title" class="text-xs font-bold text-emerald-400">Checking Python SQLite Server...</p>
-                            <p id="sqlite-status-desc" class="text-[11px] text-slate-400">Run <code class="text-slate-200">python app.py</code> on your laptop.</p>
+                            <p id="sqlite-status-title" class="text-xs font-bold text-emerald-400">Python SQLite Server v5.0 Connected</p>
+                            <p id="sqlite-status-desc" class="text-[11px] text-slate-400">Running on port 8080 with centralized metadata caching.</p>
                         </div>
                     </div>
                 </div>
@@ -571,7 +669,6 @@
                             <span id="lan-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">Requires --lan</span>
                             <h4 class="text-xs font-bold text-white pt-1">Same Wi-Fi (HTTPS)</h4>
                         </div>
-                        <div id="lan-qr-box" class="flex justify-center py-1"></div>
                         <div class="flex items-center gap-1.5">
                             <input type="text" id="lan-url-input" readonly value="Disabled" class="flex-1 px-2 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-emerald-300">
                             <button onclick="copyToClipboard(document.getElementById('lan-url-input').value)" class="px-2 py-1.5 bg-slate-800 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
@@ -583,7 +680,6 @@
                             <span id="ts-ip-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">Tailscale IP</span>
                             <h4 class="text-xs font-bold text-white pt-1">Tailscale IP (HTTPS)</h4>
                         </div>
-                        <div id="tailscale-qr-box" class="flex justify-center py-1"></div>
                         <div class="flex items-center gap-1.5">
                             <input type="text" id="tailscale-url-input" readonly value="Disabled" class="flex-1 px-2 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-indigo-300">
                             <button onclick="copyToClipboard(document.getElementById('tailscale-url-input').value)" class="px-2 py-1.5 bg-slate-800 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
@@ -595,7 +691,6 @@
                             <span id="ts-serve-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">Not Hosting</span>
                             <h4 class="text-xs font-bold text-white pt-1">Tailscale Serve (.ts.net)</h4>
                         </div>
-                        <div id="ts-serve-qr-box" class="flex justify-center py-1"></div>
                         <div class="flex items-center gap-1.5">
                             <input type="text" id="ts-serve-url-input" readonly value="Not hosting" class="flex-1 px-2 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-sky-300">
                             <button onclick="copyToClipboard(document.getElementById('ts-serve-url-input').value)" class="px-2 py-1.5 bg-slate-800 text-slate-200 rounded-lg text-xs"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
@@ -608,6 +703,116 @@
                     <div class="flex items-center gap-2 shrink-0">
                         <button onclick="toggleTailscaleServeFromUI('start')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold">Start tailscale serve --bg</button>
                         <button onclick="toggleTailscaleServeFromUI('stop')" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold">Stop</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div> -->
+
+    <!-- Tailscale & Local Wi-Fi Mobile Access Modal -->
+    <div id="network-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[92vh]">
+            <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
+                <div class="flex items-center space-x-2.5">
+                    <i data-lucide="smartphone" class="w-5 h-5 text-emerald-400"></i>
+                    <h3 class="text-lg font-bold text-white">Mobile, Tablet & Tailscale VPN Access</h3>
+                </div>
+                <button onclick="closeNetworkModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="p-6 space-y-5 overflow-y-auto flex-1">
+                <!-- Server Status Banner -->
+                <div id="sqlite-status-banner" class="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between">
+                    <div class="flex items-center space-x-3">
+                        <i data-lucide="database" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                        <div>
+                            <p id="sqlite-status-title" class="text-xs font-bold text-emerald-400">SQLite Server Active — Local-Only Mode (127.0.0.1:8080)</p>
+                            <p id="sqlite-status-desc" class="text-[11px] text-slate-400">Listening only on this laptop (127.0.0.1). Run 'python app.py --lan' to serve over Wi-Fi & Tailscale IP.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3 Hosting Mode Cards with QR Boxes -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <!-- 1. Same Wi-Fi (HTTPS) -->
+                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
+                        <div class="space-y-1.5">
+                            <span id="lan-badge" class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">DISABLED (RUN --LAN)</span>
+                            <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
+                                <i data-lucide="wifi" class="w-3.5 h-3.5 text-emerald-400"></i> Same Wi-Fi (HTTPS)
+                            </h4>
+                            <p class="text-[11px] text-slate-400 leading-relaxed">
+                                Served over HTTPS only when started with <code class="text-slate-200">python app.py --lan</code>.
+                            </p>
+                        </div>
+                        <div id="lan-qr-box" class="flex justify-center items-center py-2 min-h-[148px]"></div>
+                        <div class="flex items-center gap-1.5">
+                            <input type="text" id="lan-url-input" readonly value="Run: python app.py --lan" class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-emerald-300">
+                            <button onclick="copyToClipboard(document.getElementById('lan-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs" title="Copy URL">
+                                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 2. Tailscale IP (HTTPS) -->
+                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
+                        <div class="space-y-1.5">
+                            <span id="ts-ip-badge" class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">DISABLED (RUN --LAN)</span>
+                            <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
+                                <i data-lucide="shield" class="w-3.5 h-3.5 text-indigo-400"></i> Tailscale IP (HTTPS)
+                            </h4>
+                            <p class="text-[11px] text-slate-400 leading-relaxed">
+                                Direct Tailscale IP (<code class="text-indigo-300">https://100.x.y.z:8080</code>) when <code class="text-slate-200">--lan</code> & Tailscale are running.
+                            </p>
+                        </div>
+                        <div id="tailscale-qr-box" class="flex justify-center items-center py-2 min-h-[148px]"></div>
+                        <div class="flex items-center gap-1.5">
+                            <input type="text" id="tailscale-url-input" readonly value="Run: python app.py --lan" class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-indigo-300">
+                            <button onclick="copyToClipboard(document.getElementById('tailscale-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs" title="Copy URL">
+                                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 3. Tailscale Serve (.ts.net) -->
+                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
+                        <div class="space-y-1.5">
+                            <span id="ts-serve-badge" class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded">NOT HOSTING</span>
+                            <h4 class="text-xs font-bold text-white flex items-center gap-1.5 pt-1">
+                                <i data-lucide="globe" class="w-3.5 h-3.5 text-sky-400"></i> Tailscale Serve (.ts.net)
+                            </h4>
+                            <p class="text-[11px] text-slate-400 leading-relaxed">
+                                Active only when <code class="text-slate-200">tailscale serve --bg 8080</code> is hosting.
+                            </p>
+                        </div>
+                        <div id="ts-serve-qr-box" class="flex justify-center items-center py-2 min-h-[148px]"></div>
+                        <div class="flex items-center gap-1.5">
+                            <input type="text" id="ts-serve-url-input" readonly value="Not hosting" class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-sky-300">
+                            <button onclick="copyToClipboard(document.getElementById('ts-serve-url-input').value)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs" title="Copy URL">
+                                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- How Your 3 Hosting Modes Work Guide + Tailscale Controls -->
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 text-xs">
+                    <h4 class="font-bold text-white flex items-center gap-1.5">
+                        <i data-lucide="terminal" class="w-4 h-4 text-indigo-400"></i> How Your 3 Hosting Modes Work:
+                    </h4>
+                    <ul class="space-y-1.5 text-[11px] text-slate-400 list-disc list-inside leading-relaxed">
+                        <li><code class="text-slate-200">python app.py</code> — <strong class="text-slate-200">Laptop Only (127.0.0.1):</strong> Does not expose Wi-Fi or Tailscale IP.</li>
+                        <li><code class="text-emerald-400">python app.py --lan</code> — <strong class="text-slate-200">Wi-Fi & Tailscale IP over HTTPS:</strong> Serves <code class="text-emerald-300">https://192.168.x.x:8080</code> on same Wi-Fi and <code class="text-indigo-300">https://100.x.y.z:8080</code> on Tailscale. <em>(Note: On first visit with self-signed HTTPS, tap "Advanced → Proceed" in mobile browser).</em></li>
+                        <li><code class="text-sky-400">tailscale serve --bg 8080</code> — <strong class="text-slate-200">Tailscale HTTPS Domain:</strong> Serves <code class="text-sky-300">https://&lt;machine&gt;.&lt;tailnet&gt;.ts.net</code> with a trusted Let's Encrypt certificate.</li>
+                    </ul>
+                    <div class="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                        <span id="ts-serve-dns-label" class="text-[11px] text-slate-400 font-mono truncate">Command: tailscale serve --bg 8080</span>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <button onclick="toggleTailscaleServeFromUI('start')" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shadow">Start tailscale serve --bg</button>
+                            <button onclick="toggleTailscaleServeFromUI('stop')" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold">Stop</button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -723,9 +928,15 @@
                     </div>
                 </div>
 
-                <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Genres (comma separated)</label>
-                    <input type="text" id="edit-genres" placeholder="Action, Romance, Sci-Fi" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Genres (comma separated)</label>
+                        <input type="text" id="edit-genres" placeholder="Action, Romance, Sci-Fi" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Custom Tags (e.g. Binge, Favorite)</label>
+                        <input type="text" id="edit-tags" placeholder="Binge, Favorite" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                    </div>
                 </div>
 
                 <div>
@@ -835,19 +1046,24 @@
         </div>
     </div>
 
-    <!-- Auto Fetch Modal -->
+    <!-- Central Catalog & Quick Add Modal -->
     <div id="api-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
+        <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
             <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
                 <div class="flex items-center space-x-2">
                     <i data-lucide="sparkles" class="w-5 h-5 text-indigo-400"></i>
-                    <h3 class="text-lg font-bold text-white">Auto Fetch Metadata (Anime, Manga, Movies, TV & K-Drama)</h3>
+                    <h3 class="text-lg font-bold text-white">Central Catalog & Quick Add (Zero Rate-Limiting)</h3>
                 </div>
-                <button onclick="closeApiSearchModal()" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+                <div class="flex items-center gap-2">
+                    <button onclick="triggerCatalogPrefetch()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold">
+                        Prefetch Central Catalog
+                    </button>
+                    <button onclick="closeApiSearchModal()" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+                </div>
             </div>
             <div class="p-6 space-y-4 flex-1 overflow-y-auto">
                 <div class="flex gap-2">
-                    <input type="text" id="api-search-input" onkeydown="if(event.key==='Enter') searchOnlineApi()" placeholder="Type title..." class="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
+                    <input type="text" id="api-search-input" onkeydown="if(event.key==='Enter') searchOnlineApi()" placeholder="Search local SQLite catalog cache..." class="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
                     <button onclick="searchOnlineApi()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-xl text-sm font-medium">Search</button>
                 </div>
                 <div id="api-results" class="space-y-3 pt-2"></div>
