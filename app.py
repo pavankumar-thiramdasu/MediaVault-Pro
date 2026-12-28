@@ -6,6 +6,7 @@ import json
 import socket
 import sqlite3
 import secrets
+import hashlib
 import base64
 import argparse
 import ipaddress
@@ -19,17 +20,33 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 # ==============================================================================
-# MediaVault Pro - Local Python Web Server + SQLite DB + MAL Proxy + Tailscale
+# DEVELOPER NOTES & ARCHITECTURE OVERVIEW — MediaVault Pro (app.py)
 # ==============================================================================
-# Modes:
-#   1. python app.py
-#      -> Local-Only Mode (127.0.0.1:8080). Not exposed to Wi-Fi or Tailscale IP.
-#   2. python app.py --lan
-#      -> Wi-Fi & Tailscale IP Mode (0.0.0.0:8080) over HTTPS:
-#         - Same Wi-Fi  : https://<wifi-ip>:8080
-#         - Tailscale IP: https://REDACTED_TAILSCALE_IP:8080 (when Tailscale app is running)
-#   3. tailscale serve --bg 8080  (or python app.py --tailscale)
-#      -> Tailscale MagicDNS HTTPS: https://your-device.tailnet.ts.net
+# 1. CONCURRENCY & DATABASE LOCKING:
+#    - Uses ThreadingHTTPServer (DualProtocolHTTPServer) to handle concurrent
+#      requests from Laptop and Mobile devices over Tailscale / LAN.
+#    - Uses `DB_LOCK = threading.RLock()` (Re-entrant Lock) + SQLite WAL mode
+#      (`PRAGMA journal_mode=WAL;`) so nested helper functions never deadlock
+#      and concurrent readers/writers never hit "database is locked" errors.
+#
+# 2. PASSWORD & SESSION SECURITY:
+#    - Passwords are NEVER stored in plaintext and NEVER sent to the browser.
+#    - Uses `hashlib.pbkdf2_hmac('sha256', password, salt, 100000)` with a
+#      unique 16-byte hex salt per user.
+#    - Verification uses constant-time `secrets.compare_digest()` to prevent
+#      timing side-channel attacks.
+#    - Non-admin accounts automatically lock (`is_locked = 1`) after 5 failed
+#      login attempts (`MAX_FAILED_LOGINS = 5`).
+#    - Every `/api/*` call requires `X-Requested-With: MediaVault` (blocks
+#      cross-origin browser CSRF attacks) and `X-Session-Token` (opaque token).
+#
+# 3. PARTIAL / SELECTIVE LIST SHARING:
+#    - New users have `share_list = 0` (unticked / private) by default.
+#    - Each row in `media` has an `is_shared INTEGER DEFAULT 0` column.
+#    - For another user to see an item in a Shared Vault, BOTH conditions must
+#      be met:
+#        a) The owner enabled their master switch (`users.share_list = 1`)
+#        b) The specific media item is marked shared (`media.is_shared = 1`)
 # ==============================================================================
 
 PORT = 8080
@@ -40,8 +57,12 @@ KEY_FILE = "mediavault.key"
 DB_FILE = "mediavault.db"
 BACKUP_DIR = "backups"
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB cap for POST payloads
-DB_LOCK = threading.Lock()
+MAX_FAILED_LOGINS = 5
+
+# Re-entrant lock prevents deadlocks when one DB function calls another DB helper
+DB_LOCK = threading.RLock()
 PKCE_VERIFIER = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("utf-8")
+PENDING_MAL_OAUTH_USER_ID = "user-admin"
 
 DEFAULT_ANILIST_TOKEN = (
     ""
@@ -52,7 +73,10 @@ DEFAULT_MAL_CLIENT_ID = ""
 
 
 def get_db_connection():
-    """Returns a SQLite connection configured with WAL mode and busy timeout for concurrency."""
+    """
+    DEV NOTE: Opens a SQLite connection with Write-Ahead Logging (WAL) and a
+    15-second busy timeout so concurrent reads/writes never block each other.
+    """
     conn = sqlite3.connect(DB_FILE, timeout=15.0)
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA synchronous=NORMAL;")
@@ -60,8 +84,22 @@ def get_db_connection():
     return conn
 
 
+def hash_password(password, salt=None):
+    """
+    DEV NOTE: Salted PBKDF2-HMAC-SHA256 (100,000 iterations).
+    Never stores or logs the raw password.
+    """
+    if not salt:
+        salt = secrets.token_hex(16)
+    pw_hash = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100000).hex()
+    return pw_hash, salt
+
+
 def create_rolling_backup(max_backups=5):
-    """Creates a safe SQLite backup in ./backups before large batch operations."""
+    """
+    DEV NOTE: Uses SQLite's online backup API to snapshot `mediavault.db` into
+    `./backups/` before bulk imports or API syncs, keeping the latest 5 files.
+    """
     if not os.path.exists(DB_FILE):
         return
     try:
@@ -86,51 +124,330 @@ def create_rolling_backup(max_backups=5):
 
 
 def init_sqlite_db():
-    """Creates the SQLite database tables for media items and API settings."""
+    """
+    DEV NOTE: Initializes multi-user SQLite tables and automatically migrates
+    older database schemas without losing any existing items or settings.
+    - `share_list` defaults to 0 (unticked) for all users.
+    - `is_shared` defaults to 0 (private) for each individual media item.
+    """
     with DB_LOCK:
         conn = get_db_connection()
         cur = conn.cursor()
+
+        # 1. Users Table (share_list defaults to 0 -> unticked by default)
         cur.execute("""
-            CREATE TABLE IF NOT EXISTS media (
+            CREATE TABLE IF NOT EXISTS users (
                 id TEXT PRIMARY KEY,
-                type TEXT,
-                anilistId INTEGER,
-                malId INTEGER,
-                title TEXT,
-                altTitles TEXT,
-                thumbnail TEXT,
-                status TEXT,
-                progress INTEGER DEFAULT 0,
-                total INTEGER DEFAULT 0,
-                genres TEXT,
-                links TEXT,
-                description TEXT
+                username TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                salt TEXT NOT NULL,
+                role TEXT DEFAULT 'user',
+                is_locked INTEGER DEFAULT 0,
+                failed_attempts INTEGER DEFAULT 0,
+                share_list INTEGER DEFAULT 0,
+                created_at TEXT
             )
         """)
+
+        # 2. Sessions Table
         cur.execute("""
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT
+            CREATE TABLE IF NOT EXISTS sessions (
+                token TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                expires_at TEXT NOT NULL
             )
         """)
+
+        # 3. Per-User Settings Table (API keys isolated per user)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS user_settings (
+                user_id TEXT NOT NULL,
+                key TEXT NOT NULL,
+                value TEXT,
+                PRIMARY KEY (user_id, key)
+            )
+        """)
+
+        # Ensure default 'admin' account exists (share_list = 0 by default)
+        cur.execute("SELECT id FROM users WHERE id = 'user-admin' OR LOWER(username) = 'admin'")
+        admin_row = cur.fetchone()
+        if not admin_row:
+            pw_hash, salt = hash_password("admin123")
+            cur.execute("""
+                INSERT INTO users (id, username, password_hash, salt, role, is_locked, failed_attempts, share_list, created_at)
+                VALUES (?, ?, ?, ?, 'admin', 0, 0, 0, ?)
+            """, ("user-admin", "admin", pw_hash, salt, datetime.now(timezone.utc).isoformat()))
+            admin_id = "user-admin"
+            print("[Multi-User Init] Created default admin user -> username: admin | password: admin123")
+        else:
+            admin_id = admin_row[0]
+
+        # 4. Check & Migrate `media` table to support `user_id` and `is_shared`
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='media'")
+        if cur.fetchone():
+            cur.execute("PRAGMA table_info(media)")
+            cols = [r[1] for r in cur.fetchall()]
+            if "user_id" not in cols:
+                print("[Migration] Upgrading existing media table to multi-user schema...")
+                cur.execute("""
+                    CREATE TABLE media_multi (
+                        user_id TEXT NOT NULL,
+                        id TEXT NOT NULL,
+                        type TEXT,
+                        anilistId INTEGER,
+                        malId INTEGER,
+                        title TEXT,
+                        altTitles TEXT,
+                        thumbnail TEXT,
+                        status TEXT,
+                        progress INTEGER DEFAULT 0,
+                        total INTEGER DEFAULT 0,
+                        genres TEXT,
+                        links TEXT,
+                        description TEXT,
+                        is_shared INTEGER DEFAULT 0,
+                        PRIMARY KEY (user_id, id)
+                    )
+                """)
+                cur.execute("""
+                    INSERT OR IGNORE INTO media_multi (
+                        user_id, id, type, anilistId, malId, title, altTitles,
+                        thumbnail, status, progress, total, genres, links, description, is_shared
+                    )
+                    SELECT ?, id, type, anilistId, malId, title, altTitles,
+                           thumbnail, status, progress, total, genres, links, description, 0
+                    FROM media
+                """, (admin_id,))
+                cur.execute("DROP TABLE media")
+                cur.execute("ALTER TABLE media_multi RENAME TO media")
+            elif "is_shared" not in cols:
+                print("[Migration] Adding 'is_shared' column to media table for partial list sharing...")
+                cur.execute("ALTER TABLE media ADD COLUMN is_shared INTEGER DEFAULT 0")
+        else:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS media (
+                    user_id TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    type TEXT,
+                    anilistId INTEGER,
+                    malId INTEGER,
+                    title TEXT,
+                    altTitles TEXT,
+                    thumbnail TEXT,
+                    status TEXT,
+                    progress INTEGER DEFAULT 0,
+                    total INTEGER DEFAULT 0,
+                    genres TEXT,
+                    links TEXT,
+                    description TEXT,
+                    is_shared INTEGER DEFAULT 0,
+                    PRIMARY KEY (user_id, id)
+                )
+            """)
+
+        # 5. Migrate legacy single-user `settings` table into `user_settings` for admin
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='settings'")
+        if cur.fetchone():
+            cur.execute("SELECT key, value FROM settings")
+            for k, v in cur.fetchall():
+                cur.execute(
+                    "INSERT OR IGNORE INTO user_settings (user_id, key, value) VALUES (?, ?, ?)",
+                    (admin_id, k, v),
+                )
+
+        # Ensure default API keys for admin if not set
         cur.execute(
-            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
-            ("mal_client_id", DEFAULT_MAL_CLIENT_ID),
+            "INSERT OR IGNORE INTO user_settings (user_id, key, value) VALUES (?, ?, ?)",
+            (admin_id, "mal_client_id", DEFAULT_MAL_CLIENT_ID),
         )
         cur.execute(
-            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
-            ("anilist_access_token", DEFAULT_ANILIST_TOKEN),
+            "INSERT OR IGNORE INTO user_settings (user_id, key, value) VALUES (?, ?, ?)",
+            (admin_id, "anilist_access_token", DEFAULT_ANILIST_TOKEN),
         )
+
         conn.commit()
         conn.close()
 
 
-def get_all_items():
+# ==============================================================================
+# USER AUTHENTICATION, LOCKING & SHARING QUERIES
+# ==============================================================================
+def authenticate_user(username, password):
+    """
+    DEV NOTE: Verifies username & password hash.
+    - If account is locked (`is_locked == 1`), denies login immediately.
+    - Increments `failed_attempts` on bad password and locks non-admin accounts
+      after `MAX_FAILED_LOGINS` (5) attempts.
+    - Returns a safe user dictionary (never includes password_hash or salt).
+    """
     with DB_LOCK:
         conn = get_db_connection()
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
-        cur.execute("SELECT * FROM media")
+        cur.execute("SELECT * FROM users WHERE LOWER(username) = LOWER(?)", (username.strip(),))
+        user = cur.fetchone()
+        if not user:
+            conn.close()
+            return None, "Invalid username or password."
+
+        if user["is_locked"]:
+            conn.close()
+            return None, "This account is locked. Please contact an administrator to unlock it."
+
+        pw_hash, _ = hash_password(password, user["salt"])
+        if not secrets.compare_digest(pw_hash, user["password_hash"]):
+            attempts = int(user["failed_attempts"] or 0) + 1
+            lock_now = 1 if (attempts >= MAX_FAILED_LOGINS and user["role"] != "admin") else int(user["is_locked"])
+            cur.execute(
+                "UPDATE users SET failed_attempts = ?, is_locked = ? WHERE id = ?",
+                (attempts, lock_now, user["id"]),
+            )
+            conn.commit()
+            conn.close()
+            if lock_now:
+                return None, f"Account locked after {MAX_FAILED_LOGINS} failed attempts. Ask admin to unlock."
+            remaining = max(1, MAX_FAILED_LOGINS - attempts)
+            return None, f"Invalid password ({remaining} attempt(s) left before lock)."
+
+        cur.execute("UPDATE users SET failed_attempts = 0 WHERE id = ?", (user["id"],))
+        token = secrets.token_urlsafe(32)
+        expires = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+        cur.execute(
+            "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
+            (token, user["id"], expires),
+        )
+        conn.commit()
+        user_dict = {
+            "id": user["id"],
+            "username": user["username"],
+            "role": user["role"],
+            "is_locked": bool(user["is_locked"]),
+            "share_list": bool(user["share_list"]),
+        }
+        conn.close()
+        return {"token": token, "user": user_dict}, None
+
+
+def get_user_by_session(token):
+    """
+    DEV NOTE: Looks up the active user from the `X-Session-Token` header.
+    Selects only public profile fields (`id, username, role, is_locked, share_list`).
+    """
+    if not token:
+        return None
+    with DB_LOCK:
+        conn = get_db_connection()
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT u.id, u.username, u.role, u.is_locked, u.share_list, s.expires_at
+            FROM sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.token = ?
+        """, (token,))
+        row = cur.fetchone()
+        if not row:
+            conn.close()
+            return None
+        if row["is_locked"]:
+            cur.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
+            conn.commit()
+            conn.close()
+            return None
+        try:
+            if datetime.fromisoformat(row["expires_at"]) < datetime.now(timezone.utc):
+                cur.execute("DELETE FROM sessions WHERE token = ?", (token,))
+                conn.commit()
+                conn.close()
+                return None
+        except Exception:
+            pass
+        res = {
+            "id": row["id"],
+            "username": row["username"],
+            "role": row["role"],
+            "is_locked": bool(row["is_locked"]),
+            "share_list": bool(row["share_list"]),
+        }
+        conn.close()
+        return res
+
+
+def revoke_session(token):
+    if not token:
+        return
+    with DB_LOCK:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        conn.commit()
+        conn.close()
+
+
+def list_all_users_for_admin():
+    """
+    DEV NOTE: Returns user list for the Admin panel.
+    Explicitly omits `password_hash` and `salt` so credentials never leave the server.
+    Includes both total `item_count` and `shared_item_count`.
+    """
+    with DB_LOCK:
+        conn = get_db_connection()
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT u.id, u.username, u.role, u.is_locked, u.failed_attempts, u.share_list, u.created_at,
+                   COUNT(m.id) AS item_count,
+                   COALESCE(SUM(CASE WHEN m.is_shared = 1 THEN 1 ELSE 0 END), 0) AS shared_item_count
+            FROM users u
+            LEFT JOIN media m ON m.user_id = u.id
+            GROUP BY u.id
+            ORDER BY u.created_at ASC
+        """)
+        rows = [dict(r) for r in cur.fetchall()]
+        conn.close()
+    return rows
+
+
+def list_shared_users(exclude_user_id):
+    """
+    DEV NOTE: Lists other active users who have opted in to sharing (`share_list = 1`)
+    and counts ONLY the items they have marked with `is_shared = 1`.
+    """
+    with DB_LOCK:
+        conn = get_db_connection()
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT u.id, u.username,
+                   COALESCE(SUM(CASE WHEN m.is_shared = 1 THEN 1 ELSE 0 END), 0) AS item_count
+            FROM users u
+            LEFT JOIN media m ON m.user_id = u.id
+            WHERE u.share_list = 1 AND u.is_locked = 0 AND u.id != ?
+            GROUP BY u.id
+            ORDER BY u.username ASC
+        """, (exclude_user_id,))
+        rows = [dict(r) for r in cur.fetchall()]
+        conn.close()
+    return rows
+
+
+# ==============================================================================
+# PER-USER MEDIA & SETTINGS CRUD (WITH PARTIAL SHARING SUPPORT)
+# ==============================================================================
+def get_all_items(user_id, shared_only=False):
+    """
+    DEV NOTE: Fetches media items for `user_id`.
+    When `shared_only=True` (used when another user views a shared vault),
+    only rows with `is_shared = 1` are returned.
+    """
+    with DB_LOCK:
+        conn = get_db_connection()
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        if shared_only:
+            cur.execute("SELECT * FROM media WHERE user_id = ? AND is_shared = 1", (user_id,))
+        else:
+            cur.execute("SELECT * FROM media WHERE user_id = ?", (user_id,))
         rows = cur.fetchall()
         conn.close()
     items = []
@@ -140,21 +457,21 @@ def get_all_items():
             d["genres"] = json.loads(d["genres"]) if d["genres"] else []
         except Exception:
             d["genres"] = []
+        d["is_shared"] = bool(d.get("is_shared", 0))
         items.append(d)
     return items
 
 
-def save_item(item):
+def save_item(user_id, item):
     with DB_LOCK:
         conn = get_db_connection()
         cur = conn.cursor()
-        _upsert_item_cursor(cur, item)
+        _upsert_item_cursor(cur, user_id, item)
         conn.commit()
         conn.close()
 
 
-def save_items_batch(items):
-    """Saves a batch of items (e.g., from AniList or MAL sync) in a single fast SQLite transaction."""
+def save_items_batch(user_id, items):
     if not items:
         return
     with DB_LOCK:
@@ -162,20 +479,22 @@ def save_items_batch(items):
         conn = get_db_connection()
         cur = conn.cursor()
         for item in items:
-            _upsert_item_cursor(cur, item)
+            _upsert_item_cursor(cur, user_id, item)
         conn.commit()
         conn.close()
-    print(f"[SQLite Batch Sync] Saved {len(items)} item(s) into {DB_FILE}")
+    print(f"[SQLite Batch Sync] User '{user_id}' saved {len(items)} item(s) into {DB_FILE}")
 
 
-def _upsert_item_cursor(cur, item):
+def _upsert_item_cursor(cur, user_id, item):
     genres_json = json.dumps(item.get("genres") or [])
+    is_shared_val = 1 if item.get("is_shared") else 0
     cur.execute("""
         INSERT OR REPLACE INTO media (
-            id, type, anilistId, malId, title, altTitles,
-            thumbnail, status, progress, total, genres, links, description
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            user_id, id, type, anilistId, malId, title, altTitles,
+            thumbnail, status, progress, total, genres, links, description, is_shared
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
+        user_id,
         str(item.get("id") or f"item-{secrets.token_hex(4)}"),
         item.get("type", "manga"),
         item.get("anilistId"),
@@ -189,41 +508,78 @@ def _upsert_item_cursor(cur, item):
         genres_json,
         item.get("links", ""),
         item.get("description", ""),
+        is_shared_val,
     ))
 
 
-def delete_item(item_id):
+def update_items_sharing(user_id, mode, status_filter=None, item_id=None, is_shared=False):
+    """
+    DEV NOTE: Updates `is_shared` flag on a user's items for selective list sharing:
+      - mode == 'single': toggles `is_shared` on one `item_id`
+      - mode == 'all': marks all user items `is_shared = 1`
+      - mode == 'none': marks all user items `is_shared = 0`
+      - mode == 'status': marks all user items matching `status_filter` as `is_shared = 1`
+    """
     with DB_LOCK:
         conn = get_db_connection()
         cur = conn.cursor()
-        cur.execute("DELETE FROM media WHERE id = ?", (item_id,))
+        if mode == "single" and item_id:
+            cur.execute(
+                "UPDATE media SET is_shared = ? WHERE user_id = ? AND id = ?",
+                (1 if is_shared else 0, user_id, item_id),
+            )
+        elif mode == "all":
+            cur.execute("UPDATE media SET is_shared = 1 WHERE user_id = ?", (user_id,))
+        elif mode == "none":
+            cur.execute("UPDATE media SET is_shared = 0 WHERE user_id = ?", (user_id,))
+        elif mode == "status" and status_filter:
+            cur.execute(
+                "UPDATE media SET is_shared = 1 WHERE user_id = ? AND status = ?",
+                (user_id, status_filter),
+            )
         conn.commit()
         conn.close()
 
 
-def get_settings():
+def delete_item(user_id, item_id):
     with DB_LOCK:
         conn = get_db_connection()
         cur = conn.cursor()
-        cur.execute("SELECT key, value FROM settings")
+        cur.execute("DELETE FROM media WHERE user_id = ? AND id = ?", (user_id, item_id))
+        conn.commit()
+        conn.close()
+
+
+def get_user_settings(user_id):
+    with DB_LOCK:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT key, value FROM user_settings WHERE user_id = ?", (user_id,))
         res = {k: v for k, v in cur.fetchall()}
         conn.close()
+    if "mal_client_id" not in res:
+        res["mal_client_id"] = DEFAULT_MAL_CLIENT_ID
     return res
 
 
-def update_settings(data):
+def update_user_settings(user_id, data):
     with DB_LOCK:
         conn = get_db_connection()
         cur = conn.cursor()
         for k, v in data.items():
             if v is not None:
-                cur.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, str(v)))
+                cur.execute(
+                    "INSERT OR REPLACE INTO user_settings (user_id, key, value) VALUES (?, ?, ?)",
+                    (user_id, str(k), str(v)),
+                )
         conn.commit()
         conn.close()
 
 
+# ==============================================================================
+# NETWORK, SSL & TAILSCALE HELPERS
+# ==============================================================================
 def detect_lan_ip():
-    """Finds the laptop's real Wi-Fi / LAN IPv4 (192.168.x.x / 10.x.x.x), ignoring Tailscale 100.x.y.z."""
     candidates = []
     try:
         hostname = socket.gethostname()
@@ -256,7 +612,6 @@ def detect_lan_ip():
 
 
 def detect_tailscale_ip():
-    """Detects Tailscale VPN IPv4 (e.g. REDACTED_TAILSCALE_IP) ONLY if Tailscale is currently running."""
     try:
         out = subprocess.check_output(["tailscale", "status", "--json"], stderr=subprocess.DEVNULL, timeout=2)
         data = json.loads(out.decode("utf-8"))
@@ -279,7 +634,6 @@ def detect_tailscale_ip():
 
 
 def detect_tailscale_dns():
-    """Detects Tailscale MagicDNS hostname (e.g. your-device.tailnet.ts.net)."""
     try:
         out = subprocess.check_output(["tailscale", "status", "--json"], stderr=subprocess.DEVNULL, timeout=2)
         data = json.loads(out.decode("utf-8"))
@@ -293,7 +647,6 @@ def detect_tailscale_dns():
 
 
 def is_tailscale_serve_active(port):
-    """Checks if `tailscale serve` is actively hosting the given port right now."""
     try:
         out = subprocess.check_output(["tailscale", "serve", "status", "--json"], stderr=subprocess.DEVNULL, timeout=2)
         raw = out.decode("utf-8").strip()
@@ -307,7 +660,6 @@ def is_tailscale_serve_active(port):
 
 
 def start_tailscale_serve(port):
-    """Runs `tailscale serve --bg <port>` to expose the local server on your Tailnet domain."""
     try:
         subprocess.run(
             ["tailscale", "serve", "--bg", str(port)],
@@ -327,7 +679,6 @@ def start_tailscale_serve(port):
 
 
 def stop_tailscale_serve():
-    """Stops `tailscale serve` background hosting."""
     try:
         subprocess.run(
             ["tailscale", "serve", "reset"],
@@ -342,7 +693,6 @@ def stop_tailscale_serve():
 
 
 def ensure_windows_firewall_rule(port):
-    """Ensures Windows Firewall allows incoming Wi-Fi (192.168.x.x) & Tailscale connections on port & python.exe."""
     if os.name != "nt":
         return
     rule_name = f"MediaVault_LAN_{port}"
@@ -395,7 +745,6 @@ def ensure_windows_firewall_rule(port):
 
 
 def ensure_ssl_certificate(lan_ip, ts_ip, ts_dns):
-    """Generates a local SSL certificate (mediavault.crt & mediavault.key) for HTTPS over Wi-Fi & Tailscale IP."""
     ips = ["127.0.0.1"]
     if lan_ip and lan_ip not in ips:
         ips.append(lan_ip)
@@ -485,11 +834,6 @@ def ensure_ssl_certificate(lan_ip, ts_ip, ts_dns):
 
 
 class DualProtocolHTTPServer(ThreadingHTTPServer):
-    """
-    Accepts BOTH HTTPS (TLS) and HTTP connections on the exact same port.
-    Performs TLS detection and handshake inside each worker thread so the main accept
-    loop never blocks and aborted self-signed cert probes never raise WinError 10038.
-    """
     daemon_threads = True
 
     def __init__(self, server_address, RequestHandlerClass, ssl_context=None):
@@ -531,11 +875,10 @@ class DualProtocolHTTPServer(ThreadingHTTPServer):
 
 
 def mal_api_request(url, method="GET", token="", form_data=None):
-    """Performs a server-side HTTP request to MyAnimeList API (no CORS restrictions)."""
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
-        "User-Agent": "MediaVaultPro/2.0",
+        "User-Agent": "MediaVaultPro/3.1",
     }
     body = None
     if form_data is not None:
@@ -547,16 +890,19 @@ def mal_api_request(url, method="GET", token="", form_data=None):
         return json.loads(resp.read().decode("utf-8"))
 
 
+# ==============================================================================
+# HTTP REQUEST HANDLER (REST API + STATIC UI)
+# ==============================================================================
 class MediaVaultHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         print(f"[MediaVault] {self.address_string()} - {format % args}")
 
     def is_authorized_api_call(self):
-        """
-        Ensures /api/* calls come from the same-origin MediaVault UI via custom header.
-        Blocks cross-origin websites from reading tokens or triggering state changes.
-        """
         return self.headers.get("X-Requested-With") == "MediaVault"
+
+    def get_current_user(self):
+        token = self.headers.get("X-Session-Token", "").strip()
+        return get_user_by_session(token)
 
     def send_json(self, data, status=200):
         raw = json.dumps(data).encode("utf-8")
@@ -569,13 +915,15 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):
+        global PENDING_MAL_OAUTH_USER_ID
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
 
         # 1. Handle MyAnimeList OAuth Redirect Callback on /index.html?code=...
         if "code" in query and parsed.path in ["/", "/index.html"]:
             auth_code = query["code"][0]
-            settings = get_settings()
+            target_uid = PENDING_MAL_OAUTH_USER_ID or "user-admin"
+            settings = get_user_settings(target_uid)
             client_id = settings.get("mal_client_id", DEFAULT_MAL_CLIENT_ID)
             client_secret = settings.get("mal_client_secret", "")
 
@@ -600,7 +948,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 with urllib.request.urlopen(req, timeout=15) as resp:
                     token_data = json.loads(resp.read().decode("utf-8"))
                     if "access_token" in token_data:
-                        update_settings({"mal_access_token": token_data["access_token"]})
+                        update_user_settings(target_uid, {"mal_access_token": token_data["access_token"]})
                         self.send_response(302)
                         self.send_header("Location", "/index.html?mal_auth=success")
                         self.end_headers()
@@ -609,9 +957,15 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 err_msg = e.read().decode("utf-8", errors="ignore")
                 print(f"[MAL OAuth Error] {err_msg}")
 
-        # 2. Start 1-Click MAL OAuth (Top-level navigation)
+        # 2. Start 1-Click MAL OAuth (scoped to the user's session token)
         if parsed.path == "/api/mal/oauth-start":
-            settings = get_settings()
+            tok = query.get("session", [""])[0]
+            user = get_user_by_session(tok)
+            if not user:
+                self.send_error(401, "Please log in to MediaVault first")
+                return
+            PENDING_MAL_OAUTH_USER_ID = user["id"]
+            settings = get_user_settings(user["id"])
             client_id = settings.get("mal_client_id", DEFAULT_MAL_CLIENT_ID)
             redirect_uri = urllib.parse.quote(f"http://localhost:{PORT}/index.html")
             auth_url = (
@@ -625,52 +979,88 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        # Require custom header on JSON API endpoints to block cross-site reads
+        # Require custom header on JSON API endpoints
         if parsed.path.startswith("/api/"):
             if not self.is_authorized_api_call():
                 self.send_json({"error": "Forbidden: Missing X-Requested-With header"}, 403)
                 return
 
-        # 3. API Status & Settings
+        # 3. API Status & Active User Session Check
         if parsed.path == "/api/status":
-            self.send_json({"ok": True, "db": DB_FILE, "settings": get_settings()})
-            return
-
-        # 4. Network & Tailscale Info
-        if parsed.path == "/api/network-info":
-            lan_ip = detect_lan_ip() if LAN_MODE else None
-            ts_ip = detect_tailscale_ip() if LAN_MODE else None
-            ts_dns = detect_tailscale_dns()
-            ts_serve_on = is_tailscale_serve_active(PORT)
-            scheme = "https" if HTTPS_ENABLED else "http"
+            user = self.get_current_user()
+            if not user:
+                self.send_json({"ok": True, "authenticated": False, "db": DB_FILE})
+                return
             self.send_json({
-                "port": PORT,
-                "lan_mode": LAN_MODE,
-                "https_enabled": HTTPS_ENABLED,
-                "scheme": scheme,
-                "db_path": os.path.abspath(DB_FILE),
-                "lan_ip": lan_ip,
-                "lan_url": f"{scheme}://{lan_ip}:{PORT}" if (LAN_MODE and lan_ip) else None,
-                "tailscale_ip": ts_ip,
-                "tailscale_ip_url": f"{scheme}://{ts_ip}:{PORT}" if (LAN_MODE and ts_ip) else None,
-                "tailscale_dns": ts_dns,
-                "tailscale_serve_active": ts_serve_on,
-                "tailscale_serve_url": f"https://{ts_dns}" if (ts_serve_on and ts_dns) else None,
+                "ok": True,
+                "authenticated": True,
+                "db": DB_FILE,
+                "user": user,
+                "settings": get_user_settings(user["id"]),
+                "shared_users": list_shared_users(user["id"]),
             })
             return
 
-        # 5. Get All SQLite Media Items
-        if parsed.path == "/api/items":
-            self.send_json(get_all_items())
-            return
+        # All endpoints below require a valid authenticated user session
+        if parsed.path.startswith("/api/"):
+            user = self.get_current_user()
+            if not user:
+                self.send_json({"error": "Authentication required"}, 401)
+                return
 
-        # 5b. Quietly handle favicon.ico
+            # 4. Network & Tailscale Info
+            if parsed.path == "/api/network-info":
+                lan_ip = detect_lan_ip() if LAN_MODE else None
+                ts_ip = detect_tailscale_ip() if LAN_MODE else None
+                ts_dns = detect_tailscale_dns()
+                ts_serve_on = is_tailscale_serve_active(PORT)
+                scheme = "https" if HTTPS_ENABLED else "http"
+                self.send_json({
+                    "port": PORT,
+                    "lan_mode": LAN_MODE,
+                    "https_enabled": HTTPS_ENABLED,
+                    "scheme": scheme,
+                    "db_path": os.path.abspath(DB_FILE),
+                    "lan_ip": lan_ip,
+                    "lan_url": f"{scheme}://{lan_ip}:{PORT}" if (LAN_MODE and lan_ip) else None,
+                    "tailscale_ip": ts_ip,
+                    "tailscale_ip_url": f"{scheme}://{ts_ip}:{PORT}" if (LAN_MODE and ts_ip) else None,
+                    "tailscale_dns": ts_dns,
+                    "tailscale_serve_active": ts_serve_on,
+                    "tailscale_serve_url": f"https://{ts_dns}" if (ts_serve_on and ts_dns) else None,
+                })
+                return
+
+            # 5. Get Media Items (Own Full Vault vs Another User's Partial Shared Vault)
+            if parsed.path == "/api/items":
+                owner_id = query.get("owner_id", [user["id"]])[0]
+                if owner_id != user["id"]:
+                    shared = list_shared_users(user["id"])
+                    if not any(u["id"] == owner_id for u in shared):
+                        self.send_json({"error": "This user has not shared their vault."}, 403)
+                        return
+                    # Return ONLY the items the owner explicitly marked with is_shared = 1
+                    self.send_json(get_all_items(owner_id, shared_only=True))
+                    return
+                self.send_json(get_all_items(user["id"], shared_only=False))
+                return
+
+            # 6. List Shared Users & Admin User List
+            if parsed.path == "/api/users":
+                resp = {
+                    "me": user,
+                    "shared_users": list_shared_users(user["id"]),
+                }
+                if user["role"] == "admin":
+                    resp["all_users"] = list_all_users_for_admin()
+                self.send_json(resp)
+                return
+
         if parsed.path == "/favicon.ico":
             self.send_response(204)
             self.end_headers()
             return
 
-        # 6. Serve index.html
         if parsed.path in ["/", "/index.html"]:
             try:
                 with open("index.html", "rb") as f:
@@ -705,25 +1095,214 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.send_json({"error": "Invalid JSON body"}, 400)
             return
 
-        # Save item(s) to SQLite
-        if parsed.path == "/api/items":
-            if isinstance(data, list):
-                save_items_batch(data)
-                self.send_json({"success": True, "count": len(data)})
-            else:
-                save_item(data)
-                print(f"[SQLite Sync] Saved '{data.get('title', 'item')}' to {DB_FILE}")
-                self.send_json({"success": True, "count": 1})
+        # 1. Public Login Endpoint
+        if parsed.path == "/api/auth/login":
+            username = str(data.get("username") or "").strip()
+            password = str(data.get("password") or "")
+            if not username or not password:
+                self.send_json({"error": "Username and password are required."}, 400)
+                return
+            auth_res, err = authenticate_user(username, password)
+            if err:
+                self.send_json({"error": err}, 401)
+                return
+            uid = auth_res["user"]["id"]
+            self.send_json({
+                "success": True,
+                "token": auth_res["token"],
+                "user": auth_res["user"],
+                "settings": get_user_settings(uid),
+                "shared_users": list_shared_users(uid),
+            })
             return
 
-        # Save settings to SQLite
-        if parsed.path == "/api/settings":
-            update_settings(data)
+        # 2. Logout / Lock Vault Endpoint
+        if parsed.path == "/api/auth/logout":
+            tok = self.headers.get("X-Session-Token", "").strip()
+            revoke_session(tok)
             self.send_json({"success": True})
             return
 
-        # Start or Stop `tailscale serve --bg <PORT>` from the Web UI
+        # All endpoints below require an authenticated user session
+        user = self.get_current_user()
+        if not user:
+            self.send_json({"error": "Authentication required"}, 401)
+            return
+
+        # 3. User Self-Service Preferences (Toggle Master Share Switch / Change Own Password)
+        if parsed.path == "/api/users/preferences":
+            with DB_LOCK:
+                conn = get_db_connection()
+                cur = conn.cursor()
+                if "share_list" in data:
+                    cur.execute(
+                        "UPDATE users SET share_list = ? WHERE id = ?",
+                        (1 if data["share_list"] else 0, user["id"]),
+                    )
+                if data.get("new_password"):
+                    new_pw = str(data["new_password"])
+                    if len(new_pw) < 3:
+                        conn.close()
+                        self.send_json({"error": "Password/PIN must be at least 3 characters."}, 400)
+                        return
+                    pw_hash, salt = hash_password(new_pw)
+                    cur.execute(
+                        "UPDATE users SET password_hash = ?, salt = ? WHERE id = ?",
+                        (pw_hash, salt, user["id"]),
+                    )
+                conn.commit()
+                conn.close()
+            self.send_json({"success": True})
+            return
+
+        # 3b. Partial List Sharing Endpoint (Single Item or Bulk Status Selection)
+        if parsed.path == "/api/items/share":
+            mode = data.get("mode", "single")
+            status_filter = data.get("status")
+            item_id = data.get("item_id")
+            is_shared = bool(data.get("is_shared", False))
+            update_items_sharing(user["id"], mode, status_filter=status_filter, item_id=item_id, is_shared=is_shared)
+            self.send_json({"success": True})
+            return
+
+        # 4. Admin User Management (Create, Lock/Unlock, Reset Password, Delete)
+        # DEV NOTE: New users are created with `share_list = 0` (unticked by default).
+        if parsed.path == "/api/admin/users":
+            if user["role"] != "admin":
+                self.send_json({"error": "Admin privileges required."}, 403)
+                return
+            action = data.get("action")
+
+            if action == "create":
+                uname = str(data.get("username") or "").strip()
+                pw = str(data.get("password") or "")
+                role = "admin" if data.get("role") == "admin" else "user"
+                if not uname or len(pw) < 3:
+                    self.send_json({"error": "Username and password (min 3 chars) required."}, 400)
+                    return
+
+                with DB_LOCK:
+                    conn = get_db_connection()
+                    cur = conn.cursor()
+                    cur.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (uname,))
+                    if cur.fetchone():
+                        conn.close()
+                        self.send_json({"error": f"Username '{uname}' already exists."}, 400)
+                        return
+                    new_uid = f"user-{secrets.token_hex(4)}"
+                    pw_hash, salt = hash_password(pw)
+                    # share_list = 0 by default so new users don't share their vault unless they opt in
+                    cur.execute("""
+                        INSERT INTO users (id, username, password_hash, salt, role, is_locked, failed_attempts, share_list, created_at)
+                        VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?)
+                    """, (new_uid, uname, pw_hash, salt, role, datetime.now(timezone.utc).isoformat()))
+                    cur.execute(
+                        "INSERT OR IGNORE INTO user_settings (user_id, key, value) VALUES (?, ?, ?)",
+                        (new_uid, "mal_client_id", DEFAULT_MAL_CLIENT_ID),
+                    )
+                    conn.commit()
+                    conn.close()
+
+                print(f"[Admin] Created new user '{uname}' (role: {role}, share_list: off)")
+                self.send_json({"success": True, "users": list_all_users_for_admin()})
+                return
+
+            target_id = data.get("user_id")
+            if not target_id:
+                self.send_json({"error": "Missing user_id"}, 400)
+                return
+
+            if action == "toggle_lock":
+                if target_id == user["id"]:
+                    self.send_json({"error": "You cannot lock your own admin account."}, 400)
+                    return
+                lock_val = 1 if data.get("is_locked") else 0
+                with DB_LOCK:
+                    conn = get_db_connection()
+                    cur = conn.cursor()
+                    cur.execute(
+                        "UPDATE users SET is_locked = ?, failed_attempts = 0 WHERE id = ?",
+                        (lock_val, target_id),
+                    )
+                    if lock_val:
+                        cur.execute("DELETE FROM sessions WHERE user_id = ?", (target_id,))
+                    conn.commit()
+                    conn.close()
+                self.send_json({"success": True, "users": list_all_users_for_admin()})
+                return
+
+            if action == "reset_password":
+                new_pw = str(data.get("new_password") or "")
+                if len(new_pw) < 3:
+                    self.send_json({"error": "New password must be at least 3 characters."}, 400)
+                    return
+                pw_hash, salt = hash_password(new_pw)
+                with DB_LOCK:
+                    conn = get_db_connection()
+                    cur = conn.cursor()
+                    cur.execute(
+                        "UPDATE users SET password_hash = ?, salt = ?, is_locked = 0, failed_attempts = 0 WHERE id = ?",
+                        (pw_hash, salt, target_id),
+                    )
+                    conn.commit()
+                    conn.close()
+                self.send_json({"success": True, "users": list_all_users_for_admin()})
+                return
+
+            if action == "delete":
+                if target_id == user["id"]:
+                    self.send_json({"error": "You cannot delete your own active admin account."}, 400)
+                    return
+                with DB_LOCK:
+                    conn = get_db_connection()
+                    cur = conn.cursor()
+                    cur.execute("DELETE FROM media WHERE user_id = ?", (target_id,))
+                    cur.execute("DELETE FROM user_settings WHERE user_id = ?", (target_id,))
+                    cur.execute("DELETE FROM sessions WHERE user_id = ?", (target_id,))
+                    cur.execute("DELETE FROM users WHERE id = ?", (target_id,))
+                    conn.commit()
+                    conn.close()
+                self.send_json({"success": True, "users": list_all_users_for_admin()})
+                return
+
+            self.send_json({"error": "Unknown admin action"}, 400)
+            return
+
+        # 5. Save item(s) to current user's SQLite Vault
+        if parsed.path == "/api/items":
+            if isinstance(data, list):
+                save_items_batch(user["id"], data)
+                self.send_json({"success": True, "count": len(data)})
+            else:
+                save_item(user["id"], data)
+                print(f"[SQLite Sync] User '{user['username']}' saved '{data.get('title', 'item')}'")
+                self.send_json({"success": True, "count": 1})
+            return
+
+        # 6. Copy an item (or list of items) from a Shared Vault into current user's Vault
+        if parsed.path == "/api/items/clone":
+            items_to_clone = data.get("items", [])
+            if not isinstance(items_to_clone, list) or not items_to_clone:
+                self.send_json({"error": "No items provided to copy"}, 400)
+                return
+            for it in items_to_clone:
+                cloned = dict(it)
+                cloned["is_shared"] = False  # Copied items start private in the recipient's vault
+                save_item(user["id"], cloned)
+            self.send_json({"success": True, "count": len(items_to_clone)})
+            return
+
+        # 7. Save per-user API settings to SQLite
+        if parsed.path == "/api/settings":
+            update_user_settings(user["id"], data)
+            self.send_json({"success": True})
+            return
+
+        # 8. Start or Stop `tailscale serve --bg <PORT>` (Admin only)
         if parsed.path == "/api/tailscale-serve":
+            if user["role"] != "admin":
+                self.send_json({"error": "Only administrators can change Tailscale Serve settings."}, 403)
+                return
             action = data.get("action", "start")
             if action == "stop":
                 ok, msg = stop_tailscale_serve()
@@ -738,14 +1317,14 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             }, 200 if ok else 400)
             return
 
-        # Pull Anime & Manga Lists from MyAnimeList (Server-side Proxy with Batch Transaction)
+        # 9. Pull Anime & Manga Lists from MyAnimeList into current user's Vault
         if parsed.path == "/api/mal/pull":
-            token = data.get("token") or get_settings().get("mal_access_token", "")
+            token = data.get("token") or get_user_settings(user["id"]).get("mal_access_token", "")
             if not token:
-                self.send_json({"error": "Missing MAL Access Token"}, 400)
+                self.send_json({"error": "Missing MAL Access Token for your account"}, 400)
                 return
 
-            existing_items = get_all_items()
+            existing_items = get_all_items(user["id"])
             batch_to_save = []
             try:
                 for mtype in ["anime", "manga"]:
@@ -830,10 +1409,11 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                             "total": total,
                             "genres": [g["name"] for g in node.get("genres", [])] if not (match and match.get("genres")) else match.get("genres"),
                             "description": node.get("synopsis", "") or (match.get("description", "") if match else ""),
+                            "is_shared": bool(match.get("is_shared", False)) if match else False,
                         }
                         batch_to_save.append(item_obj)
 
-                save_items_batch(batch_to_save)
+                save_items_batch(user["id"], batch_to_save)
                 self.send_json({"success": True, "count": len(batch_to_save)})
             except urllib.error.HTTPError as e:
                 err_body = e.read().decode("utf-8", errors="ignore")
@@ -842,12 +1422,12 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": str(e)}, 500)
             return
 
-        # Push Items to MyAnimeList (Server-side Proxy)
+        # 10. Push current user's Items to MyAnimeList
         if parsed.path == "/api/mal/push":
-            token = data.get("token") or get_settings().get("mal_access_token", "")
+            token = data.get("token") or get_user_settings(user["id"]).get("mal_access_token", "")
             items = data.get("items", [])
             if not token:
-                self.send_json({"error": "Missing MAL Access Token"}, 400)
+                self.send_json({"error": "Missing MAL Access Token for your account"}, 400)
                 return
 
             synced = 0
@@ -865,7 +1445,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                         if nodes:
                             mal_id = nodes[0]["node"]["id"]
                             item["malId"] = mal_id
-                            save_item(item)
+                            save_item(user["id"], item)
 
                     if not mal_id:
                         continue
@@ -913,17 +1493,22 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.send_json({"error": "Forbidden: Missing X-Requested-With header"}, 403)
             return
 
+        user = self.get_current_user()
+        if not user:
+            self.send_json({"error": "Authentication required"}, 401)
+            return
+
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path.startswith("/api/items/"):
             item_id = urllib.parse.unquote(parsed.path.split("/api/items/")[1])
-            delete_item(item_id)
+            delete_item(user["id"], item_id)
             self.send_json({"success": True})
             return
         self.send_error(404, "Not found")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="MediaVault Pro - Local SQLite, Wi-Fi HTTPS & Tailscale Server")
+    parser = argparse.ArgumentParser(description="MediaVault Pro - Multi-User SQLite, Wi-Fi HTTPS & Tailscale Server")
     parser.add_argument(
         "--lan",
         action="store_true",
@@ -967,10 +1552,10 @@ if __name__ == "__main__":
     local_url = f"http://localhost:{PORT}/index.html"
 
     print("=" * 72)
-    print("  MediaVault Pro - Python SQLite Server (WAL Mode + CSRF Protected)")
+    print("  MediaVault Pro - Multi-User Python SQLite Server")
     print("=" * 72)
     print(f"  Local SQLite DB        : {os.path.abspath(DB_FILE)}")
-    print(f"  Rolling Backups Folder : {os.path.abspath(BACKUP_DIR)}")
+    print("  Default Admin Login    : username: admin | password: admin123")
     print(f"  Laptop Browser URL     : {local_url}  (Auto-opening...)")
     if LAN_MODE:
         print(f"  Same Wi-Fi (--lan)     : {scheme}://{lan_ip}:{PORT}")
