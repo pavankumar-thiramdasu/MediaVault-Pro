@@ -1,11 +1,10 @@
 // ============================================================================
-// MediaVault Pro v5.2 — Dual Notifications & Sequel Reminders (app-notifications.js)
+// MediaVault Pro v5.3 — Dual Notifications, Sequels & Stalled Nudges (app-notifications.js)
 // ============================================================================
 // [DEV NOTE - React Component Mapping]:
 // In React, this module maps to a custom hook `useNotifications()` plus two
-// child components: <SeasonRemindersList /> and <SystemActivityInbox />.
-// Keeping Release Reminders (Season 2 / Airing) separate from Perishable System
-// Notifications prevents sync logs from burying important new season alerts!
+// child components: <SeasonRemindersList /> (handling 'sequel', 'airing', and
+// 'stalled' card variants) and <SystemActivityInbox />.
 // ============================================================================
 
 let appSystemNotifications = [];
@@ -22,7 +21,7 @@ async function fetchAppNotificationsAndReminders() {
             appSystemNotifications = notifData.notifications || [];
         }
 
-        // 2. Fetch Smart Release Calendar & Sequel/Airing Reminders
+        // 2. Fetch Smart Release Calendar, Sequel/Airing Reminders & Stalled Nudges
         const calRes = await apiFetch('/api/calendar', { cache: 'no-store' });
         if (calRes.ok) {
             const calData = await calRes.json();
@@ -118,6 +117,29 @@ async function handleReminderAction(reminderKey, action) {
     } catch (e) {}
 }
 
+// --- QUICK ACTIONS FOR STALLED ITEMS (>60 DAYS INACTIVE) ---
+async function snoozeItemFromReminder(itemId, reminderKey) {
+    const item = mediaItems.find(i => i.id === itemId);
+    if (!item) return;
+    item.is_archived = true;
+    await saveItemToDB(item);
+    if (reminderKey) await handleReminderAction(reminderKey, 'dismissed');
+    await loadItems();
+    renderApp();
+    showToast(`💤 Snoozed "${item.title}" (Moved to Snoozed tab)`, 'info');
+}
+
+async function moveStalledItemToOnHold(itemId, reminderKey) {
+    const item = mediaItems.find(i => i.id === itemId);
+    if (!item) return;
+    item.status = 'On Hold';
+    await saveItemToDB(item);
+    if (reminderKey) await handleReminderAction(reminderKey, 'dismissed');
+    await loadItems();
+    renderApp();
+    showToast(`⏸️ Moved "${item.title}" to On Hold`, 'info');
+}
+
 function openNotificationsModal() {
     const modal = document.getElementById('notifications-modal');
     if (modal) modal.classList.remove('hidden');
@@ -126,13 +148,17 @@ function openNotificationsModal() {
     const systemBox = document.getElementById('modal-system-notifs-list');
     if (!remindersBox || !systemBox) return;
 
-    // 1. Render Smart Release & Season Reminders
+    // 1. Render Smart Release, Sequel & Stalled-Item Reminders
     if (globalReleaseAlerts.length === 0) {
-        remindersBox.innerHTML = `<p class="text-xs text-slate-500 py-3 text-center italic">No upcoming season alerts or airing reminders right now.</p>`;
+        remindersBox.innerHTML = `<p class="text-xs text-slate-500 py-3 text-center italic">No upcoming season alerts, airing reminders, or stalled nudges right now.</p>`;
     } else {
         remindersBox.innerHTML = globalReleaseAlerts.map(n => {
             const isChecked = !!n.isChecked;
             const canAdd = n.canAdd && !n.inList;
+            const isStalled = n.kind === 'stalled';
+            const badgeStyle = n.kind === 'sequel'
+                ? 'bg-purple-600/20 text-purple-300 border border-purple-500/40'
+                : (isStalled ? 'bg-amber-600/20 text-amber-300 border border-amber-500/40' : 'bg-sky-600/20 text-sky-300 border border-sky-500/40');
 
             return `
                 <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
@@ -140,7 +166,7 @@ function openNotificationsModal() {
                         <img src="${escapeHtml(n.thumbnail || 'https://placehold.co/100x150')}" class="w-11 h-16 object-cover rounded border border-slate-800 shrink-0">
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-2 mb-0.5 flex-wrap">
-                                <span class="px-2 py-0.5 text-[9px] font-bold uppercase rounded ${n.kind === 'sequel' ? 'bg-purple-600/20 text-purple-300 border border-purple-500/40' : 'bg-sky-600/20 text-sky-300 border border-sky-500/40'}">${escapeHtml(n.badge)}</span>
+                                <span class="px-2 py-0.5 text-[9px] font-bold uppercase rounded ${badgeStyle}">${escapeHtml(n.badge)}</span>
                                 <span class="text-[10px] text-slate-400 capitalize">${escapeHtml(n.type)}</span>
                             </div>
                             <h4 class="text-xs font-bold text-white truncate">${escapeHtml(n.title)}</h4>
@@ -151,17 +177,25 @@ function openNotificationsModal() {
                             </div>
                         </div>
                     </div>
-                    <div class="flex items-center justify-end gap-1.5 shrink-0">
+                    <div class="flex items-center justify-end gap-1.5 shrink-0 flex-wrap">
+                        ${isStalled ? `
+                            <button onclick="snoozeItemFromReminder('${escapeJsString(n.itemId)}', '${escapeJsString(n.reminderKey)}')" class="px-2.5 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 rounded-lg text-[11px] font-semibold">
+                                💤 Snooze
+                            </button>
+                            <button onclick="moveStalledItemToOnHold('${escapeJsString(n.itemId)}', '${escapeJsString(n.reminderKey)}')" class="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 rounded-lg text-[11px] font-semibold">
+                                ⏸️ On Hold
+                            </button>
+                        ` : ''}
                         ${canAdd ? `
                             <button onclick="importSequelFromNotification(${n.anilistId || 'null'}, ${n.malId || 'null'}, '${escapeJsString(n.title)}', '${escapeJsString(n.type)}', '${escapeJsString(n.reminderKey)}')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shadow">
                                 + Add to List
                             </button>
                         ` : ''}
-                        ${!isChecked ? `
+                        ${!isChecked && !isStalled ? `
                             <button onclick="handleReminderAction('${escapeJsString(n.reminderKey)}', 'checked')" class="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-emerald-400 border border-slate-800 rounded-lg text-[11px] font-semibold" title="Mark Checked (Removes +Add to List button)">
                                 ✓ Checked
                             </button>
-                        ` : `<span class="text-[10px] text-emerald-400 font-bold px-1.5">✓ Checked</span>`}
+                        ` : (!isStalled ? `<span class="text-[10px] text-emerald-400 font-bold px-1.5">✓ Checked</span>` : '')}
                         <button onclick="handleReminderAction('${escapeJsString(n.reminderKey)}', 'dismissed')" class="p-1.5 text-slate-500 hover:text-red-400 rounded-lg hover:bg-slate-900" title="Close / Dismiss reminder">
                             <i data-lucide="x" class="w-4 h-4"></i>
                         </button>

@@ -1,12 +1,11 @@
 // ============================================================================
-// MediaVault Pro v5.2 — Core UI, 6 Categories, Franchise Grouping & Auth (app-core.js)
+// MediaVault Pro v5.3 — Core UI, Seasonal Sort, Undo, Bulk Edit & Health (app-core.js)
 // ============================================================================
 // [DEV NOTE - How This File Maps to React]:
-// 1. HTML Partials (loadHtmlPartials) -> In React, splitting a large HTML file
-//    into smaller files is done with JSX Components (<Sidebar />, <AccountModals />,
-//    <VaultModals />).
-// 2. State Variables (mediaItems, currentType, etc.) -> In React, these become
-//    useState() hooks, and calling their setter automatically updates the DOM.
+// 1. Optimistic UI & Undo: Updating `item.progress` in memory before `apiFetch()`
+//    finishes is called "Optimistic UI" (in React 19, `useOptimistic()`).
+// 2. Derived State (Sorting & Grouping): `getFilteredAndSortedItems()` maps to
+//    React's `useMemo(() => filterAndSort(mediaItems), [mediaItems, filters, sortBy])`.
 // ============================================================================
 
 let isSidebarExpanded = false;
@@ -74,19 +73,34 @@ function applySidebarState() {
     }
 }
 
-const READING_STATUSES = ['Reading', 'Completed', 'On Hold', 'Dropped', 'Plan to Read'];
-const WATCH_STATUSES = ['Watching', 'Completed', 'On Hold', 'Dropped', 'Plan to Watch'];
+const READING_STATUSES = ['Reading', 'Caught Up', 'Completed', 'On Hold', 'Dropped', 'Plan to Read', 'To Review'];
+const WATCH_STATUSES = ['Watching', 'Caught Up', 'Completed', 'On Hold', 'Dropped', 'Plan to Watch', 'To Review'];
 const ALL_LIBRARY_TYPES = ['anime', 'manga', 'novel', 'movie', 'tv', 'kdrama'];
+const PROGRESS_UNIT_LABELS = {
+    episodes: 'eps',
+    chapters: 'ch',
+    volumes: 'vols',
+    pages: 'pgs',
+    minutes: 'mins',
+    percent: '%'
+};
 
 function getStatusesForType(type) {
     return (type === 'manga' || type === 'novel') ? READING_STATUSES : WATCH_STATUSES;
 }
 
+function getShortUnitLabel(item) {
+    const u = (item.progress_unit || '').toLowerCase();
+    if (PROGRESS_UNIT_LABELS[u]) return PROGRESS_UNIT_LABELS[u];
+    return (item.type === 'manga' || item.type === 'novel') ? 'ch' : 'eps';
+}
+
 // Application State
 let currentType = 'anime';
 let currentViewMode = 'grid';
-let currentGroupBy = 'status'; // 'status' | 'franchise' | 'genre' | 'none'
-let currentStatusFilter = 'ALL';
+let currentGroupBy = 'status'; // 'status' | 'season' | 'franchise' | 'genre' | 'none'
+let currentSortBy = 'default'; // 'default' | 'season_desc' | 'season_asc' | 'score_desc' | 'progress_desc' | 'updated_desc' | 'title_asc'
+let currentStatusFilter = 'ALL'; // Also supports '__ARCHIVED__' and '__TRASH__'
 let currentTagFilter = 'ALL';
 let selectedGenres = new Set();
 let genreMatchMode = 'ALL'; // 'ALL' (AND) or 'ANY' (OR)
@@ -99,6 +113,11 @@ let db = null;
 let usePythonSQLite = false;
 let activeDetailItem = null;
 let activeNotifTab = 'all';
+
+// Guest / Presentation Mode & Multi-Select Bulk State
+let isGuestMode = false;
+let isBulkSelectMode = false;
+let selectedBulkIds = new Set();
 
 // Multi-User & OAuth State
 let currentUser = null;
@@ -138,7 +157,7 @@ function isReadOnlyVault() {
     return usePythonSQLite && currentVaultOwner !== 'me' && currentUser && currentVaultOwner !== currentUser.id;
 }
 
-// --- DARK / LIGHT THEME ---
+// --- DARK / LIGHT THEME & GUEST PRESENTATION MODE (👁️) ---
 function initTheme() {
     const savedTheme = localStorage.getItem('mediavault_theme') || 'dark';
     if (savedTheme === 'light') document.documentElement.classList.remove('dark');
@@ -161,6 +180,18 @@ function updateThemeIcon() {
     lucide.createIcons();
 }
 
+function toggleGuestMode() {
+    isGuestMode = !isGuestMode;
+    const btn = document.getElementById('guest-mode-btn');
+    if (btn) {
+        btn.className = isGuestMode
+            ? 'px-2.5 py-2 bg-emerald-600 !text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow'
+            : 'px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5';
+    }
+    renderApp();
+    showToast(isGuestMode ? '👁️ Guest Mode ON (Personal notes & scores hidden)' : '👁️ Guest Mode OFF', 'info');
+}
+
 function escapeHtml(str) {
     if (!str) return '';
     return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
@@ -170,17 +201,49 @@ function escapeJsString(str) {
     return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"');
 }
 
-// --- ALWAYS-VISIBLE TOASTS + LIVE MODAL SYNC STATUS BAR ---
-function showToast(message, type = 'info') {
+function formatNotesWithSpoilers(rawText) {
+    if (!rawText) return '';
+    const safe = escapeHtml(rawText);
+    // Replace ||spoiler|| with click-to-reveal blurred span
+    return safe.replace(/\|\|(.+?)\|\|/g, `<span onclick="event.stopPropagation(); this.classList.toggle('blur-sm')" class="blur-sm bg-slate-800 px-1.5 py-0.5 rounded cursor-pointer select-none transition-all" title="Click to reveal spoiler">$1</span>`);
+}
+
+// --- ALWAYS-VISIBLE TOASTS WITH INTERACTIVE "UNDO" BUTTON ---
+function showToast(message, type = 'info', undoOption = null) {
     const container = document.getElementById('toast-container');
     if (container) {
         const toast = document.createElement('div');
         const bg = type === 'success' ? 'bg-emerald-600 border-emerald-400/50' : (type === 'error' ? 'bg-red-600 border-red-400/50' : 'bg-indigo-600 border-indigo-400/50');
-        toast.className = `px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold !text-white transition-all transform translate-y-2 opacity-0 ${bg}`;
-        toast.innerHTML = escapeHtml(message);
+        toast.className = `px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold !text-white transition-all transform translate-y-2 opacity-0 flex items-center justify-between gap-3 pointer-events-auto ${bg}`;
+
+        const msgSpan = document.createElement('span');
+        msgSpan.innerHTML = escapeHtml(message);
+        toast.appendChild(msgSpan);
+
+        if (undoOption) {
+            const undoBtn = document.createElement('button');
+            undoBtn.className = 'px-2.5 py-1 bg-black/30 hover:bg-black/50 !text-white rounded-lg text-[11px] font-bold uppercase tracking-wider shrink-0 border border-white/25 transition-all';
+            undoBtn.innerText = '↩ Undo';
+            undoBtn.onclick = async () => {
+                toast.remove();
+                if (typeof undoOption === 'function') {
+                    await undoOption();
+                } else if (typeof undoOption === 'string') {
+                    await triggerUndoSnapshot(undoOption);
+                }
+            };
+            toast.appendChild(undoBtn);
+        }
+
         container.appendChild(toast);
         requestAnimationFrame(() => toast.classList.remove('translate-y-2', 'opacity-0'));
-        setTimeout(() => { toast.classList.add('opacity-0', 'translate-y-2'); setTimeout(() => toast.remove(), 300); }, 4000);
+        const duration = undoOption ? 6500 : 4000;
+        setTimeout(() => {
+            if (toast.parentNode) {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }
+        }, duration);
     }
 
     const syncBanner = document.getElementById('sync-modal-live-status');
@@ -195,6 +258,27 @@ function showToast(message, type = 'info') {
             syncBanner.classList.add('bg-indigo-500/15', 'border-indigo-500/30', 'text-indigo-300');
         }
         syncBannerText.innerText = message;
+    }
+}
+
+async function triggerUndoSnapshot(snapshotId = null) {
+    if (!usePythonSQLite || isReadOnlyVault()) return;
+    try {
+        const res = await apiFetch('/api/undo/restore', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ snapshot_id: snapshotId })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            await loadItems();
+            renderApp();
+            showToast(data.message || 'Rolled back change!', 'success');
+        } else {
+            showToast(data.message || 'Nothing to undo', 'error');
+        }
+    } catch (e) {
+        showToast('Failed to restore undo snapshot', 'error');
     }
 }
 
@@ -358,7 +442,6 @@ function updateUserUIHeader() {
         sub.innerText = isAdmin ? `${currentUser.username} (Admin)` : `${currentUser.username}'s Vault`;
     }
 
-    // Hide "Admin" wording on buttons & modal headers for standard users!
     const usersBtnLabel = document.getElementById('sidebar-users-btn-label');
     const usersBtnTooltip = document.getElementById('sidebar-users-btn-tooltip');
     const usersModalHeading = document.getElementById('users-modal-heading');
@@ -429,7 +512,7 @@ function closeCalendarModal() { document.getElementById('calendar-modal').classL
 
 // --- PICK FOR ME / SPIN THE WHEEL ---
 function spinTheWheel() {
-    const eligible = mediaItems.filter(i => i.type === currentType && ['Plan to Watch', 'Plan to Read', 'Watching', 'Reading'].includes(i.status));
+    const eligible = mediaItems.filter(i => i.type === currentType && !i.is_archived && !i.is_trashed && ['Plan to Watch', 'Plan to Read', 'Watching', 'Reading', 'To Review'].includes(i.status));
     if (eligible.length === 0) {
         showToast('No unwatched/unread items found in this category!', 'error');
         return;
@@ -439,16 +522,42 @@ function spinTheWheel() {
     showToast(`🎲 Picked for you: "${pick.title}"!`, 'success');
 }
 
-// --- SELECTIVE LIST SHARING & DEDUPLICATION ---
+// --- CAPTURE INBOX ("TO REVIEW") QUICK ADD ---
+async function quickCaptureToInbox() {
+    if (isReadOnlyVault()) return;
+    const rawTitle = prompt('📥 Quick Capture to Inbox ("To Review"):\nEnter Title to save for later:');
+    if (!rawTitle || !rawTitle.trim()) return;
+    const rawNote = prompt('Optional: Where did this recommendation come from? (e.g. Friend, YouTube, URL, Note):') || '';
+    const item = {
+        id: `inbox-${Date.now()}`,
+        type: currentType,
+        title: rawTitle.trim(),
+        status: 'To Review',
+        progress: 0,
+        total: 0,
+        score: 0,
+        notes: rawNote.trim(),
+        source_credit: rawNote.trim(),
+        is_shared: false
+    };
+    await saveItemToDB(item);
+    await loadItems();
+    renderStatusTabs();
+    renderApp();
+    showToast(`📥 Captured "${item.title}" to your "To Review" Inbox!`, 'success');
+}
+
+// --- SELECTIVE LIST SHARING & LIBRARY CONSISTENCY CHECKER ---
 function updateSharedCounterLabel() {
     const counterEl = document.getElementById('shared-items-counter');
     if (!counterEl) return;
+    const activeList = mediaItems.filter(i => !i.is_trashed);
     if (isReadOnlyVault()) {
-        counterEl.innerText = `${mediaItems.length} shared`;
+        counterEl.innerText = `${activeList.length} shared`;
         return;
     }
-    const sharedCount = mediaItems.filter(i => i.is_shared).length;
-    counterEl.innerText = `${sharedCount} / ${mediaItems.length}`;
+    const sharedCount = activeList.filter(i => i.is_shared).length;
+    counterEl.innerText = `${sharedCount} / ${activeList.length}`;
 }
 
 async function toggleItemShare(id) {
@@ -497,24 +606,91 @@ async function bulkShareItems(mode, statusFilter = null) {
 async function runVaultDeduplication() {
     if (isReadOnlyVault()) return;
     try {
-        const res = await apiFetch('/api/items/deduplicate', {
+        const res = await apiFetch('/api/vault/consistency', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({})
+            body: JSON.stringify({ auto_repair: true })
         });
         const data = await res.json();
         if (res.ok && data.success) {
             await loadItems();
             renderApp();
             await fetchCalendarAndNotifications();
-            showToast(`Deduplicated & repaired Vault! (${data.merged} actions)`, 'success');
+            const msg = `Consistency Check: ${data.merged_duplicates || 0} duplicates merged, ${data.repaired_types || 0} types fixed, ${data.fixed_progress || 0} progress fixed.`;
+            showToast(msg, 'success', data.snapshot_id || null);
         }
     } catch (e) {
-        showToast('Deduplication failed', 'error');
+        showToast('Consistency check failed', 'error');
     }
 }
 
-// --- ACCOUNT, SHARING & ADMIN MODAL ---
+// --- ATOMIC MULTI-SELECT BULK EDIT MODE ---
+function toggleBulkSelectMode() {
+    if (isReadOnlyVault()) return;
+    isBulkSelectMode = !isBulkSelectMode;
+    selectedBulkIds.clear();
+    updateBulkActionBar();
+    renderApp();
+}
+
+function toggleBulkItemSelection(id) {
+    if (selectedBulkIds.has(id)) selectedBulkIds.delete(id);
+    else selectedBulkIds.add(id);
+    updateBulkActionBar();
+    renderApp();
+}
+
+function selectAllFilteredForBulk() {
+    getFilteredAndSortedItems().forEach(i => selectedBulkIds.add(i.id));
+    updateBulkActionBar();
+    renderApp();
+}
+
+function updateBulkActionBar() {
+    const bar = document.getElementById('bulk-action-bar');
+    const cnt = document.getElementById('bulk-selected-count');
+    const toggleBtn = document.getElementById('bulk-mode-toggle-btn');
+    if (toggleBtn) {
+        toggleBtn.className = isBulkSelectMode
+            ? 'px-2.5 py-2 bg-amber-600 !text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow'
+            : 'px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5';
+    }
+    if (!bar) return;
+    if (isBulkSelectMode) {
+        bar.classList.remove('hidden');
+        if (cnt) cnt.innerText = `${selectedBulkIds.size} selected`;
+    } else {
+        bar.classList.add('hidden');
+    }
+}
+
+async function executeBulkAction(updatesObj, label = 'Bulk update') {
+    if (selectedBulkIds.size === 0) {
+        showToast('Select at least 1 card first!', 'error');
+        return;
+    }
+    const ids = Array.from(selectedBulkIds);
+    try {
+        const res = await apiFetch('/api/items/bulk', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ item_ids: ids, updates: updatesObj })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            selectedBulkIds.clear();
+            isBulkSelectMode = false;
+            updateBulkActionBar();
+            await loadItems();
+            renderApp();
+            showToast(`${label} applied to ${data.updated_count} item(s)!`, 'success', data.snapshot_id || null);
+        }
+    } catch (e) {
+        showToast('Bulk update failed', 'error');
+    }
+}
+
+// --- ACCOUNT, SHARING, VERIFIED BACKUPS & ADMIN MODAL ---
 async function openUsersModal() {
     if (!usePythonSQLite) {
         showToast('Run python app.py to use Multi-User & List Sharing!', 'error');
@@ -538,6 +714,42 @@ async function clearAdminErrorLogs() {
     if (res.ok) {
         await refreshUsersModalData();
         showToast('Cleared redacted error logs!', 'success');
+    }
+}
+
+async function restoreAdminBackupSnapshot(filename) {
+    if (!confirm(`Restore database snapshot "${filename}"?\n(A pre-restore safety backup of your current vault will be saved automatically first.)`)) return;
+    const res = await apiFetch('/api/admin/restore-backup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+        await loadItems();
+        renderApp();
+        await refreshUsersModalData();
+        showToast(data.message, 'success');
+    } else {
+        showToast(data.message || 'Restore failed', 'error');
+    }
+}
+
+async function downloadAdminBackupSnapshot(filename) {
+    try {
+        const res = await apiFetch(`/api/admin/download-backup?file=${encodeURIComponent(filename)}`);
+        if (!res.ok) {
+            showToast('Failed to download backup file', 'error');
+            return;
+        }
+        const blob = await res.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = filename;
+        a.click();
+        showToast(`Downloaded ${filename}`, 'success');
+    } catch (e) {
+        showToast('Download error', 'error');
     }
 }
 
@@ -580,6 +792,7 @@ async function refreshUsersModalData() {
         const adminList = document.getElementById('admin-users-list');
         const secLogsBox = document.getElementById('admin-security-logs-list');
         const errLogsBox = document.getElementById('admin-error-logs-list');
+        const backupsBox = document.getElementById('admin-verified-backups-list');
 
         if (isAdmin && data.all_users) {
             adminSec.classList.remove('hidden');
@@ -609,6 +822,22 @@ async function refreshUsersModalData() {
                     </div>
                 `;
             }).join('');
+
+            if (backupsBox && data.verified_backups) {
+                backupsBox.innerHTML = data.verified_backups.slice(0, 8).map(b => `
+                    <div class="bg-slate-900 px-3 py-2 rounded-lg border border-slate-800 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <span class="font-mono font-bold text-slate-200">${escapeHtml(b.filename)}</span>
+                            <span class="ml-2 px-1.5 py-0.2 rounded text-[9px] font-bold ${b.verified ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400'}">${b.verified ? '✓ PRAGMA OK' : 'INVALID'}</span>
+                            <span class="text-slate-500 text-[10px] ml-2">${b.size_kb} KB • ${escapeHtml(b.created_at)}</span>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <button onclick="downloadAdminBackupSnapshot('${escapeJsString(b.filename)}')" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Download .db</button>
+                            ${b.verified ? `<button onclick="restoreAdminBackupSnapshot('${escapeJsString(b.filename)}')" class="px-2 py-1 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded text-[10px] font-semibold">Restore</button>` : ''}
+                        </div>
+                    </div>
+                `).join('') || '<p class="text-xs text-slate-500">No backup snapshots yet.</p>';
+            }
 
             if (secLogsBox && data.security?.logs) {
                 secLogsBox.innerHTML = data.security.logs.slice(0, 10).map(l => `
@@ -793,7 +1022,7 @@ async function checkPythonBackend() {
         if (res.ok) {
             const data = await res.json();
             usePythonSQLite = true;
-            if (badge) badge.innerText = 'SQLite v5.2';
+            if (badge) badge.innerText = 'SQLite v5.3';
             if (!data.authenticated) {
                 showLockOverlay();
                 return true;
@@ -821,7 +1050,7 @@ async function getAllItemsFromDB() {
     if (usePythonSQLite) {
         if (!currentUser) return [];
         const ownerParam = currentVaultOwner === 'me' ? currentUser.id : currentVaultOwner;
-        const res = await apiFetch(`/api/items?owner_id=${encodeURIComponent(ownerParam)}`, { cache: 'no-store' });
+        const res = await apiFetch(`/api/items?owner_id=${encodeURIComponent(ownerParam)}&include_archived=true&include_trashed=true`, { cache: 'no-store' });
         if (res.status === 401) { showLockOverlay(); return []; }
         return res.ok ? (await res.json() || []) : [];
     }
@@ -869,16 +1098,20 @@ async function saveItemsBatchToDB(itemsList) {
     });
 }
 
-async function deleteItemFromDB(id) {
-    if (isReadOnlyVault()) return;
+async function deleteItemFromDB(id, permanent = false) {
+    if (isReadOnlyVault()) return null;
     if (usePythonSQLite) {
-        await apiFetch(`/api/items/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        return;
+        const res = await apiFetch(`/api/items/${encodeURIComponent(id)}?permanent=${permanent ? 'true' : 'false'}`, { method: 'DELETE' });
+        if (res.ok) {
+            const d = await res.json();
+            return d.snapshot_id || null;
+        }
+        return null;
     }
     return new Promise((resolve) => {
-        if (!db) return resolve();
+        if (!db) return resolve(null);
         const req = db.transaction('media', 'readwrite').objectStore('media').delete(id);
-        req.onsuccess = () => resolve();
+        req.onsuccess = () => resolve(null);
     });
 }
 
@@ -894,12 +1127,9 @@ async function syncToSQLite() {
     await loadItems();
     renderApp();
     showToast(`Synced ${mediaItems.length} items to SQLite DB!`, 'success');
-    if (typeof pushPersistentNotification === 'function') {
-        pushPersistentNotification('Vault Saved to SQLite', `Backed up ${mediaItems.length} items to local SQLite database.`, 'DB');
-    }
 }
 
-// --- 6-CATEGORY LIBRARY SWITCHER, SMART TAGS (UP NEXT + SUPERHERO) & GENRES ---
+// --- 6-CATEGORY LIBRARY SWITCHER, STATUS TABS (WITH INBOX/SNOOZE/TRASH) & FILTERS ---
 function switchType(type) {
     currentType = type;
     currentStatusFilter = 'ALL';
@@ -933,23 +1163,39 @@ function switchType(type) {
 function renderStatusTabs() {
     const container = document.getElementById('status-tabs-container');
     if (!container) return;
+    const typeItems = mediaItems.filter(i => i.type === currentType);
+    const archivedCnt = typeItems.filter(i => i.is_archived && !i.is_trashed).length;
+    const trashedCnt = typeItems.filter(i => i.is_trashed).length;
+    const inboxCnt = typeItems.filter(i => !i.is_archived && !i.is_trashed && i.status === 'To Review').length;
+
     const statuses = ['ALL', ...getStatusesForType(currentType)];
-    container.innerHTML = statuses.map(s => {
+    let html = statuses.map(s => {
         const isActive = currentStatusFilter === s;
         const activeClass = isActive
             ? 'bg-indigo-600 !text-white font-bold shadow'
             : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800';
-        return `<button onclick="setStatusFilter('${s}')" class="px-3.5 py-1.5 rounded-xl text-xs whitespace-nowrap ${activeClass}">${s === 'ALL' ? 'All' : s}</button>`;
+        const label = s === 'ALL' ? 'All Active' : (s === 'To Review' ? `📥 Inbox (${inboxCnt})` : s);
+        return `<button onclick="setStatusFilter('${s}')" class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap ${activeClass}">${label}</button>`;
     }).join('');
+
+    if (archivedCnt > 0 || currentStatusFilter === '__ARCHIVED__') {
+        const isArch = currentStatusFilter === '__ARCHIVED__';
+        html += `<button onclick="setStatusFilter('__ARCHIVED__')" class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap ${isArch ? 'bg-amber-600 !text-white font-bold shadow' : 'bg-slate-900 text-amber-400/80 border border-slate-800 hover:text-amber-300'}">💤 Snoozed (${archivedCnt})</button>`;
+    }
+    if (trashedCnt > 0 || currentStatusFilter === '__TRASH__') {
+        const isTr = currentStatusFilter === '__TRASH__';
+        html += `<button onclick="setStatusFilter('__TRASH__')" class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap ${isTr ? 'bg-rose-600 !text-white font-bold shadow' : 'bg-slate-900 text-rose-400/80 border border-slate-800 hover:text-rose-300'}">🗑️ Trash (${trashedCnt})</button>`;
+    }
+    container.innerHTML = html;
 }
 
 function isItemUpNextOrBehind(item) {
     const prog = int(item.progress || 0);
     const tot = int(item.total || 0);
     const nextEp = int(item.next_airing_ep || 0);
-    if (!['Watching', 'Reading'].includes(item.status)) return false;
+    if (!['Watching', 'Reading', 'Caught Up'].includes(item.status)) return false;
     if (nextEp > 1 && prog < (nextEp - 1)) return true;
-    if (tot > 0 && prog > 0 && prog < tot) return true;
+    if (tot > 0 && prog > 0 && prog < tot && item.status !== 'Caught Up') return true;
     return false;
 }
 
@@ -961,9 +1207,9 @@ function isItemSuperhero(item) {
 function renderTagFilterPills() {
     const container = document.getElementById('tag-filters-container');
     if (!container) return;
-    const baseTags = ['ALL', '▶️ Up Next', '🔥 Airing', '⏳ Almost Done', '🦸 Superhero', '🍿 Binge', '⭐ Favorite'];
+    const baseTags = ['ALL', '▶️ Up Next', '🔥 Airing', '⏳ Almost Done', '🔒 Sync-Locked', '🦸 Superhero', '🍿 Binge', '⭐ Favorite'];
     const extraTags = new Set();
-    mediaItems.filter(i => i.type === currentType).forEach(i => {
+    mediaItems.filter(i => i.type === currentType && !i.is_trashed).forEach(i => {
         (i.custom_tags || []).forEach(t => {
             if (t && !['Binge', 'Favorite', 'Superhero'].includes(t)) extraTags.add(`🏷️ ${t}`);
         });
@@ -997,7 +1243,7 @@ function renderGenreFilterBar() {
     if (!container) return;
 
     const genreCounts = {};
-    mediaItems.filter(i => i.type === currentType).forEach(item => {
+    mediaItems.filter(i => i.type === currentType && !i.is_trashed && !i.is_archived).forEach(item => {
         getItemGenresAndThemes(item).forEach(g => {
             genreCounts[g] = (genreCounts[g] || 0) + 1;
         });
@@ -1015,9 +1261,7 @@ function renderGenreFilterBar() {
             summaryEl.className = 'text-[11px] text-emerald-400 font-bold';
         }
     }
-    if (clearBtn) {
-        clearBtn.classList.toggle('hidden', selectedGenres.size === 0);
-    }
+    if (clearBtn) clearBtn.classList.toggle('hidden', selectedGenres.size === 0);
     if (modeBtn) {
         modeBtn.innerText = genreMatchMode === 'ALL' ? 'Mode: Match ALL (AND)' : 'Mode: Match ANY (OR)';
         modeBtn.className = genreMatchMode === 'ALL'
@@ -1067,29 +1311,57 @@ function toggleGenreMatchMode() {
 
 function setStatusFilter(s) { currentStatusFilter = s; renderStatusTabs(); renderApp(); }
 function setTagFilter(t) { currentTagFilter = t; renderTagFilterPills(); renderApp(); }
+function changeGroupBy(val) { currentGroupBy = val; renderApp(); }
+function changeSortBy(val) { currentSortBy = val; renderApp(); }
+function setViewMode(mode) { currentViewMode = mode; renderApp(); }
 
 function handleSearch(val) {
     clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => { searchQuery = val.trim().toLowerCase(); renderApp(); }, 150);
 }
-function changeGroupBy(val) { currentGroupBy = val; renderApp(); }
-function setViewMode(mode) { currentViewMode = mode; renderApp(); }
 
 function updateCounts() {
     ALL_LIBRARY_TYPES.forEach(t => {
         const el = document.getElementById(`badge-${t}-count`);
-        if (el) el.innerText = mediaItems.filter(i => i.type === t).length;
+        if (el) el.innerText = mediaItems.filter(i => i.type === t && !i.is_trashed && !i.is_archived).length;
     });
+    renderStatusTabs();
     renderGenreFilterBar();
     renderTagFilterPills();
 }
 
 function int(v) { return parseInt(v) || 0; }
 
-function getFilteredItems() {
-    return mediaItems.filter(i => {
+// --- SEASONAL SORT WEIGHT HELPER (WINTER -> SPRING -> SUMMER -> FALL) ---
+function getSeasonSortScore(item) {
+    const yr = int(item.season_year || 0);
+    if (!yr) return 0;
+    const sMap = { WINTER: 1, SPRING: 2, SUMMER: 3, FALL: 4 };
+    const sWeight = sMap[(item.release_season || '').toUpperCase()] || 0;
+    return (yr * 10) + sWeight;
+}
+
+function formatSeasonBadge(item) {
+    const yr = int(item.season_year || 0);
+    const s = (item.release_season || '').toUpperCase();
+    if (s && yr) return `${s[0] + s.slice(1).toLowerCase()} ${yr}`;
+    if (yr) return `${yr}`;
+    return '';
+}
+
+function getFilteredAndSortedItems() {
+    const filtered = mediaItems.filter(i => {
         if (i.type !== currentType) return false;
-        if (currentStatusFilter !== 'ALL' && i.status !== currentStatusFilter) return false;
+
+        // Handle Trash and Snoozed/Archived isolation
+        if (currentStatusFilter === '__TRASH__') {
+            if (!i.is_trashed) return false;
+        } else if (currentStatusFilter === '__ARCHIVED__') {
+            if (i.is_trashed || !i.is_archived) return false;
+        } else {
+            if (i.is_trashed || i.is_archived) return false;
+            if (currentStatusFilter !== 'ALL' && i.status !== currentStatusFilter) return false;
+        }
 
         if (currentTagFilter !== 'ALL') {
             const tags = i.custom_tags || [];
@@ -1098,6 +1370,7 @@ function getFilteredItems() {
             if (currentTagFilter === '▶️ Up Next' && !isItemUpNextOrBehind(i)) return false;
             else if (currentTagFilter === '🔥 Airing' && i.release_status !== 'RELEASING') return false;
             else if (currentTagFilter === '⏳ Almost Done' && !(tot > 0 && prog >= tot - 2 && prog < tot)) return false;
+            else if (currentTagFilter === '🔒 Sync-Locked' && !(i.sync_locked || i.local_only)) return false;
             else if (currentTagFilter === '🦸 Superhero' && !isItemSuperhero(i)) return false;
             else if (currentTagFilter === '🍿 Binge' && !tags.includes('Binge')) return false;
             else if (currentTagFilter === '⭐ Favorite' && !tags.includes('Favorite')) return false;
@@ -1121,14 +1394,36 @@ function getFilteredItems() {
             const matchTitle = i.title?.toLowerCase().includes(searchQuery);
             const matchAlt = i.altTitles?.toLowerCase().includes(searchQuery);
             const matchNotes = i.notes?.toLowerCase().includes(searchQuery);
+            const matchAdapt = i.adaptation_note?.toLowerCase().includes(searchQuery);
             const matchGenre = getItemGenresAndThemes(i).some(g => g.toLowerCase().includes(searchQuery));
-            if (!matchTitle && !matchAlt && !matchNotes && !matchGenre) return false;
+            if (!matchTitle && !matchAlt && !matchNotes && !matchAdapt && !matchGenre) return false;
         }
         return true;
     });
+
+    // Apply Sort Dropdown
+    if (currentSortBy === 'season_desc') {
+        filtered.sort((a, b) => getSeasonSortScore(b) - getSeasonSortScore(a) || (a.title || '').localeCompare(b.title || ''));
+    } else if (currentSortBy === 'season_asc') {
+        filtered.sort((a, b) => (getSeasonSortScore(a) || 999999) - (getSeasonSortScore(b) || 999999) || (a.title || '').localeCompare(b.title || ''));
+    } else if (currentSortBy === 'score_desc') {
+        filtered.sort((a, b) => int(b.score) - int(a.score) || (a.title || '').localeCompare(b.title || ''));
+    } else if (currentSortBy === 'progress_desc') {
+        filtered.sort((a, b) => int(b.progress) - int(a.progress));
+    } else if (currentSortBy === 'updated_desc') {
+        filtered.sort((a, b) => String(b.last_consumed_at || b.updated_at || '').localeCompare(String(a.last_consumed_at || a.updated_at || '')));
+    } else if (currentSortBy === 'title_asc') {
+        filtered.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+    }
+
+    return filtered;
 }
 
-// --- FRANCHISE / SERIES GROUPING HELPER ---
+// Keep alias for compatibility
+function getFilteredItems() {
+    return getFilteredAndSortedItems();
+}
+
 function extractFranchiseName(title) {
     if (!title) return 'Other';
     let base = String(title)
@@ -1142,19 +1437,33 @@ function extractFranchiseName(title) {
 function renderApp() {
     const container = document.getElementById('content-container');
     if (!container) return;
-    const items = getFilteredItems();
+    const items = getFilteredAndSortedItems();
     if (items.length === 0) {
         container.innerHTML = `<div class="text-center py-20 text-slate-500">No items found matching your current filters.</div>`;
         return;
     }
     container.innerHTML = '';
-    if (currentGroupBy === 'none') {
+
+    if (currentStatusFilter === '__TRASH__') {
+        renderGroupBlock(container, '🗑️ Soft-Deleted Trash (Recoverable)', items);
+    } else if (currentStatusFilter === '__ARCHIVED__') {
+        renderGroupBlock(container, '💤 Snoozed / Archived Titles', items);
+    } else if (currentGroupBy === 'none') {
         renderGroupBlock(container, 'All', items);
     } else if (currentGroupBy === 'status') {
         getStatusesForType(currentType).forEach(st => {
             const grp = items.filter(i => i.status === st);
             if (grp.length > 0) renderGroupBlock(container, st, grp);
         });
+    } else if (currentGroupBy === 'season') {
+        const sGroups = new Map();
+        const sortedBySeason = [...items].sort((a, b) => getSeasonSortScore(b) - getSeasonSortScore(a));
+        sortedBySeason.forEach(i => {
+            const lbl = formatSeasonBadge(i) || 'Unknown Season / TBA';
+            if (!sGroups.has(lbl)) sGroups.set(lbl, []);
+            sGroups.get(lbl).push(i);
+        });
+        sGroups.forEach((grp, lbl) => renderGroupBlock(container, `🗓️ ${lbl}`, grp));
     } else if (currentGroupBy === 'franchise') {
         const fMap = {};
         items.forEach(i => {
@@ -1163,7 +1472,7 @@ function renderApp() {
             fMap[fName].push(i);
         });
         Object.keys(fMap).sort((a, b) => a.localeCompare(b)).forEach(fName => {
-            const sortedGroup = fMap[fName].sort((a, b) => (int(a.season_year) || 9999) - (int(b.season_year) || 9999));
+            const sortedGroup = fMap[fName].sort((a, b) => (getSeasonSortScore(a) || 999999) - (getSeasonSortScore(b) || 999999));
             renderGroupBlock(container, fName, sortedGroup);
         });
     } else if (currentGroupBy === 'genre') {
@@ -1197,24 +1506,43 @@ function createGridCard(item) {
     const safeThumb = escapeHtml(item.thumbnail || 'https://placehold.co/300x450/1e293b/94a3b8?text=No+Cover');
     const readOnly = isReadOnlyVault();
     const isShared = !!item.is_shared;
+    const isLocked = !!(item.sync_locked || item.local_only);
     const prog = int(item.progress);
     const tot = int(item.total);
     const score = int(item.score);
-    const pct = tot > 0 ? Math.min(100, Math.round((prog / tot) * 100)) : 0;
+    const unitShort = getShortUnitLabel(item);
+    const seasonLbl = formatSeasonBadge(item);
+    const pct = item.progress_unit === 'percent' ? Math.min(100, prog) : (tot > 0 ? Math.min(100, Math.round((prog / tot) * 100)) : 0);
+    const isBulkChecked = selectedBulkIds.has(item.id);
 
-    card.className = 'group bg-slate-900 border border-slate-800 hover:border-indigo-500 rounded-xl sm:rounded-2xl overflow-hidden shadow flex flex-col cursor-pointer transition-all relative';
-    card.onclick = (e) => { if (!e.target.closest('.no-click')) openDetailModal(item.id); };
+    card.className = `group bg-slate-900 border ${isBulkChecked ? 'border-amber-400 ring-2 ring-amber-400/40' : 'border-slate-800 hover:border-indigo-500'} rounded-xl sm:rounded-2xl overflow-hidden shadow flex flex-col cursor-pointer transition-all relative`;
+    card.onclick = (e) => {
+        if (isBulkSelectMode) {
+            toggleBulkItemSelection(item.id);
+            return;
+        }
+        if (!e.target.closest('.no-click')) openDetailModal(item.id);
+    };
+
     card.innerHTML = `
         <div class="relative aspect-[2/3] w-full bg-slate-950 overflow-hidden">
             <img src="${safeThumb}" loading="lazy" class="w-full h-full object-cover group-hover:scale-105 transition-transform" onerror="this.src='https://placehold.co/300x450/1e293b/94a3b8?text=No+Cover'">
             <span class="absolute top-1 right-1 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-bold uppercase rounded bg-slate-950/85 text-slate-200 border border-slate-800">${escapeHtml(item.status)}</span>
-            ${score > 0 ? `<span class="absolute bottom-2 right-1 px-1.5 py-0.5 text-[9px] font-bold rounded bg-amber-500/90 !text-slate-950 shadow">★ ${score}</span>` : ''}
-            ${!readOnly ? `
-                <button onclick="toggleItemShare('${safeIdJs}')" title="${isShared ? 'Shared' : 'Private'}"
-                        class="no-click absolute top-1 left-1 p-1 rounded-md border ${isShared ? 'bg-purple-600/90 !text-white border-purple-400' : 'bg-slate-950/80 text-slate-400 border-slate-800 hover:text-white'}">
-                    <i data-lucide="share-2" class="w-3 h-3"></i>
-                </button>
-            ` : ''}
+            ${seasonLbl ? `<span class="absolute bottom-2 left-1 px-1.5 py-0.5 text-[8px] font-semibold rounded bg-slate-950/85 text-indigo-300 border border-slate-800">${escapeHtml(seasonLbl)}</span>` : ''}
+            ${(!isGuestMode && score > 0) ? `<span class="absolute bottom-2 right-1 px-1.5 py-0.5 text-[9px] font-bold rounded bg-amber-500/90 !text-slate-950 shadow">★ ${score}</span>` : ''}
+            ${isBulkSelectMode ? `
+                <div class="absolute top-1 left-1 w-5 h-5 rounded bg-slate-950/90 border ${isBulkChecked ? 'border-amber-400 bg-amber-500 !text-slate-950' : 'border-slate-600'} flex items-center justify-center text-xs font-bold">
+                    ${isBulkChecked ? '✓' : ''}
+                </div>
+            ` : (!readOnly ? `
+                <div class="no-click absolute top-1 left-1 flex items-center gap-1">
+                    <button onclick="toggleItemShare('${safeIdJs}')" title="${isShared ? 'Shared' : 'Private'}"
+                            class="p-1 rounded-md border ${isShared ? 'bg-purple-600/90 !text-white border-purple-400' : 'bg-slate-950/80 text-slate-400 border-slate-800 hover:text-white'}">
+                        <i data-lucide="share-2" class="w-3 h-3"></i>
+                    </button>
+                    ${isLocked ? `<span class="p-1 rounded-md bg-amber-500/90 !text-slate-950 text-[9px] font-bold" title="Sync-Locked / Local-Only">🔒</span>` : ''}
+                </div>
+            ` : '')}
             <div class="absolute bottom-0 left-0 right-0 h-1 bg-slate-950/90">
                 <div class="h-full bg-indigo-500 transition-all" style="width: ${pct}%"></div>
             </div>
@@ -1222,11 +1550,14 @@ function createGridCard(item) {
         <div class="p-1.5 sm:p-2.5 flex-1 flex flex-col justify-between space-y-1">
             <div>
                 <h3 class="font-bold text-[10px] sm:text-sm text-slate-100 line-clamp-1">${escapeHtml(item.title)}</h3>
-                ${item.notes ? `<p class="text-[9px] text-amber-400/90 line-clamp-1">📝 ${escapeHtml(item.notes)}</p>` : (item.altTitles ? `<p class="text-[8px] sm:text-xs text-slate-400 font-mono line-clamp-1">${escapeHtml(item.altTitles)}</p>` : '')}
+                ${(!isGuestMode && item.notes) ? `<p class="text-[9px] text-amber-400/90 line-clamp-1">📝 ${formatNotesWithSpoilers(item.notes)}</p>` : (item.altTitles ? `<p class="text-[8px] sm:text-xs text-slate-400 font-mono line-clamp-1">${escapeHtml(item.altTitles)}</p>` : '')}
             </div>
             <div class="flex items-center justify-between no-click pt-1 border-t border-slate-800">
-                ${readOnly ? `
-                    <span class="text-[9px] sm:text-xs font-bold text-indigo-400">${prog}/${tot || '?'}</span>
+                ${item.is_trashed ? `
+                    <button onclick="restoreItemFromTrash('${safeIdJs}')" class="px-2 py-0.5 bg-emerald-600 !text-white rounded text-[9px] font-semibold">Restore</button>
+                    <button onclick="permanentlyDeleteItem('${safeIdJs}')" class="px-2 py-0.5 bg-red-600 !text-white rounded text-[9px] font-semibold">Delete Forever</button>
+                ` : (readOnly ? `
+                    <span class="text-[9px] sm:text-xs font-bold text-indigo-400">${prog}/${tot || '?'} ${unitShort}</span>
                     <button onclick="copyByIdToMyVault('${safeIdJs}')" class="px-1.5 py-0.5 bg-purple-600 !text-white rounded text-[9px] font-semibold">+ Copy</button>
                 ` : `
                     <div class="flex items-center space-x-1 bg-slate-950 p-0.5 rounded border border-slate-800">
@@ -1234,7 +1565,8 @@ function createGridCard(item) {
                         <span data-progress-id="${safeIdAttr}" class="text-[9px] sm:text-xs font-bold text-indigo-400 px-0.5">${prog}/${tot || '?'}</span>
                         <button onclick="adjustProgress('${safeIdJs}', 1)" class="p-0.5 bg-indigo-600 !text-white rounded"><i data-lucide="plus" class="w-2.5 h-2.5"></i></button>
                     </div>
-                `}
+                    <span class="text-[8px] text-slate-500 hidden sm:inline">${escapeHtml(unitShort)}</span>
+                `)}
             </div>
         </div>
     `;
@@ -1249,18 +1581,27 @@ function createListItem(item) {
     const readOnly = isReadOnlyVault();
     const isShared = !!item.is_shared;
     const score = int(item.score);
+    const seasonLbl = formatSeasonBadge(item);
+    const unitShort = getShortUnitLabel(item);
 
     row.className = 'group bg-slate-900 border border-slate-800 hover:border-indigo-500 rounded-xl p-3 flex items-center justify-between gap-4 cursor-pointer';
-    row.onclick = (e) => { if (!e.target.closest('.no-click')) openDetailModal(item.id); };
+    row.onclick = (e) => {
+        if (isBulkSelectMode) {
+            toggleBulkItemSelection(item.id);
+            return;
+        }
+        if (!e.target.closest('.no-click')) openDetailModal(item.id);
+    };
     row.innerHTML = `
         <div class="flex items-center space-x-3 flex-1 min-w-0">
             <img src="${safeThumb}" loading="lazy" class="w-12 h-16 object-cover rounded border border-slate-800 shrink-0">
             <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-2 flex-wrap">
                     <h3 class="font-bold text-sm text-slate-200 truncate">${escapeHtml(item.title)}</h3>
-                    ${score > 0 ? `<span class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">★ ${score}</span>` : ''}
+                    ${seasonLbl ? `<span class="px-1.5 py-0.5 text-[10px] bg-slate-950 text-indigo-300 border border-slate-800 rounded">${escapeHtml(seasonLbl)}</span>` : ''}
+                    ${(!isGuestMode && score > 0) ? `<span class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">★ ${score}</span>` : ''}
                 </div>
-                <p class="text-xs text-slate-400 font-mono truncate">${escapeHtml(item.notes ? `📝 ${item.notes}` : (item.altTitles || ''))}</p>
+                <p class="text-xs text-slate-400 font-mono truncate">${(!isGuestMode && item.notes) ? `📝 ${formatNotesWithSpoilers(item.notes)}` : escapeHtml(item.altTitles || '')}</p>
             </div>
         </div>
         <div class="flex items-center space-x-2 no-click">
@@ -1272,7 +1613,7 @@ function createListItem(item) {
             <span class="text-xs px-2 py-1 rounded bg-slate-950 text-slate-300 border border-slate-800">${escapeHtml(item.status)}</span>
             <div class="flex items-center space-x-1 bg-slate-950 p-1 rounded border border-slate-800">
                 <button onclick="adjustProgress('${safeIdJs}', -1)" class="p-1 text-slate-300"><i data-lucide="minus" class="w-3 h-3"></i></button>
-                <span data-progress-id="${safeIdAttr}" class="text-xs font-bold text-indigo-400 px-2">${item.progress || 0}/${item.total || '?'}</span>
+                <span data-progress-id="${safeIdAttr}" class="text-xs font-bold text-indigo-400 px-2">${item.progress || 0}/${item.total || '?'} ${unitShort}</span>
                 <button onclick="adjustProgress('${safeIdJs}', 1)" class="p-1 bg-indigo-600 !text-white rounded"><i data-lucide="plus" class="w-3 h-3"></i></button>
             </div>
         </div>
@@ -1280,11 +1621,17 @@ function createListItem(item) {
     return row;
 }
 
+// --- OPTIMISTIC PROGRESS UPDATE WITH INSTANT UNDO TOAST ---
 function adjustProgress(id, delta) {
     if (isReadOnlyVault()) return;
     const item = mediaItems.find(i => i.id === id);
     if (!item) return;
-    item.progress = Math.max(0, (parseInt(item.progress) || 0) + delta);
+    const prevProg = parseInt(item.progress) || 0;
+    const prevConsumed = item.last_consumed_at || '';
+
+    item.progress = Math.max(0, prevProg + delta);
+    item.last_consumed_at = new Date().toISOString().slice(0, 10);
+
     document.querySelectorAll('[data-progress-id]').forEach(el => {
         if (el.getAttribute('data-progress-id') === String(id)) {
             el.textContent = `${item.progress || 0}/${item.total || '?'}`;
@@ -1293,11 +1640,22 @@ function adjustProgress(id, delta) {
     if (activeDetailItem && activeDetailItem.id === id) {
         document.getElementById('detail-progress').innerText = item.progress;
     }
-    // 1. Save to local SQLite DB after 300ms
-    clearTimeout(progressSaveTimers[id]);
-    progressSaveTimers[id] = setTimeout(() => saveItemToDB(item), 300);
 
-    // 2. Debounced Auto-Sync to connected providers 4 seconds after last click!
+    clearTimeout(progressSaveTimers[id]);
+    progressSaveTimers[id] = setTimeout(async () => {
+        await saveItemToDB(item);
+        showToast(`Updated "${item.title}" → ${item.progress}/${item.total || '?'}`, 'info', async () => {
+            item.progress = prevProg;
+            item.last_consumed_at = prevConsumed;
+            await saveItemToDB(item);
+            renderApp();
+            if (activeDetailItem && activeDetailItem.id === id) {
+                document.getElementById('detail-progress').innerText = item.progress;
+            }
+            showToast(`Reverted "${item.title}" back to ${prevProg}`, 'info');
+        });
+    }, 350);
+
     clearTimeout(autoSyncTimers[id]);
     autoSyncTimers[id] = setTimeout(() => {
         if (typeof autoPushSingleItemIfConnected === 'function') {
@@ -1306,19 +1664,167 @@ function adjustProgress(id, delta) {
     }, 4000);
 }
 
-// --- STATS MODAL (WITH 6 CATEGORIES) ---
-function openStatsModal() {
-    document.getElementById('stat-total-anime').innerText = mediaItems.filter(i => i.type === 'anime').length;
-    document.getElementById('stat-total-manga').innerText = mediaItems.filter(i => i.type === 'manga').length;
-    if (document.getElementById('stat-total-novel')) {
-        document.getElementById('stat-total-novel').innerText = mediaItems.filter(i => i.type === 'novel').length;
+// --- ARCHIVE / SNOOZE, SOFT TRASH & REWATCH RESET WIZARD ---
+async function toggleItemArchive(id) {
+    if (isReadOnlyVault()) return;
+    const item = mediaItems.find(i => i.id === id);
+    if (!item) return;
+    item.is_archived = !item.is_archived;
+    await saveItemToDB(item);
+    await loadItems();
+    renderApp();
+    if (activeDetailItem && activeDetailItem.id === id) closeDetailModal();
+    showToast(item.is_archived ? `💤 Snoozed "${item.title}" (Moved to Snoozed tab)` : `Restored "${item.title}" to active list!`, 'info');
+}
+
+async function restoreItemFromTrash(id) {
+    if (isReadOnlyVault()) return;
+    const item = mediaItems.find(i => i.id === id);
+    if (!item) return;
+    item.is_trashed = false;
+    await saveItemToDB(item);
+    await loadItems();
+    renderApp();
+    showToast(`Restored "${item.title}" from Trash!`, 'success');
+}
+
+async function permanentlyDeleteItem(id) {
+    if (isReadOnlyVault()) return;
+    if (!confirm('Permanently delete this entry forever?')) return;
+    const snapId = await deleteItemFromDB(id, true);
+    await loadItems();
+    renderApp();
+    showToast('Permanently deleted item.', 'info', snapId);
+}
+
+async function startRewatchWizard(id) {
+    if (isReadOnlyVault()) return;
+    const item = mediaItems.find(i => i.id === id);
+    if (!item) return;
+    const prevCopy = { ...item };
+    item.rewatch_count = int(item.rewatch_count || 0) + 1;
+    item.progress = 0;
+    item.status = (item.type === 'manga' || item.type === 'novel') ? 'Reading' : 'Watching';
+    await saveItemToDB(item);
+    await loadItems();
+    renderApp();
+    if (activeDetailItem && activeDetailItem.id === id) openDetailModal(id);
+    showToast(`🔄 Started Rewatch/Reread #${item.rewatch_count} for "${item.title}"! (Previous rating & notes preserved)`, 'success', async () => {
+        Object.assign(item, prevCopy);
+        await saveItemToDB(item);
+        await loadItems();
+        renderApp();
+    });
+}
+
+async function restoreFieldToApiDefault(itemId, fieldName) {
+    if (!usePythonSQLite || isReadOnlyVault()) return;
+    const res = await apiFetch('/api/items/restore-field', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item_id: itemId, field: fieldName })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+        await loadItems();
+        renderApp();
+        if (activeDetailItem && activeDetailItem.id === itemId) openDetailModal(itemId);
+        showToast(data.message, 'success');
+    } else {
+        showToast(data.message || 'Could not restore field', 'error');
     }
-    document.getElementById('stat-total-movies').innerText = mediaItems.filter(i => i.type === 'movie').length;
-    document.getElementById('stat-total-tv').innerText = mediaItems.filter(i => i.type === 'tv').length;
-    document.getElementById('stat-total-kdrama').innerText = mediaItems.filter(i => i.type === 'kdrama').length;
+}
+
+// --- RICHER STATS MODAL (TOTAL HOURS, EPISODES, CHAPTERS & 1-10 BAR CHART) ---
+function openStatsModal() {
+    const activeItems = mediaItems.filter(i => !i.is_trashed);
+    document.getElementById('stat-total-anime').innerText = activeItems.filter(i => i.type === 'anime').length;
+    document.getElementById('stat-total-manga').innerText = activeItems.filter(i => i.type === 'manga').length;
+    if (document.getElementById('stat-total-novel')) {
+        document.getElementById('stat-total-novel').innerText = activeItems.filter(i => i.type === 'novel').length;
+    }
+    document.getElementById('stat-total-movies').innerText = activeItems.filter(i => i.type === 'movie').length;
+    document.getElementById('stat-total-tv').innerText = activeItems.filter(i => i.type === 'tv').length;
+    document.getElementById('stat-total-kdrama').innerText = activeItems.filter(i => i.type === 'kdrama').length;
+
+    // Calculate Total Episodes, Total Chapters, and Estimated Hours
+    let totalEps = 0, totalChaps = 0, totalMinutes = 0, totalRewatches = 0;
+    const scoreDist = { 10: 0, 9: 0, 8: 0, 7: 0, 6: 0, 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+    let scoredSum = 0, scoredCnt = 0;
+
+    activeItems.forEach(i => {
+        const p = int(i.progress || 0);
+        const rw = int(i.rewatch_count || 0);
+        totalRewatches += rw;
+        const multiplier = 1 + rw;
+
+        if (i.type === 'manga' || i.type === 'novel') {
+            totalChaps += p * multiplier;
+            totalMinutes += (p * multiplier) * 4; // ~4 mins per chapter
+        } else if (i.type === 'movie') {
+            totalEps += p * multiplier;
+            totalMinutes += (p * multiplier) * 115; // ~115 mins per movie
+        } else if (i.type === 'tv' || i.type === 'kdrama') {
+            totalEps += p * multiplier;
+            totalMinutes += (p * multiplier) * 48; // ~48 mins per TV/K-Drama ep
+        } else {
+            totalEps += p * multiplier;
+            totalMinutes += (p * multiplier) * 24; // ~24 mins per Anime ep
+        }
+
+        const sc = int(i.score || 0);
+        if (sc >= 1 && sc <= 10) {
+            scoreDist[sc] = (scoreDist[sc] || 0) + 1;
+            scoredSum += sc;
+            scoredCnt += 1;
+        }
+    });
+
+    const totalHours = Math.round(totalMinutes / 60);
+    const avgScore = scoredCnt > 0 ? (scoredSum / scoredCnt).toFixed(2) : '—';
+
+    const deepMetricsEl = document.getElementById('stat-deep-consumption-metrics');
+    if (deepMetricsEl) {
+        deepMetricsEl.innerHTML = `
+            <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
+                <p class="text-[10px] text-slate-400 uppercase font-semibold">Total Episodes Watched</p>
+                <p class="text-lg font-bold text-indigo-400 mt-0.5">${totalEps.toLocaleString()}</p>
+            </div>
+            <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
+                <p class="text-[10px] text-slate-400 uppercase font-semibold">Chapters / Vols Read</p>
+                <p class="text-lg font-bold text-purple-400 mt-0.5">${totalChaps.toLocaleString()}</p>
+            </div>
+            <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
+                <p class="text-[10px] text-slate-400 uppercase font-semibold">Est. Watch/Read Time</p>
+                <p class="text-lg font-bold text-emerald-400 mt-0.5">${totalHours.toLocaleString()} hrs <span class="text-[10px] text-slate-400 font-normal">(${(totalHours / 24).toFixed(1)}d)</span></p>
+            </div>
+            <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
+                <p class="text-[10px] text-slate-400 uppercase font-semibold">Avg Score • Rewatches</p>
+                <p class="text-lg font-bold text-amber-400 mt-0.5">★ ${avgScore} <span class="text-[10px] text-slate-400 font-normal">• 🔄 ${totalRewatches}</span></p>
+            </div>
+        `;
+    }
+
+    const scoreChartEl = document.getElementById('stat-score-distribution');
+    if (scoreChartEl) {
+        const maxScoreBucket = Math.max(1, ...Object.values(scoreDist));
+        scoreChartEl.innerHTML = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(star => {
+            const cnt = scoreDist[star] || 0;
+            const widthPct = Math.round((cnt / maxScoreBucket) * 100);
+            return `
+                <div class="flex items-center gap-2 text-xs">
+                    <span class="w-10 text-right font-bold text-amber-400">★ ${star}</span>
+                    <div class="flex-1 h-3 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
+                        <div class="h-full bg-gradient-to-r from-indigo-500 to-amber-400 transition-all" style="width: ${widthPct}%"></div>
+                    </div>
+                    <span class="w-8 text-[11px] text-slate-400 font-mono">${cnt}</span>
+                </div>
+            `;
+        }).join('');
+    }
 
     const stCounts = {};
-    mediaItems.forEach(i => { stCounts[i.status] = (stCounts[i.status] || 0) + 1; });
+    activeItems.forEach(i => { stCounts[i.status] = (stCounts[i.status] || 0) + 1; });
     document.getElementById('stat-status-breakdown').innerHTML = Object.entries(stCounts).map(([st, cnt]) => `
         <div class="bg-slate-900 p-3 rounded-lg border border-slate-800">
             <p class="text-[11px] text-slate-400">${escapeHtml(st)}</p>
@@ -1327,7 +1833,7 @@ function openStatsModal() {
     `).join('') || '<p class="text-xs text-slate-500">No data</p>';
 
     const genreCounts = {};
-    mediaItems.forEach(i => (i.genres || []).forEach(g => { genreCounts[g] = (genreCounts[g] || 0) + 1; }));
+    activeItems.forEach(i => (i.genres || []).forEach(g => { genreCounts[g] = (genreCounts[g] || 0) + 1; }));
     document.getElementById('stat-genres-breakdown').innerHTML = Object.entries(genreCounts)
         .sort((a, b) => b[1] - a[1])
         .map(([g, c]) => `<span class="px-2.5 py-1 text-xs bg-slate-900 text-slate-300 border border-slate-800 rounded-lg">${escapeHtml(g)} (${c})</span>`)
@@ -1371,7 +1877,7 @@ async function openDetailModal(id) {
 
     const scoreBadge = document.getElementById('detail-score-badge');
     if (scoreBadge) {
-        if (int(item.score) > 0) {
+        if (!isGuestMode && int(item.score) > 0) {
             scoreBadge.innerText = `★ ${item.score} / 10`;
             scoreBadge.classList.remove('hidden');
         } else {
@@ -1381,11 +1887,51 @@ async function openDetailModal(id) {
 
     const notesBox = document.getElementById('detail-notes-box');
     if (notesBox) {
-        if (item.notes && item.notes.trim()) {
-            notesBox.innerText = `📝 Personal Note: ${item.notes}`;
+        const parts = [];
+        if (!isGuestMode && item.notes && item.notes.trim()) {
+            parts.push(`📝 Note: ${formatNotesWithSpoilers(item.notes)}`);
+        }
+        if (item.adaptation_note && item.adaptation_note.trim()) {
+            parts.push(`📖 Adaptation / Novel Checkpoint: ${escapeHtml(item.adaptation_note)}`);
+        }
+        if (item.drop_reason && item.drop_reason.trim()) {
+            parts.push(`⏸️ Drop/Hold Reason: ${escapeHtml(item.drop_reason)}`);
+        }
+        if (parts.length > 0) {
+            notesBox.innerHTML = parts.join('<br>');
             notesBox.classList.remove('hidden');
         } else {
             notesBox.classList.add('hidden');
+        }
+    }
+
+    const metaDatesEl = document.getElementById('detail-history-meta');
+    if (metaDatesEl) {
+        const metaPills = [];
+        const sBadge = formatSeasonBadge(item);
+        if (sBadge) metaPills.push(`🗓️ Season: ${sBadge}`);
+        if (int(item.rewatch_count) > 0) metaPills.push(`🔄 Rewatches: ${item.rewatch_count}`);
+        if (item.started_at) metaPills.push(`▶️ Started: ${item.started_at}`);
+        if (item.completed_at) metaPills.push(`✓ Finished: ${item.completed_at}`);
+        if (item.last_consumed_at) metaPills.push(`🕒 Last Active: ${item.last_consumed_at}`);
+        if (item.sync_locked || item.local_only) metaPills.push(`🔒 ${item.local_only ? 'Local-Only (Excluded from Push)' : 'Sync-Locked'}`);
+        metaDatesEl.innerHTML = metaPills.map(p => `<span class="px-2 py-1 bg-slate-950 border border-slate-800 rounded text-[11px] text-slate-300">${escapeHtml(p)}</span>`).join('');
+    }
+
+    const provBox = document.getElementById('detail-provenance-box');
+    if (provBox) {
+        const prov = item.provenance || {};
+        const provEntries = Object.entries(prov).map(([k, v]) => `${k}: ${v.source} (${v.at})`);
+        if (provEntries.length > 0 && !readOnly) {
+            provBox.innerHTML = `
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <span>Field Provenance: <code class="text-slate-300">${escapeHtml(provEntries.join(' • '))}</code></span>
+                    ${(item.anilistId || item.malId) ? `<button onclick="restoreFieldToApiDefault('${escapeJsString(item.id)}', 'title')" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Reset Title to API</button>` : ''}
+                </div>
+            `;
+            provBox.classList.remove('hidden');
+        } else {
+            provBox.classList.add('hidden');
         }
     }
 
@@ -1397,10 +1943,23 @@ async function openDetailModal(id) {
 
     document.getElementById('detail-progress').innerText = item.progress || 0;
     document.getElementById('detail-total').innerText = item.total || '?';
-    document.getElementById('detail-unit-label').innerText = (item.type === 'manga' || item.type === 'novel') ? 'chapters / vols' : 'episodes';
+    document.getElementById('detail-unit-label').innerText = item.progress_unit || ((item.type === 'manga' || item.type === 'novel') ? 'chapters' : 'episodes');
 
     document.getElementById('detail-btn-minus').onclick = () => adjustProgress(item.id, -1);
     document.getElementById('detail-btn-plus').onclick = () => adjustProgress(item.id, 1);
+
+    const rewatchBtn = document.getElementById('detail-rewatch-btn');
+    if (rewatchBtn) {
+        rewatchBtn.classList.toggle('hidden', readOnly);
+        rewatchBtn.onclick = () => startRewatchWizard(item.id);
+    }
+
+    const archiveBtn = document.getElementById('detail-archive-btn');
+    if (archiveBtn) {
+        archiveBtn.classList.toggle('hidden', readOnly);
+        archiveBtn.innerText = item.is_archived ? 'Unsnooze' : '💤 Snooze';
+        archiveBtn.onclick = () => toggleItemArchive(item.id);
+    }
 
     document.getElementById('detail-progress-actions').classList.toggle('hidden', readOnly);
     document.getElementById('detail-delete-btn').classList.toggle('hidden', readOnly);
@@ -1427,11 +1986,11 @@ async function openDetailModal(id) {
     }).join('') : '<span class="text-xs text-slate-500">No links</span>';
 
     document.getElementById('detail-delete-btn').onclick = async () => {
-        await deleteItemFromDB(item.id);
+        const snapId = await deleteItemFromDB(item.id, false);
         await loadItems();
         renderApp();
         closeDetailModal();
-        showToast('Deleted entry from vault', 'info');
+        showToast(`Moved "${item.title}" to Trash`, 'info', snapId);
     };
     document.getElementById('detail-edit-btn').onclick = () => { closeDetailModal(); openEditModal(item.id); };
     document.getElementById('detail-sync-anilist-btn').onclick = () => syncSingleToAniList(item);
@@ -1488,22 +2047,42 @@ function openEditModal(id = null) {
             document.getElementById('edit-thumbnail').value = item.thumbnail || '';
             document.getElementById('edit-progress').value = item.progress || 0;
             document.getElementById('edit-total').value = item.total || 0;
+            if (document.getElementById('edit-progress-unit')) {
+                document.getElementById('edit-progress-unit').value = item.progress_unit || ((item.type === 'manga' || item.type === 'novel') ? 'chapters' : 'episodes');
+            }
             if (document.getElementById('edit-score')) document.getElementById('edit-score').value = item.score || 0;
+            if (document.getElementById('edit-rewatch-count')) document.getElementById('edit-rewatch-count').value = item.rewatch_count || 0;
+            if (document.getElementById('edit-release-season')) document.getElementById('edit-release-season').value = (item.release_season || '').toUpperCase();
+            if (document.getElementById('edit-season-year')) document.getElementById('edit-season-year').value = item.season_year || '';
             if (document.getElementById('edit-notes')) document.getElementById('edit-notes').value = item.notes || '';
+            if (document.getElementById('edit-adaptation-note')) document.getElementById('edit-adaptation-note').value = item.adaptation_note || '';
+            if (document.getElementById('edit-drop-reason')) document.getElementById('edit-drop-reason').value = item.drop_reason || '';
             document.getElementById('edit-genres').value = (item.genres || []).join(', ');
             document.getElementById('edit-tags').value = (item.custom_tags || []).join(', ');
             document.getElementById('edit-links').value = item.links || '';
             document.getElementById('edit-description').value = item.description || '';
             document.getElementById('edit-is-shared').checked = !!item.is_shared;
+            if (document.getElementById('edit-sync-locked')) document.getElementById('edit-sync-locked').checked = !!item.sync_locked;
+            if (document.getElementById('edit-local-only')) document.getElementById('edit-local-only').checked = !!item.local_only;
         }
     } else {
         document.getElementById('edit-modal-heading').innerText = 'Add New Entry';
         document.getElementById('edit-id').value = 'item-' + Date.now();
         document.getElementById('edit-type').value = currentType;
         populateEditStatusOptions(currentType);
+        if (document.getElementById('edit-progress-unit')) {
+            document.getElementById('edit-progress-unit').value = (currentType === 'manga' || currentType === 'novel') ? 'chapters' : 'episodes';
+        }
         if (document.getElementById('edit-score')) document.getElementById('edit-score').value = 0;
+        if (document.getElementById('edit-rewatch-count')) document.getElementById('edit-rewatch-count').value = 0;
+        if (document.getElementById('edit-release-season')) document.getElementById('edit-release-season').value = '';
+        if (document.getElementById('edit-season-year')) document.getElementById('edit-season-year').value = '';
         if (document.getElementById('edit-notes')) document.getElementById('edit-notes').value = '';
+        if (document.getElementById('edit-adaptation-note')) document.getElementById('edit-adaptation-note').value = '';
+        if (document.getElementById('edit-drop-reason')) document.getElementById('edit-drop-reason').value = '';
         document.getElementById('edit-is-shared').checked = false;
+        if (document.getElementById('edit-sync-locked')) document.getElementById('edit-sync-locked').checked = false;
+        if (document.getElementById('edit-local-only')) document.getElementById('edit-local-only').checked = false;
     }
     document.getElementById('edit-modal').classList.remove('hidden');
 }
@@ -1528,13 +2107,21 @@ async function handleSaveItem(e) {
         status: document.getElementById('edit-status').value,
         progress: parseInt(document.getElementById('edit-progress').value) || 0,
         total: parseInt(document.getElementById('edit-total').value) || 0,
+        progress_unit: document.getElementById('edit-progress-unit') ? document.getElementById('edit-progress-unit').value : 'episodes',
         score: document.getElementById('edit-score') ? (parseInt(document.getElementById('edit-score').value) || 0) : 0,
+        rewatch_count: document.getElementById('edit-rewatch-count') ? (parseInt(document.getElementById('edit-rewatch-count').value) || 0) : 0,
+        release_season: document.getElementById('edit-release-season') ? document.getElementById('edit-release-season').value : (existing.release_season || ''),
+        season_year: document.getElementById('edit-season-year') ? (parseInt(document.getElementById('edit-season-year').value) || 0) : (existing.season_year || 0),
         notes: document.getElementById('edit-notes') ? document.getElementById('edit-notes').value.trim() : '',
+        adaptation_note: document.getElementById('edit-adaptation-note') ? document.getElementById('edit-adaptation-note').value.trim() : '',
+        drop_reason: document.getElementById('edit-drop-reason') ? document.getElementById('edit-drop-reason').value.trim() : '',
         genres: document.getElementById('edit-genres').value.split(',').map(g => g.trim()).filter(Boolean),
         custom_tags: document.getElementById('edit-tags').value.split(',').map(t => t.trim()).filter(Boolean),
         links: document.getElementById('edit-links').value.trim(),
         description: document.getElementById('edit-description').value.trim(),
-        is_shared: document.getElementById('edit-is-shared').checked
+        is_shared: document.getElementById('edit-is-shared').checked,
+        sync_locked: document.getElementById('edit-sync-locked') ? document.getElementById('edit-sync-locked').checked : false,
+        local_only: document.getElementById('edit-local-only') ? document.getElementById('edit-local-only').checked : false
     };
     await saveItemToDB(item);
     await loadItems();
@@ -1543,9 +2130,37 @@ async function handleSaveItem(e) {
     showToast('Saved to your personal vault!', 'success');
 }
 
-// --- BACKUP, EXCEL EXPORT & NETWORK MODAL (WITH QR CODES) ---
-function openDataModal() { document.getElementById('data-modal').classList.remove('hidden'); }
+// --- BACKUP, IMPORT PREVIEW WITH CONFLICT RESOLUTION & ACTIVITY HISTORY ---
+let pendingImportItems = [];
+
+async function openDataModal() {
+    document.getElementById('data-modal').classList.remove('hidden');
+    const previewBox = document.getElementById('import-preview-box');
+    if (previewBox) previewBox.classList.add('hidden');
+    await loadActivityHistoryInModal();
+}
 function closeDataModal() { document.getElementById('data-modal').classList.add('hidden'); }
+
+async function loadActivityHistoryInModal() {
+    const box = document.getElementById('vault-activity-history-list');
+    if (!box || !usePythonSQLite) return;
+    try {
+        const res = await apiFetch('/api/activity-history', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = data.history || [];
+        box.innerHTML = list.slice(0, 15).map(h => `
+            <div class="bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-800 text-[11px] flex items-center justify-between gap-2 font-mono">
+                <div class="truncate">
+                    <span class="text-indigo-400 font-bold">${escapeHtml(h.action)}</span>
+                    ${h.item_title ? `<span class="text-slate-200 ml-1.5">${escapeHtml(h.item_title)}</span>` : ''}
+                    ${h.details ? `<span class="text-slate-500 text-[10px] ml-1.5">${escapeHtml(h.details)}</span>` : ''}
+                </div>
+                <span class="text-slate-500 text-[10px] shrink-0">${escapeHtml(h.timestamp)}</span>
+            </div>
+        `).join('') || '<p class="text-xs text-slate-500">No activity recorded yet.</p>';
+    } catch (e) {}
+}
 
 function exportJSON() {
     const blob = new Blob([JSON.stringify(mediaItems, null, 2)], { type: 'application/json' });
@@ -1559,8 +2174,9 @@ function exportJSON() {
 function exportExcel() {
     const ws = XLSX.utils.json_to_sheet(mediaItems.map(i => ({
         ID: i.id, Type: i.type, Title: i.title, AlternateTitles: i.altTitles,
-        Status: i.status, Progress: i.progress, Total: i.total,
-        Score: i.score || 0, Notes: i.notes || '',
+        Status: i.status, Progress: i.progress, Total: i.total, Unit: i.progress_unit || 'episodes',
+        Score: i.score || 0, Rewatches: i.rewatch_count || 0, Season: i.release_season || '', Year: i.season_year || '',
+        Notes: i.notes || '', AdaptationNote: i.adaptation_note || '',
         Genres: (i.genres || []).join(', '), Tags: (i.custom_tags || []).join(', '), ThumbnailURL: i.thumbnail,
         Links: i.links, Description: i.description, Shared: i.is_shared ? 'Yes' : 'No'
     })));
@@ -1574,7 +2190,8 @@ async function triggerAdminDBSnapshot() {
     const res = await apiFetch('/api/admin/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
     const data = await res.json();
     if (res.ok && data.success) {
-        showToast(`Created SQLite backup snapshot! (${data.backup_path})`, 'success');
+        await refreshUsersModalData();
+        showToast(`Created verified SQLite backup snapshot!`, 'success');
     } else {
         showToast(data.error || 'Backup failed', 'error');
     }
@@ -1585,15 +2202,42 @@ async function handleFileUpload(e) {
     const file = e.target.files[0];
     if (!file) return;
     const reader = new FileReader();
+
+    const processParsedBatch = async (batch) => {
+        pendingImportItems = batch.filter(i => i && i.title);
+        if (!usePythonSQLite) {
+            await saveItemsBatchToDB(pendingImportItems);
+            await loadItems(); renderApp(); closeDataModal();
+            showToast(`Imported ${pendingImportItems.length} items!`, 'success');
+            return;
+        }
+        const res = await apiFetch('/api/items/import-preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: pendingImportItems })
+        });
+        const preview = await res.json();
+        const previewBox = document.getElementById('import-preview-box');
+        const summaryEl = document.getElementById('import-preview-summary');
+        if (previewBox && summaryEl && res.ok) {
+            summaryEl.innerHTML = `
+                <div class="grid grid-cols-4 gap-2 text-center my-2">
+                    <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">New</p><p class="text-sm font-bold text-emerald-400">+${preview.added_count}</p></div>
+                    <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Updated</p><p class="text-sm font-bold text-indigo-400">${preview.updated_count}</p></div>
+                    <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Conflicts</p><p class="text-sm font-bold text-amber-400">${preview.conflict_count}</p></div>
+                    <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Unchanged</p><p class="text-sm font-bold text-slate-400">${preview.unchanged_count}</p></div>
+                </div>
+                ${preview.conflict_count > 0 ? `<p class="text-[11px] text-amber-300">⚠️ ${preview.conflict_count} entry(s) have existing local notes or ratings. Choose how to handle conflicts below:</p>` : `<p class="text-[11px] text-emerald-300">✓ Ready to import cleanly with automatic rollback snapshot.</p>`}
+            `;
+            previewBox.classList.remove('hidden');
+        }
+    };
+
     if (file.name.toLowerCase().endsWith('.json')) {
         reader.onload = async (ev) => {
             try {
                 const arr = JSON.parse(ev.target.result);
-                if (Array.isArray(arr)) {
-                    await saveItemsBatchToDB(arr.filter(i => i && i.title));
-                    await loadItems(); renderApp(); closeDataModal();
-                    showToast('Imported JSON backup!', 'success');
-                }
+                if (Array.isArray(arr)) await processParsedBatch(arr);
             } catch (err) { showToast('Invalid JSON file', 'error'); }
         };
         reader.readAsText(file);
@@ -1611,20 +2255,42 @@ async function handleFileUpload(e) {
                     status: r.Status || r.status || 'Watching',
                     progress: parseInt(r.Progress || r.progress || 0),
                     total: parseInt(r.Total || r.total || 0),
+                    progress_unit: r.Unit || r.progress_unit || 'episodes',
                     score: parseInt(r.Score || r.score || 0),
+                    rewatch_count: parseInt(r.Rewatches || r.rewatch_count || 0),
+                    release_season: String(r.Season || r.release_season || '').toUpperCase(),
+                    season_year: parseInt(r.Year || r.season_year || 0),
                     notes: String(r.Notes || r.notes || '').trim(),
+                    adaptation_note: String(r.AdaptationNote || r.adaptation_note || '').trim(),
                     genres: r.Genres ? String(r.Genres).split(',').map(g => g.trim()) : [],
                     custom_tags: r.Tags ? String(r.Tags).split(',').map(t => t.trim()) : [],
                     links: r.Links || r.links || '',
                     description: r.Description || r.description || '',
                     is_shared: String(r.Shared || '').toLowerCase() === 'yes'
                 }));
-                await saveItemsBatchToDB(batch);
-                await loadItems(); renderApp(); closeDataModal();
-                showToast(`Imported ${batch.length} rows!`, 'success');
+                await processParsedBatch(batch);
             } catch (err) { showToast('Failed to read spreadsheet', 'error'); }
         };
         reader.readAsArrayBuffer(file);
+    }
+}
+
+async function confirmApplyImport(conflictMode = 'preserve_local') {
+    if (!pendingImportItems.length) return;
+    const res = await apiFetch('/api/items/import-apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: pendingImportItems, conflict_mode: conflictMode })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+        pendingImportItems = [];
+        await loadItems();
+        renderApp();
+        closeDataModal();
+        showToast(`Imported ${data.imported} titles (${conflictMode.replace('_', ' ')})!`, 'success', data.snapshot_id || null);
+    } else {
+        showToast('Import failed', 'error');
     }
 }
 
@@ -1745,6 +2411,32 @@ async function toggleTailscaleServeFromUI(action = 'start') {
     if (res.ok && data.success) { showToast(data.message, 'success'); openNetworkModal(); }
     else showToast(data.error || 'Failed', 'error');
 }
+
+// --- KEYBOARD SHORTCUTS (/, N, G, ESC) ---
+window.addEventListener('keydown', (e) => {
+    const tag = (e.target.tagName || '').toLowerCase();
+    const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable;
+
+    if (e.key === 'Escape') {
+        ['detail-modal', 'edit-modal', 'api-modal', 'data-modal', 'stats-modal', 'calendar-modal', 'notifications-modal', 'users-modal', 'anilist-modal', 'network-modal'].forEach(mid => {
+            const el = document.getElementById(mid);
+            if (el && !el.classList.contains('hidden')) el.classList.add('hidden');
+        });
+        return;
+    }
+    if (isTyping) return;
+    if (e.key === '/') {
+        e.preventDefault();
+        const sIn = document.getElementById('search-input');
+        if (sIn) sIn.focus();
+    } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        openEditModal();
+    } else if (e.key === 'g' || e.key === 'G') {
+        e.preventDefault();
+        toggleGuestMode();
+    }
+});
 
 window.onload = async () => {
     initTheme();

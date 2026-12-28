@@ -1,5 +1,5 @@
 <!-- ==========================================================================
-     MediaVault Pro v5.2 — HTML Partial 2: Calendar, Stats, Edit, Detail & Catalog
+     MediaVault Pro v5.3 — HTML Partial 2: Calendar, Stats, Edit, Detail & Backup
      ========================================================================== -->
 
 <!-- 1. Weekly Release Calendar Modal -->
@@ -18,17 +18,18 @@
     </div>
 </div>
 
-<!-- 2. Vault Statistics Modal (6 Categories) -->
+<!-- 2. Vault Statistics Modal (6 Categories + Hours/Episodes/Chapters + 1-10 ★ Chart) -->
 <div id="stats-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-    <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
+    <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
             <div class="flex items-center space-x-2">
                 <i data-lucide="bar-chart-2" class="w-5 h-5 text-amber-400"></i>
-                <h3 class="text-lg font-bold text-white">Vault Statistics & Analytics</h3>
+                <h3 class="text-lg font-bold text-white">Vault Statistics, Time Spent & Score Distribution</h3>
             </div>
             <button onclick="closeStatsModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
         </div>
         <div class="p-6 overflow-y-auto flex-1 space-y-6">
+            <!-- 6-Category Counts -->
             <div class="grid grid-cols-2 sm:grid-cols-6 gap-3">
                 <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
                     <p class="text-[11px] text-slate-400 uppercase font-semibold">Anime</p>
@@ -55,10 +56,26 @@
                     <p id="stat-total-kdrama" class="text-xl font-bold text-emerald-400 mt-1">0</p>
                 </div>
             </div>
+
+            <!-- Deep Consumption Metrics (Episodes, Chapters, Hours, Avg Score & Rewatches) -->
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
+                <h4 class="text-xs font-bold text-emerald-400 uppercase tracking-wider">Consumption Volume & Time Honesty</h4>
+                <div id="stat-deep-consumption-metrics" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+            </div>
+
+            <!-- Status Breakdown -->
             <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
                 <h4 class="text-xs font-bold text-slate-300 uppercase tracking-wider">Status Breakdown</h4>
-                <div id="stat-status-breakdown" class="grid grid-cols-2 sm:grid-cols-5 gap-3"></div>
+                <div id="stat-status-breakdown" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
             </div>
+
+            <!-- 1-10 Star Rating Distribution Chart -->
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
+                <h4 class="text-xs font-bold text-amber-400 uppercase tracking-wider">Personal Rating Distribution (1–10 ★)</h4>
+                <div id="stat-score-distribution" class="space-y-1.5"></div>
+            </div>
+
+            <!-- Top Genres -->
             <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
                 <h4 class="text-xs font-bold text-slate-300 uppercase tracking-wider">Top Genres in Vault</h4>
                 <div id="stat-genres-breakdown" class="flex flex-wrap gap-2"></div>
@@ -67,9 +84,9 @@
     </div>
 </div>
 
-<!-- 3. Manual Edit / Add Entry Modal (With 6 Categories, Score & Notes) -->
+<!-- 3. Manual Edit / Add Entry Modal (Configurable Units, Seasons, Sync Lock, Adaptation & Drop Notes) -->
 <div id="edit-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-    <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
+    <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
             <h3 id="edit-modal-heading" class="text-lg font-bold text-white">Add New Title</h3>
             <button onclick="closeEditModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
@@ -84,6 +101,7 @@
             <input type="hidden" id="edit-tmdb-id">
             <input type="hidden" id="edit-imdb-id">
 
+            <!-- Category & Sync Ownership / Sharing Flags -->
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Category *</label>
@@ -96,9 +114,21 @@
                         <option value="kdrama">Korean Drama (K-Drama)</option>
                     </select>
                 </div>
-                <div class="flex items-center justify-between bg-slate-950 px-3 py-2 rounded-xl border border-slate-800 mt-5">
-                    <span class="text-xs font-semibold text-slate-200 flex items-center gap-1.5"><i data-lucide="share-2" class="w-4 h-4 text-purple-400"></i> Share in Shared Vault</span>
-                    <input type="checkbox" id="edit-is-shared" class="rounded text-purple-600 focus:ring-0 w-4 h-4 cursor-pointer">
+                <div class="bg-slate-950 px-3 py-2 rounded-xl border border-slate-800 flex flex-col justify-center gap-1.5">
+                    <label class="flex items-center justify-between text-xs text-slate-200 cursor-pointer">
+                        <span class="flex items-center gap-1.5"><i data-lucide="share-2" class="w-3.5 h-3.5 text-purple-400"></i> Share in Shared Vault</span>
+                        <input type="checkbox" id="edit-is-shared" class="rounded text-purple-600 focus:ring-0 w-4 h-4">
+                    </label>
+                    <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
+                        <label class="flex items-center gap-1.5 text-[11px] text-amber-300 cursor-pointer" title="Prevents API Pulls from overwriting your local status, progress, score, or notes">
+                            <input type="checkbox" id="edit-sync-locked" class="rounded text-amber-500 focus:ring-0">
+                            <span>🔒 Lock Edits (Pull-Safe)</span>
+                        </label>
+                        <label class="flex items-center gap-1.5 text-[11px] text-cyan-300 cursor-pointer" title="Keeps this entry 100% local and excludes it from AniList/MAL/Simkl/Trakt Pushes">
+                            <input type="checkbox" id="edit-local-only" class="rounded text-cyan-500 focus:ring-0">
+                            <span>🛡️ Local-Only (No Push)</span>
+                        </label>
+                    </div>
                 </div>
             </div>
 
@@ -107,9 +137,27 @@
                 <input type="text" id="edit-title" required class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
             </div>
 
-            <div>
-                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Alternate Titles / Year (separated with '|')</label>
-                <input type="text" id="edit-alt-titles" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div class="sm:col-span-2">
+                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Alternate Titles (separated with '|')</label>
+                    <input type="text" id="edit-alt-titles" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-xs font-semibold text-indigo-400 uppercase tracking-wider mb-1">Season</label>
+                        <select id="edit-release-season" class="w-full px-2 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
+                            <option value="">TBA / Any</option>
+                            <option value="WINTER">Winter</option>
+                            <option value="SPRING">Spring</option>
+                            <option value="SUMMER">Summer</option>
+                            <option value="FALL">Fall</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-indigo-400 uppercase tracking-wider mb-1">Year</label>
+                        <input type="number" min="1950" max="2040" id="edit-season-year" placeholder="2026" class="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
+                    </div>
+                </div>
             </div>
 
             <div>
@@ -117,28 +165,66 @@
                 <input type="url" id="edit-thumbnail" placeholder="https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
             </div>
 
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
+            <!-- Status, Progress, Total, Configurable Progress Unit, Score & Rewatches -->
+            <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
+                <div class="col-span-2 sm:col-span-2">
                     <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Status *</label>
-                    <select id="edit-status" required class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white"></select>
+                    <select id="edit-status" required class="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-indigo-500 focus:outline-none text-white"></select>
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Progress</label>
-                    <input type="number" min="0" id="edit-progress" value="0" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
+                    <input type="number" min="0" id="edit-progress" value="0" class="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-indigo-500 focus:outline-none text-white">
                 </div>
                 <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Total Eps/Ch</label>
-                    <input type="number" min="0" id="edit-total" placeholder="0" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
+                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Total</label>
+                    <input type="number" min="0" id="edit-total" placeholder="0" class="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-indigo-500 focus:outline-none text-white">
                 </div>
                 <div>
-                    <label class="block text-xs font-semibold text-amber-400 uppercase tracking-wider mb-1">★ Score (0-10)</label>
-                    <input type="number" min="0" max="10" id="edit-score" value="0" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500 focus:outline-none text-amber-300 font-bold">
+                    <label class="block text-xs font-semibold text-indigo-400 uppercase tracking-wider mb-1">Unit</label>
+                    <select id="edit-progress-unit" class="w-full px-2 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-indigo-300 font-semibold focus:border-indigo-500 focus:outline-none">
+                        <option value="episodes">Episodes</option>
+                        <option value="chapters">Chapters</option>
+                        <option value="volumes">Volumes</option>
+                        <option value="pages">Pages</option>
+                        <option value="minutes">Minutes</option>
+                        <option value="percent">Percent (%)</option>
+                    </select>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5">
+                    <div>
+                        <label class="block text-[10px] font-semibold text-amber-400 uppercase mb-1">★ (0-10)</label>
+                        <input type="number" min="0" max="10" id="edit-score" value="0" class="w-full px-2 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-amber-300 font-bold focus:outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-semibold text-emerald-400 uppercase mb-1">🔄 Rw</label>
+                        <input type="number" min="0" id="edit-rewatch-count" value="0" class="w-full px-2 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-emerald-300 font-bold focus:outline-none" title="Rewatch / Reread count">
+                    </div>
                 </div>
             </div>
 
-            <div>
-                <label class="block text-xs font-semibold text-amber-400 uppercase tracking-wider mb-1">📝 Personal Notes / Episode or Volume Timestamp</label>
-                <input type="text" id="edit-notes" placeholder="e.g., Paused Manga Ch 42 -> Started Light Novel Vol 3 Ch 2..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500 focus:outline-none text-slate-200">
+            <!-- Personal Notes (with ||spoiler|| support) + Adaptation Checkpoint & Drop Reason -->
+            <div class="space-y-3 bg-slate-950/60 p-3.5 rounded-xl border border-slate-800/80">
+                <div>
+                    <label class="block text-xs font-semibold text-amber-400 uppercase tracking-wider mb-1">📝 Personal Notes / Timestamp (Wrap spoilers in ||text|| to blur!)</label>
+                    <input type="text" id="edit-notes" placeholder="e.g., Paused Ep 4 at 14:20 • ||Spoiler: The butler did it||" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-amber-500 focus:outline-none text-slate-200">
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-[11px] font-semibold text-cyan-400 uppercase tracking-wider mb-1">📖 Manga ↔ Novel / Anime Checkpoint</label>
+                        <input type="text" id="edit-adaptation-note" placeholder="e.g., Manga Ch 45 = Light Novel Vol 3 Ch 4" class="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-cyan-500 focus:outline-none text-slate-200">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold text-rose-400 uppercase tracking-wider mb-1">⏸️ Structured On-Hold / Drop Reason</label>
+                        <select id="edit-drop-reason" class="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 focus:border-rose-500 focus:outline-none">
+                            <option value="">— None —</option>
+                            <option value="Waiting for new chapters / season batch">Waiting for new chapters / season batch</option>
+                            <option value="Switched to Light Novel / Web Novel">Switched to Light Novel / Web Novel</option>
+                            <option value="Busy / Life schedule">Busy / Life schedule</option>
+                            <option value="Lost interest / Pacing">Lost interest / Pacing</option>
+                            <option value="Lost streaming / translation access">Lost streaming / translation access</option>
+                        </select>
+                    </div>
+                </div>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -170,7 +256,7 @@
     </div>
 </div>
 
-<!-- 4. Detailed View Modal -->
+<!-- 4. Detailed View Modal (With Rewatch Wizard, Snooze, Provenance & History Pills) -->
 <div id="detail-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
     <div class="bg-slate-900 border border-slate-800 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
         <div id="detail-header-bg" class="p-6 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border-b border-slate-800 relative">
@@ -188,7 +274,8 @@
                         <h2 id="detail-title" class="text-xl font-bold text-white leading-tight"></h2>
                         <button id="copy-title-btn" class="text-slate-400 hover:text-indigo-400 p-1" title="Copy Title"><i data-lucide="copy" class="w-4 h-4"></i></button>
                     </div>
-                    <p id="detail-notes-box" class="hidden text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-lg font-medium"></p>
+                    <div id="detail-history-meta" class="flex flex-wrap gap-1.5 pt-0.5"></div>
+                    <div id="detail-notes-box" class="hidden text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-2 rounded-lg font-medium leading-relaxed"></div>
                     <div id="detail-alt-container" class="space-y-1">
                         <p id="detail-alt-titles" class="text-xs text-slate-300 font-mono bg-slate-950/80 p-2 rounded-lg border border-slate-800/80 break-words"></p>
                     </div>
@@ -205,8 +292,8 @@
         </div>
 
         <div class="p-6 overflow-y-auto flex-1 space-y-6">
-            <div id="detail-tab-overview" class="space-y-6">
-                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex items-center justify-between">
+            <div id="detail-tab-overview" class="space-y-5">
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <p class="text-xs font-semibold text-slate-400 uppercase">Current Progress</p>
                         <p class="text-2xl font-bold text-white mt-0.5">
@@ -214,11 +301,17 @@
                             <span id="detail-unit-label" class="text-sm font-normal text-slate-400 ml-1"></span>
                         </p>
                     </div>
-                    <div id="detail-progress-actions" class="flex items-center space-x-2">
+                    <div id="detail-progress-actions" class="flex flex-wrap items-center gap-2">
                         <button id="detail-btn-minus" class="p-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-bold border border-slate-700"><i data-lucide="minus" class="w-4 h-4"></i></button>
                         <button id="detail-btn-plus" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg font-bold shadow-md flex items-center gap-1.5 text-sm"><i data-lucide="plus" class="w-4 h-4"></i> Increment</button>
+                        <button id="detail-rewatch-btn" class="px-3 py-2 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-xs font-semibold" title="Increments Rewatch/Reread count (+1) and resets progress to 0 while keeping your rating & notes">🔄 Start Rewatch</button>
+                        <button id="detail-archive-btn" class="px-3 py-2 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 rounded-lg text-xs font-semibold" title="Hide from active tabs without dropping">💤 Snooze</button>
                     </div>
                 </div>
+
+                <!-- Field Provenance & Restore Bar -->
+                <div id="detail-provenance-box" class="hidden bg-slate-950 px-3.5 py-2.5 rounded-xl border border-slate-800"></div>
+
                 <div>
                     <p class="text-xs font-semibold text-slate-400 uppercase mb-2">Genres</p>
                     <div id="detail-genres" class="flex flex-wrap gap-1.5"></div>
@@ -241,7 +334,7 @@
 
         <div class="bg-slate-950 p-4 border-t border-slate-800 flex flex-wrap justify-between items-center gap-2">
             <button id="detail-delete-btn" class="px-3 py-2 bg-red-500/10 text-red-400 rounded-lg text-xs font-medium border border-red-500/20 flex items-center gap-1.5">
-                <i data-lucide="trash-2" class="w-4 h-4"></i> Delete
+                <i data-lucide="trash-2" class="w-4 h-4"></i> Move to Trash
             </button>
             <div class="flex flex-wrap gap-2">
                 <button id="detail-toggle-share-btn" class="px-3 py-2 bg-purple-600/20 text-purple-300 border border-purple-500/30 rounded-lg text-xs font-medium flex items-center gap-1">
@@ -261,7 +354,7 @@
     </div>
 </div>
 
-<!-- 5. Central Catalog & Quick Add Modal (Automatically hides titles already in your Vault) -->
+<!-- 5. Central Catalog & Quick Add Modal -->
 <div id="api-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
     <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
@@ -286,33 +379,61 @@
     </div>
 </div>
 
-<!-- 6. Backup & Excel Modal -->
+<!-- 6. Backup, Import Conflict Preview & Activity History Modal -->
 <div id="data-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-    <div class="bg-slate-900 border border-slate-800 w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col">
+    <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[92vh]">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
-            <h3 class="text-lg font-bold text-white">Backup, Import & Export</h3>
+            <h3 class="text-lg font-bold text-white">Backup, Safe Import Preview & Activity History</h3>
             <button onclick="closeDataModal()" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
         </div>
-        <div class="p-6 space-y-6">
+        <div class="p-6 space-y-6 overflow-y-auto flex-1">
             <div class="grid grid-cols-2 gap-3">
                 <button onclick="exportJSON()" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center space-x-3">
                     <i data-lucide="file-json" class="w-6 h-6 text-indigo-400"></i>
-                    <div><p class="text-sm font-semibold text-slate-200">Export JSON</p><p class="text-xs text-slate-500">Full backup file</p></div>
+                    <div><p class="text-sm font-semibold text-slate-200">Export JSON</p><p class="text-xs text-slate-500">Full portable backup</p></div>
                 </button>
                 <button onclick="exportExcel()" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center space-x-3">
                     <i data-lucide="file-spreadsheet" class="w-6 h-6 text-emerald-400"></i>
                     <div><p class="text-sm font-semibold text-slate-200">Export Excel</p><p class="text-xs text-slate-500">Spreadsheet (.xlsx)</p></div>
                 </button>
             </div>
-            <div class="space-y-2 pt-4 border-t border-slate-800">
-                <h4 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Import File into My Vault (Excel / CSV / JSON)</h4>
-                <label class="flex flex-col items-center justify-center w-full h-28 border-2 border-slate-800 border-dashed rounded-xl cursor-pointer bg-slate-950 hover:border-indigo-500 transition-all">
-                    <div class="flex flex-col items-center justify-center pt-4 pb-4 text-center px-4">
+
+            <div class="space-y-3 pt-4 border-t border-slate-800">
+                <h4 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Import File with Conflict Preview (Excel / CSV / JSON)</h4>
+                <label class="flex flex-col items-center justify-center w-full h-24 border-2 border-slate-800 border-dashed rounded-xl cursor-pointer bg-slate-950 hover:border-indigo-500 transition-all">
+                    <div class="flex flex-col items-center justify-center pt-3 pb-3 text-center px-4">
                         <i data-lucide="upload-cloud" class="w-6 h-6 text-slate-400 mb-1"></i>
-                        <p class="text-xs text-slate-300 font-medium">Click to upload Excel (.xlsx, .csv) or JSON file</p>
+                        <p class="text-xs text-slate-300 font-medium">Click to preview Excel (.xlsx, .csv) or JSON file before importing</p>
                     </div>
                     <input type="file" id="import-file-input" accept=".json,.xlsx,.xls,.csv,.txt" onchange="handleFileUpload(event)" class="hidden" />
                 </label>
+
+                <!-- Import Dry-Run Preview & Conflict Resolution Box -->
+                <div id="import-preview-box" class="hidden bg-slate-950 p-4 rounded-xl border border-indigo-500/40 space-y-3">
+                    <div id="import-preview-summary"></div>
+                    <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                        <button onclick="confirmApplyImport('preserve_local')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold shadow">
+                            ✓ Import (Keep My Local Notes & Scores)
+                        </button>
+                        <button onclick="confirmApplyImport('skip_existing')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold">
+                            Import Only Brand-New Titles
+                        </button>
+                        <button onclick="confirmApplyImport('overwrite')" class="px-3 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-lg text-xs font-semibold">
+                            Overwrite All
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Per-User Activity & Change History Log -->
+            <div class="space-y-2 pt-4 border-t border-slate-800">
+                <div class="flex items-center justify-between">
+                    <h4 class="text-xs font-semibold text-indigo-400 uppercase tracking-wider">Recent Vault Activity & Change History</h4>
+                    <button onclick="triggerUndoSnapshot()" class="px-2.5 py-1 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-semibold">
+                        ↩ Undo Last Snapshot
+                    </button>
+                </div>
+                <div id="vault-activity-history-list" class="space-y-1.5 max-h-44 overflow-y-auto"></div>
             </div>
         </div>
     </div>

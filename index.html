@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MediaVault Pro v5.2 — Anime, Manga, Novels, Movies, TV & K-Drama</title>
+    <title>MediaVault Pro v5.3 — Anime, Manga, Novels, Movies, TV & K-Drama</title>
     <!-- Custom SVG App Icon, Apple Touch Icon & Mobile PWA Manifest -->
     <link rel="icon" type="image/svg+xml" href="/icon.svg">
     <link rel="apple-touch-icon" href="/icon.svg">
@@ -35,7 +35,7 @@
 </head>
 <body class="min-h-screen flex antialiased selection:bg-indigo-500 selection:text-white overflow-x-hidden">
 
-    <!-- Always-Visible Toast Container (z-[100] floats above all z-50 modals) -->
+    <!-- Always-Visible Toast Container (z-[100] floats above all z-50 modals & supports interactive Undo buttons) -->
     <div id="toast-container" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 pointer-events-none"></div>
 
     <!-- Lock Screen / Multi-User Login Modal Overlay -->
@@ -84,7 +84,7 @@
                     <h1 class="text-base font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent truncate leading-tight">
                         MediaVault
                     </h1>
-                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v5.2 Local Vault</p>
+                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v5.3 Local Vault</p>
                 </div>
             </div>
 
@@ -145,6 +145,12 @@
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Release Calendar</span>
                 </button>
 
+                <button onclick="closeSidebarOnMobile(); quickCaptureToInbox();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-teal-600/20 hover:bg-teal-600/30 text-teal-300 border border-teal-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="bookmark-plus" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">📥 Capture to Inbox</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">📥 Capture to Inbox (To Review)</span>
+                </button>
+
                 <button onclick="closeSidebarOnMobile(); spinTheWheel();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="shuffle" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">🎲 Pick For Me</span>
@@ -152,9 +158,9 @@
                 </button>
 
                 <button onclick="closeSidebarOnMobile(); runVaultDeduplication();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="git-merge" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Deduplicate & Repair</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Deduplicate & Fix Misclassified Anime</span>
+                    <i data-lucide="shield-check" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Consistency & Repair</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Library Consistency Check & Repair</span>
                 </button>
 
                 <button onclick="closeSidebarOnMobile(); openUsersModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
@@ -171,14 +177,14 @@
 
                 <button onclick="closeSidebarOnMobile(); openEditModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="plus" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Add New Entry</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Add New Entry</span>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Add New Entry (N)</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Add New Entry (Shortcut: N)</span>
                 </button>
 
                 <button onclick="closeSidebarOnMobile(); openSyncSettingsModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="refresh-cw" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">1-Click OAuth & Sync</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">1-Click OAuth (AniList, MAL, Simkl, Trakt)</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">1-Click OAuth, Dry-Run & Rollback</span>
                 </button>
 
                 <button onclick="closeSidebarOnMobile(); syncToSQLite();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 rounded-xl text-xs font-semibold transition-all relative group">
@@ -201,8 +207,8 @@
 
                 <button onclick="closeSidebarOnMobile(); openDataModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="database" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Backup & Excel Export</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Backup & Excel Export</span>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Backup, Import & History</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Backup, Import Preview & History</span>
                 </button>
 
                 <button onclick="toggleTheme()" id="theme-toggle-btn" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
@@ -224,7 +230,7 @@
             <div class="flex items-center justify-between gap-2">
                 <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Database</span>
                 <span id="db-mode-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                    SQLite v5.2
+                    SQLite v5.3
                 </span>
             </div>
         </div>
@@ -250,22 +256,50 @@
                 </div>
             </div>
 
-            <div class="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between bg-slate-900/60 p-3 sm:p-4 rounded-2xl border border-slate-800/80 shadow-md">
+            <div class="flex flex-col xl:flex-row gap-3 items-stretch xl:items-center justify-between bg-slate-900/60 p-3 sm:p-4 rounded-2xl border border-slate-800/80 shadow-md">
                 <div class="flex items-center gap-2.5 flex-1">
                     <button onclick="toggleSidebar()" class="md:hidden p-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl !text-white shadow-lg shadow-indigo-500/30 shrink-0 transition-transform active:scale-95" title="Toggle Sidebar">
                         <i data-lucide="library" class="w-4 h-4"></i>
                     </button>
-                    <div class="relative flex-1">
+                    <!-- <div class="relative flex-1">
                         <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400"></i>
                         <input type="text" id="search-input" oninput="handleSearch(this.value)" 
-                               placeholder="Search Anime, Manga, Novels, Superhero Movies, TV, or personal notes..." 
+                               placeholder="Press '/' to search titles, alternate titles, genres, or personal notes..." 
                                class="w-full pl-10 pr-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                    </div> -->
+
+                    <div class="flex items-center gap-2.5 min-w-[240px] flex-1">
+                        <div class="relative w-full">
+                            <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400"></i>
+                            <input type="text" id="search-input" oninput="handleSearch(this.value)" 
+                                placeholder="Press '/' to search titles, alternate titles, genres, or personal notes..." 
+                                class="w-full pl-10 pr-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                        </div>
                     </div>
+
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between sm:justify-end gap-2">
+                    <!-- Quick Capture to Inbox Button -->
+                    <button onclick="quickCaptureToInbox()" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-teal-300 text-xs font-semibold flex items-center gap-1.5" title="Quickly save a recommendation to your 'To Review' Inbox">
+                        <i data-lucide="bookmark-plus" class="w-4 h-4"></i>
+                        <span class="hidden sm:inline">📥 Inbox</span>
+                    </button>
+
+                    <!-- Multi-Select Bulk Edit Mode Button -->
+                    <button id="bulk-mode-toggle-btn" onclick="toggleBulkSelectMode()" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5" title="Select multiple cards for atomic bulk editing">
+                        <i data-lucide="check-square" class="w-4 h-4 text-amber-400"></i>
+                        <span class="hidden sm:inline">Bulk Edit</span>
+                    </button>
+
+                    <!-- Guest / Presentation Mode Toggle (Shortcut: G) -->
+                    <button id="guest-mode-btn" onclick="toggleGuestMode()" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5" title="Guest Mode (Shortcut: G) — Hides personal notes & ratings">
+                        <i data-lucide="eye-off" class="w-4 h-4 text-emerald-400"></i>
+                        <span class="hidden lg:inline">Guest</span>
+                    </button>
+
                     <!-- 1. Dedicated Season & Airing Reminders Button -->
-                    <button onclick="openNotificationsModalView('reminders')" class="relative px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5" title="Season & Airing Reminders">
+                    <button onclick="openNotificationsModalView('reminders')" class="relative px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5" title="Season, Airing & Stalled Reminders">
                         <i data-lucide="bell-ring" class="w-4 h-4 text-amber-400"></i>
                         <span class="hidden lg:inline text-[11px] font-semibold text-amber-300">Reminders</span>
                         <span id="reminder-badge-count" class="px-1.5 py-0.2 bg-amber-500 text-[9px] font-bold text-slate-950 rounded-full hidden">0</span>
@@ -279,16 +313,32 @@
                     </button>
 
                     <div class="flex items-center space-x-1.5">
-                        <span class="text-xs text-slate-400 font-medium uppercase tracking-wider">Vault:</span>
-                        <select id="vault-owner-select" onchange="switchVaultOwner(this.value)" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-indigo-300 font-semibold focus:outline-none focus:border-indigo-500">
+                        <span class="text-xs text-slate-400 font-medium uppercase tracking-wider hidden sm:inline">Vault:</span>
+                        <select id="vault-owner-select" onchange="switchVaultOwner(this.value)" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-indigo-300 font-semibold focus:outline-none focus:border-indigo-500">
                             <option value="me">My Vault</option>
                         </select>
                     </div>
 
-                    <div class="flex items-center space-x-2">
-                        <span class="text-xs text-slate-400 font-medium uppercase tracking-wider">Group:</span>
-                        <select id="group-by-select" onchange="changeGroupBy(this.value)" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                    <!-- Sort Dropdown (Includes Seasonal Sorting!) -->
+                    <div class="flex items-center space-x-1.5">
+                        <span class="text-xs text-slate-400 font-medium uppercase tracking-wider hidden sm:inline">Sort:</span>
+                        <select id="sort-by-select" onchange="changeSortBy(this.value)" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-emerald-300 font-semibold focus:outline-none focus:border-indigo-500">
+                            <option value="default">Default Order</option>
+                            <option value="season_desc">🗓️ Season & Year (Newest)</option>
+                            <option value="season_asc">🗓️ Season & Year (Oldest)</option>
+                            <option value="score_desc">★ My Score (High → Low)</option>
+                            <option value="progress_desc">📈 Progress (High → Low)</option>
+                            <option value="updated_desc">🕒 Last Active / Consumed</option>
+                            <option value="title_asc">🔤 Title (A → Z)</option>
+                        </select>
+                    </div>
+
+                    <!-- Group Dropdown (Includes Group by Season & Franchise!) -->
+                    <div class="flex items-center space-x-1.5">
+                        <span class="text-xs text-slate-400 font-medium uppercase tracking-wider hidden sm:inline">Group:</span>
+                        <select id="group-by-select" onchange="changeGroupBy(this.value)" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
                             <option value="status">By Status</option>
+                            <option value="season">🗓️ By Release Season</option>
                             <option value="franchise">By Franchise / Series</option>
                             <option value="genre">By Genre</option>
                             <option value="none">Flat (No Grouping)</option>
@@ -303,6 +353,23 @@
                             <i data-lucide="list" class="w-4 h-4"></i>
                         </button>
                     </div>
+                </div>
+            </div>
+
+            <!-- Atomic Multi-Select Bulk Action Bar (Hidden unless Bulk Edit mode is active) -->
+            <div id="bulk-action-bar" class="hidden bg-amber-500/10 border border-amber-500/40 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 shadow-lg">
+                <div class="flex items-center gap-2.5">
+                    <span id="bulk-selected-count" class="px-2.5 py-1 bg-amber-500 !text-slate-950 rounded-lg text-xs font-bold">0 selected</span>
+                    <button onclick="selectAllFilteredForBulk()" class="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold">Select All Visible</button>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <button onclick="executeBulkAction({ status: 'Completed' }, 'Marked Completed')" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold">✓ Completed</button>
+                    <button onclick="executeBulkAction({ status: 'Caught Up' }, 'Marked Caught Up')" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold">⚡ Caught Up</button>
+                    <button onclick="executeBulkAction({ status: 'On Hold' }, 'Moved to On Hold')" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold">⏸️ On Hold</button>
+                    <button onclick="executeBulkAction({ is_archived: true }, 'Snoozed items')" class="px-2.5 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 rounded-lg text-xs font-semibold">💤 Snooze</button>
+                    <button onclick="executeBulkAction({ sync_locked: true }, 'Sync-Locked items')" class="px-2.5 py-1.5 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/40 rounded-lg text-xs font-semibold">🔒 Sync-Lock</button>
+                    <button onclick="executeBulkAction({ is_trashed: true }, 'Moved to Trash')" class="px-2.5 py-1.5 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40 rounded-lg text-xs font-semibold">🗑️ Trash</button>
+                    <button onclick="toggleBulkSelectMode()" class="px-2.5 py-1.5 bg-slate-900 text-slate-400 hover:text-white rounded-lg text-xs">Cancel ✕</button>
                 </div>
             </div>
 

@@ -1,11 +1,13 @@
 // ============================================================================
-// MediaVault Pro v5.2 — Refresh-Proof Backend Sync, Auto-Sync & Catalog (app-sync.js)
+// MediaVault Pro v5.3 — Dry-Run Sync, Rollback Snapshots & Catalog (app-sync.js)
 // ============================================================================
-// [DEV NOTE - Why Moving Pushes to the Backend Matters]:
-// Previously, pushAllToAniList looped in browser JavaScript, so refreshing the
-// page stopped the sync halfway. Now, all 4 providers (AniList, MAL, Simkl, Trakt)
-// send 1 batch request to the Python server. Even if you refresh or close your
-// browser tab, Python finishes the push in the background and logs the result!
+// [DEV NOTE - Sync Dry-Run & Rollback Architecture]:
+// 1. Dry-Run Preview (`previewSyncDryRun`): Calls `/api/<provider>/pull` or `/push`
+//    with `dry_run: true`. The Python backend computes the exact delta (adds,
+//    updates, sync-lock skips, local-only exclusions) without writing to SQLite.
+// 2. Rollback Snapshots (`loadUndoSnapshotsInSyncModal`): Before any real Pull,
+//    Import, or Bulk Edit, `db.py` saves a snapshot in `undo_snapshots` so you
+//    can roll back an entire sync batch in 1 click!
 // ============================================================================
 
 function getAniListToken() { return userSettingsCache.anilist_access_token || ''; }
@@ -22,7 +24,7 @@ function toggleAutoSyncOnProgress(checked) {
     showToast(checked ? 'Auto-Push on + / - Progress enabled!' : 'Auto-Push on Progress disabled', 'info');
 }
 
-function openSyncSettingsModal() {
+async function openSyncSettingsModal() {
     document.getElementById('anilist-token-input').value = getAniListToken();
     document.getElementById('mal-token-input').value = getMalAccessToken();
     document.getElementById('simkl-token-input').value = getSimklAccessToken();
@@ -32,6 +34,9 @@ function openSyncSettingsModal() {
     if (autoSyncChk) {
         autoSyncChk.checked = isAutoSyncOnProgressEnabled();
     }
+
+    const dryRunBox = document.getElementById('sync-dry-run-box');
+    if (dryRunBox) dryRunBox.classList.add('hidden');
 
     const adminBox = document.getElementById('admin-oauth-setup-box');
     if (adminBox) {
@@ -52,11 +57,121 @@ function openSyncSettingsModal() {
 
     document.getElementById('anilist-modal').classList.remove('hidden');
     refreshOAuthStatusBadges();
+    await loadUndoSnapshotsInSyncModal();
     lucide.createIcons();
 }
 
 function closeAniListModal() {
     document.getElementById('anilist-modal').classList.add('hidden');
+}
+
+async function loadUndoSnapshotsInSyncModal() {
+    const box = document.getElementById('sync-undo-snapshots-list');
+    if (!box || !usePythonSQLite) return;
+    try {
+        const res = await apiFetch('/api/undo', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const snaps = data.snapshots || [];
+        if (snaps.length === 0) {
+            box.innerHTML = `<p class="text-xs text-slate-500 italic">No rollback snapshots recorded yet. Snapshots are created automatically before every Pull, Import, or Bulk Edit.</p>`;
+            return;
+        }
+        box.innerHTML = snaps.slice(0, 5).map(s => `
+            <div class="bg-slate-900 px-3 py-2 rounded-lg border border-slate-800 flex items-center justify-between gap-2 text-xs">
+                <div>
+                    <span class="font-bold text-slate-200">${escapeHtml(s.label)}</span>
+                    <span class="text-[10px] text-slate-500 font-mono ml-2">${escapeHtml(s.created_at)}</span>
+                </div>
+                <button onclick="triggerUndoSnapshot('${escapeJsString(s.id)}'); loadUndoSnapshotsInSyncModal();" class="px-2.5 py-1 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-semibold">
+                    ↩ Rollback to Here
+                </button>
+            </div>
+        `).join('');
+    } catch (e) {}
+}
+
+// --- SYNC DRY-RUN PREVIEW ENGINE ---
+async function previewSyncDryRun(provider, direction = 'pull') {
+    if (isReadOnlyVault() || !usePythonSQLite) return;
+    const tokenMap = {
+        anilist: getAniListToken(),
+        mal: getMalAccessToken(),
+        simkl: getSimklAccessToken(),
+        trakt: getTraktAccessToken()
+    };
+    const tok = tokenMap[provider] || '';
+    const dryBox = document.getElementById('sync-dry-run-box');
+    const dryContent = document.getElementById('sync-dry-run-content');
+    if (dryBox && dryContent) {
+        dryBox.classList.remove('hidden');
+        dryContent.innerHTML = `<p class="text-xs text-indigo-300 animate-pulse">Running ${provider.toUpperCase()} ${direction.toUpperCase()} Dry-Run Preview (no changes written yet)...</p>`;
+    }
+
+    let itemsPayload = [];
+    if (direction === 'push') {
+        itemsPayload = (provider === 'anilist' || provider === 'mal')
+            ? mediaItems.filter(i => ['anime', 'manga', 'novel'].includes(i.type))
+            : mediaItems.filter(i => !['manga', 'novel'].includes(i.type));
+    }
+
+    try {
+        const res = await apiFetch(`/api/${provider}/${direction}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: tok, items: itemsPayload, dry_run: true })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            if (dryContent) dryContent.innerHTML = `<p class="text-xs text-red-400">${escapeHtml(data.error || 'Dry-run failed')}</p>`;
+            return;
+        }
+
+        if (direction === 'pull') {
+            const sampleHtml = [
+                ...(data.sample_adds || []).slice(0, 4).map(a => `<span class="px-2 py-0.5 bg-emerald-500/15 text-emerald-300 rounded text-[10px]">+ ${escapeHtml(a.title)}</span>`),
+                ...(data.sample_updates || []).slice(0, 4).map(u => `<span class="px-2 py-0.5 bg-indigo-500/15 text-indigo-300 rounded text-[10px]">↻ ${escapeHtml(u.title)}: ${escapeHtml(u.local)} → ${escapeHtml(u.remote)}</span>`),
+                ...(data.sample_locked || []).slice(0, 3).map(l => `<span class="px-2 py-0.5 bg-amber-500/15 text-amber-300 rounded text-[10px]">🔒 ${escapeHtml(l.title)} (Protected)</span>`)
+            ].join(' ');
+
+            dryContent.innerHTML = `
+                <div class="space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold text-white">🔍 ${escapeHtml(data.provider)} Pull Dry-Run Preview (${data.total_remote} remote entries)</span>
+                        <button onclick="document.getElementById('sync-dry-run-box').classList.add('hidden')" class="text-slate-400 hover:text-white text-xs">Close ✕</button>
+                    </div>
+                    <div class="grid grid-cols-4 gap-2 text-center">
+                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">New to Add</p><p class="text-sm font-bold text-emerald-400">+${data.to_add_count}</p></div>
+                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Will Update</p><p class="text-sm font-bold text-indigo-400">${data.to_update_count}</p></div>
+                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">🔒 Protected</p><p class="text-sm font-bold text-amber-400">${data.locked_skipped_count}</p></div>
+                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Unchanged</p><p class="text-sm font-bold text-slate-400">${data.unchanged_count}</p></div>
+                    </div>
+                    ${sampleHtml ? `<div class="flex flex-wrap gap-1.5 pt-1">${sampleHtml}</div>` : ''}
+                </div>
+            `;
+        } else {
+            const samplePushHtml = (data.sample_changes || []).slice(0, 6).map(c =>
+                `<span class="px-2 py-0.5 bg-emerald-500/15 text-emerald-300 rounded text-[10px]">↑ ${escapeHtml(c.title)}</span>`
+            ).join(' ');
+
+            dryContent.innerHTML = `
+                <div class="space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold text-white">🔍 ${escapeHtml(data.provider)} Push Dry-Run Preview</span>
+                        <button onclick="document.getElementById('sync-dry-run-box').classList.add('hidden')" class="text-slate-400 hover:text-white text-xs">Close ✕</button>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2 text-center">
+                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Would Push</p><p class="text-sm font-bold text-emerald-400">${data.would_sync_count}</p></div>
+                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Unchanged / Skipped</p><p class="text-sm font-bold text-slate-400">${data.unchanged_or_skipped_count}</p></div>
+                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">🔒 Local-Only Excluded</p><p class="text-sm font-bold text-amber-400">${data.local_only_excluded}</p></div>
+                    </div>
+                    ${samplePushHtml ? `<div class="flex flex-wrap gap-1.5 pt-1">${samplePushHtml}</div>` : ''}
+                </div>
+            `;
+        }
+    } catch (e) {
+        if (dryContent) dryContent.innerHTML = `<p class="text-xs text-red-400">Dry-run request failed.</p>`;
+    }
 }
 
 function startOAuthLogin(provider) {
@@ -180,9 +295,9 @@ async function saveTraktConfig() {
     showToast('Saved Trakt token!', 'success');
 }
 
-// --- DEBOUNCED AUTO-SYNC ON + / - PROGRESS CHANGE ---
+// --- DEBOUNCED AUTO-SYNC ON + / - PROGRESS CHANGE (RESPECTS LOCAL-ONLY) ---
 async function autoPushSingleItemIfConnected(item) {
-    if (!usePythonSQLite || isReadOnlyVault() || !isAutoSyncOnProgressEnabled() || !item) return;
+    if (!usePythonSQLite || isReadOnlyVault() || !isAutoSyncOnProgressEnabled() || !item || item.local_only || item.is_trashed) return;
     const syncedProviders = [];
     try {
         if (['anime', 'manga', 'novel'].includes(item.type)) {
@@ -227,7 +342,7 @@ async function autoPushSingleItemIfConnected(item) {
     } catch (e) {}
 }
 
-// --- ANILIST PULL & 100% REFRESH-PROOF BACKEND PUSH ---
+// --- ANILIST PULL & PUSH (WITH 1-CLICK ROLLBACK SNAPSHOT) ---
 async function pullFromAniList() {
     if (isReadOnlyVault()) return;
     showToast('Pulling Anime, Manga & Light Novels from AniList...', 'info');
@@ -242,7 +357,8 @@ async function pullFromAniList() {
             await loadItems();
             renderApp();
             await fetchCalendarAndNotifications();
-            showToast(`AniList Pull Complete! Synced ${data.count} titles.`, 'success');
+            await loadUndoSnapshotsInSyncModal();
+            showToast(`AniList Pull Complete! Synced ${data.count} titles.`, 'success', data.snapshot_id || null);
         } else {
             showToast(data.error || 'AniList pull failed', 'error');
         }
@@ -252,6 +368,10 @@ async function pullFromAniList() {
 }
 
 async function syncSingleToAniList(item) {
+    if (item.local_only) {
+        showToast(`"${item.title}" is marked Local-Only (Uncheck Local-Only in Edit to push).`, 'error');
+        return false;
+    }
     const res = await apiFetch('/api/anilist/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -267,8 +387,8 @@ async function syncSingleToAniList(item) {
 }
 
 async function pushAllToAniList() {
-    const items = mediaItems.filter(i => ['anime', 'manga', 'novel'].includes(i.type));
-    showToast(`Smart Delta Pushing ${items.length} titles to AniList in background...`, 'info');
+    const items = mediaItems.filter(i => ['anime', 'manga', 'novel'].includes(i.type) && !i.is_trashed);
+    showToast(`Smart Delta Pushing ${items.length} titles to AniList...`, 'info');
     try {
         const res = await apiFetch('/api/anilist/push', {
             method: 'POST',
@@ -278,7 +398,7 @@ async function pushAllToAniList() {
         const data = await res.json();
         if (res.ok && data.success) {
             await fetchCalendarAndNotifications();
-            showToast(`AniList Push: ${data.synced || 0} synced, ${data.skipped || 0} unchanged, ${data.failed || 0} failed.`, 'success');
+            showToast(`AniList Push: ${data.synced || 0} synced, ${data.skipped || 0} unchanged (${data.local_only_excluded || 0} local-only), ${data.failed || 0} failed.`, 'success');
         } else {
             showToast(data.error || 'AniList Push Error', 'error');
         }
@@ -301,13 +421,18 @@ async function pullFromMAL() {
         await loadItems();
         renderApp();
         await fetchCalendarAndNotifications();
-        showToast(`MAL Pull Complete! Imported ${data.count} titles.`, 'success');
+        await loadUndoSnapshotsInSyncModal();
+        showToast(`MAL Pull Complete! Imported ${data.count} titles.`, 'success', data.snapshot_id || null);
     } else {
         showToast(data.error || 'MAL Pull failed', 'error');
     }
 }
 
 async function syncSingleToMAL(item) {
+    if (item.local_only) {
+        showToast(`"${item.title}" is marked Local-Only.`, 'error');
+        return;
+    }
     const res = await apiFetch('/api/mal/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -319,8 +444,8 @@ async function syncSingleToMAL(item) {
 }
 
 async function pushAllToMAL() {
-    const items = mediaItems.filter(i => ['anime', 'manga', 'novel'].includes(i.type));
-    showToast(`Smart Delta Pushing ${items.length} titles to MAL in background...`, 'info');
+    const items = mediaItems.filter(i => ['anime', 'manga', 'novel'].includes(i.type) && !i.is_trashed);
+    showToast(`Smart Delta Pushing ${items.length} titles to MAL...`, 'info');
     try {
         const res = await apiFetch('/api/mal/push', {
             method: 'POST',
@@ -330,7 +455,7 @@ async function pushAllToMAL() {
         const data = await res.json();
         if (res.ok && data.success) {
             await fetchCalendarAndNotifications();
-            showToast(`MAL Push: ${data.synced || 0} synced, ${data.skipped || 0} unchanged, ${data.failed || 0} failed.`, 'success');
+            showToast(`MAL Push: ${data.synced || 0} synced, ${data.skipped || 0} unchanged (${data.local_only_excluded || 0} local-only), ${data.failed || 0} failed.`, 'success');
         } else {
             showToast(data.error || 'MAL Push Error', 'error');
         }
@@ -353,13 +478,18 @@ async function pullFromSimkl() {
         await loadItems();
         renderApp();
         await fetchCalendarAndNotifications();
-        showToast(`Simkl Pull Complete! Synced ${data.count} titles.`, 'success');
+        await loadUndoSnapshotsInSyncModal();
+        showToast(`Simkl Pull Complete! Synced ${data.count} titles.`, 'success', data.snapshot_id || null);
     } else {
         showToast(data.error || 'Simkl Pull failed', 'error');
     }
 }
 
 async function syncSingleToSimkl(item) {
+    if (item.local_only) {
+        showToast(`"${item.title}" is marked Local-Only.`, 'error');
+        return;
+    }
     const res = await apiFetch('/api/simkl/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -371,8 +501,8 @@ async function syncSingleToSimkl(item) {
 }
 
 async function pushAllToSimkl() {
-    const items = mediaItems.filter(i => !['manga', 'novel'].includes(i.type));
-    showToast(`Pushing ${items.length} titles to Simkl in background...`, 'info');
+    const items = mediaItems.filter(i => !['manga', 'novel'].includes(i.type) && !i.is_trashed);
+    showToast(`Pushing ${items.length} titles to Simkl...`, 'info');
     try {
         const res = await apiFetch('/api/simkl/push', {
             method: 'POST',
@@ -382,7 +512,7 @@ async function pushAllToSimkl() {
         const data = await res.json();
         if (res.ok && data.success) {
             await fetchCalendarAndNotifications();
-            showToast(`Simkl Push: ${data.synced || 0} synced, ${data.skipped || 0} skipped, ${data.failed || 0} failed.`, 'success');
+            showToast(`Simkl Push: ${data.synced || 0} synced, ${data.skipped || 0} skipped (${data.local_only_excluded || 0} local-only).`, 'success');
         } else {
             showToast(data.error || 'Simkl Push Error', 'error');
         }
@@ -405,13 +535,18 @@ async function pullFromTrakt() {
         await loadItems();
         renderApp();
         await fetchCalendarAndNotifications();
-        showToast(`Trakt Pull Complete! Synced ${data.count} titles.`, 'success');
+        await loadUndoSnapshotsInSyncModal();
+        showToast(`Trakt Pull Complete! Synced ${data.count} titles.`, 'success', data.snapshot_id || null);
     } else {
         showToast(data.error || 'Trakt Pull failed', 'error');
     }
 }
 
 async function syncSingleToTrakt(item) {
+    if (item.local_only) {
+        showToast(`"${item.title}" is marked Local-Only.`, 'error');
+        return;
+    }
     const res = await apiFetch('/api/trakt/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -423,8 +558,8 @@ async function syncSingleToTrakt(item) {
 }
 
 async function pushAllToTrakt() {
-    const items = mediaItems.filter(i => !['manga', 'novel'].includes(i.type));
-    showToast(`Pushing ${items.length} titles to Trakt.tv in background...`, 'info');
+    const items = mediaItems.filter(i => !['manga', 'novel'].includes(i.type) && !i.is_trashed);
+    showToast(`Pushing ${items.length} titles to Trakt.tv...`, 'info');
     try {
         const res = await apiFetch('/api/trakt/push', {
             method: 'POST',
@@ -434,7 +569,7 @@ async function pushAllToTrakt() {
         const data = await res.json();
         if (res.ok && data.success) {
             await fetchCalendarAndNotifications();
-            showToast(`Trakt Push: ${data.synced || 0} synced, ${data.skipped || 0} skipped, ${data.failed || 0} failed.`, 'success');
+            showToast(`Trakt Push: ${data.synced || 0} synced, ${data.skipped || 0} skipped (${data.local_only_excluded || 0} local-only).`, 'success');
         } else {
             showToast(data.error || 'Trakt Push Error', 'error');
         }
@@ -443,7 +578,7 @@ async function pushAllToTrakt() {
     }
 }
 
-// --- CENTRAL CATALOG & QUICK ADD (HIDES TITLES ALREADY IN YOUR VAULT!) ---
+// --- CENTRAL CATALOG & QUICK ADD (HIDES OWNED TITLES & PRESERVES SEASON) ---
 function openApiSearchModal() {
     if (isReadOnlyVault()) return;
     document.getElementById('api-modal').classList.remove('hidden');
@@ -503,10 +638,10 @@ function renderCatalogResults(list) {
     const resC = document.getElementById('api-results');
     if (!resC) return;
 
-    // Also filter client-side against mediaItems so any just-added title is hidden immediately
-    const ownedTitles = new Set(mediaItems.map(i => (i.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '')));
-    const ownedAnilist = new Set(mediaItems.map(i => i.anilistId).filter(Boolean));
-    const ownedMal = new Set(mediaItems.map(i => i.malId).filter(Boolean));
+    const activeVault = mediaItems.filter(i => !i.is_trashed);
+    const ownedTitles = new Set(activeVault.map(i => (i.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '')));
+    const ownedAnilist = new Set(activeVault.map(i => i.anilistId).filter(Boolean));
+    const ownedMal = new Set(activeVault.map(i => i.malId).filter(Boolean));
 
     const unownedList = (list || []).filter(m => {
         if (m.anilistId && ownedAnilist.has(m.anilistId)) return false;
@@ -521,30 +656,40 @@ function renderCatalogResults(list) {
         return;
     }
 
-    resC.innerHTML = unownedList.map((m, idx) => `
-        <div id="catalog-card-${idx}" class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center gap-4">
-            <img src="${escapeHtml(m.thumbnail || 'https://placehold.co/100x150')}" class="w-12 h-16 object-cover rounded shrink-0">
-            <div class="flex-1 min-w-0">
-                <div class="flex items-center gap-2">
-                    <span class="px-1.5 py-0.5 text-[9px] font-bold uppercase rounded bg-indigo-500/20 text-indigo-300">${escapeHtml(m.type || currentType)}</span>
-                    <h4 class="text-sm font-bold text-white truncate">${escapeHtml(m.title)}</h4>
+    resC.innerHTML = unownedList.map((m, idx) => {
+        const sBadge = (m.release_season && m.season_year) ? `${m.release_season} ${m.season_year}` : (m.season_year || '');
+        return `
+            <div id="catalog-card-${idx}" class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center gap-4">
+                <img src="${escapeHtml(m.thumbnail || 'https://placehold.co/100x150')}" class="w-12 h-16 object-cover rounded shrink-0">
+                <div class="flex-1 min-w-0">
+                    <div class="flex items-center gap-2">
+                        <span class="px-1.5 py-0.5 text-[9px] font-bold uppercase rounded bg-indigo-500/20 text-indigo-300">${escapeHtml(m.type || currentType)}</span>
+                        <h4 class="text-sm font-bold text-white truncate">${escapeHtml(m.title)}</h4>
+                    </div>
+                    <p class="text-xs text-slate-400 font-mono truncate">${escapeHtml(m.altTitles || '')}</p>
+                    <div class="flex items-center gap-2 mt-1 flex-wrap">
+                        <span class="text-[10px] text-indigo-400">${escapeHtml(m.release_status || 'Released')}</span>
+                        ${sBadge ? `<span class="text-[10px] text-emerald-400 font-semibold">🗓️ ${escapeHtml(String(sBadge))}</span>` : ''}
+                        ${m.mean_score ? `<span class="text-[10px] text-amber-400 font-bold">★ ${(m.mean_score / 10).toFixed(1)}</span>` : ''}
+                        ${(m.genres || []).slice(0, 3).map(g => `<span class="text-[9px] px-1.5 py-0.2 bg-slate-900 border border-slate-800 text-slate-300 rounded">${escapeHtml(g)}</span>`).join('')}
+                    </div>
                 </div>
-                <p class="text-xs text-slate-400 font-mono truncate">${escapeHtml(m.altTitles || '')}</p>
-                <div class="flex items-center gap-2 mt-1 flex-wrap">
-                    <span class="text-[10px] text-indigo-400">${escapeHtml(m.release_status || 'Released')}</span>
-                    ${m.mean_score ? `<span class="text-[10px] text-amber-400 font-bold">★ ${(m.mean_score / 10).toFixed(1)}</span>` : ''}
-                    ${(m.genres || []).slice(0, 3).map(g => `<span class="text-[9px] px-1.5 py-0.2 bg-slate-900 border border-slate-800 text-slate-300 rounded">${escapeHtml(g)}</span>`).join('')}
+                <div class="flex flex-col gap-1.5 shrink-0">
+                    <button onclick='importCatalogResult(${JSON.stringify(m).replace(/'/g, "&#39;")}, "catalog-card-${idx}", false)' class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shadow">
+                        + Quick Add
+                    </button>
+                    <button onclick='importCatalogResult(${JSON.stringify(m).replace(/'/g, "&#39;")}, "catalog-card-${idx}", true)' class="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-amber-300 border border-slate-800 rounded-lg text-[10px] font-semibold">
+                        📥 To Inbox
+                    </button>
                 </div>
             </div>
-            <button onclick='importCatalogResult(${JSON.stringify(m).replace(/'/g, "&#39;")}, "catalog-card-${idx}")' class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shrink-0 shadow">
-                + Quick Add
-            </button>
-        </div>
-    `).join('');
+        `;
+    }).join('');
 }
 
-async function importCatalogResult(m, cardDomId = null) {
+async function importCatalogResult(m, cardDomId = null, toInbox = false) {
     const resolvedType = m.type || currentType;
+    const defaultStatus = toInbox ? 'To Review' : (['manga', 'novel'].includes(resolvedType) ? 'Plan to Read' : 'Plan to Watch');
     const newItem = {
         id: m.anilistId ? `anilist-${m.anilistId}` : (m.malId ? `mal-${resolvedType}-${m.malId}` : `item-${Date.now()}`),
         type: resolvedType,
@@ -556,24 +701,25 @@ async function importCatalogResult(m, cardDomId = null) {
         title: m.title,
         altTitles: m.altTitles || '',
         thumbnail: m.thumbnail || '',
-        status: ['manga', 'novel'].includes(resolvedType) ? 'Plan to Read' : 'Plan to Watch',
+        status: defaultStatus,
         progress: 0,
         total: m.total || 0,
+        progress_unit: ['manga', 'novel'].includes(resolvedType) ? 'chapters' : 'episodes',
         score: 0,
         notes: '',
         genres: m.genres || [],
         description: m.description || '',
         release_status: m.release_status || '',
+        release_season: (m.release_season || '').toUpperCase(),
         season_year: m.season_year || 0,
         is_shared: false
     };
     await saveItemToDB(newItem);
     await loadItems();
     renderApp();
-    // Immediately remove the added card from the Central Catalog modal so you don't see it again!
     if (cardDomId) {
         const el = document.getElementById(cardDomId);
         if (el) el.remove();
     }
-    showToast(`Quick-Added "${m.title}" to your Vault!`, 'success');
+    showToast(toInbox ? `📥 Saved "${m.title}" to your Inbox (To Review)!` : `Quick-Added "${m.title}" to your Vault!`, 'success');
 }
