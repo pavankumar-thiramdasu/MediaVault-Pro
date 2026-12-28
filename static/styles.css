@@ -63,6 +63,7 @@ html:not(.dark) ::-webkit-scrollbar-track {
 ::-webkit-scrollbar-thumb:hover {
     background: #475569;
 }
+
 .line-clamp-1 {
     display: -webkit-box;
     -webkit-line-clamp: 1;

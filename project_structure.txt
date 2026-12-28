@@ -1,7 +1,0 @@
-MediaVault_Pro/
-├── app.py           # Main Server (Multi-user, SQLite WAL, Tailscale/LAN HTTPS, Static router)
-├── oauth_sync.py    # 1-Click OAuth2 + Pull/Push/Search for AniList, MAL, Simkl & Trakt
-├── index.html       # Clean HTML UI (Anime, Manga, K-Drama, TV Shows & Movies)
-├── styles.css       # Dark/Light theme styles & scrollbars
-├── app_core.js      # Core UI, Multi-User Auth, Partial Sharing, Modals, Excel/JSON Export
-└── app_sync.js      # 1-Click OAuth Connect, Provider Sync (AniList/MAL/Simkl/Trakt) & Auto-Fetch
