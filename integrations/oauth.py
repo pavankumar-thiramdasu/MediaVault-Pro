@@ -1,12 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.3 — OAuth 2.0 PKCE Authorize URL Builder & Callback Handler
-# ==============================================================================
-# [STUDY NOTE]:
-# - Builds provider-specific OAuth 2.0 authorization URLs with PKCE (`plain` for
-#   MyAnimeList, `S256` for Simkl, Trakt & Comick, standard code flow for AniList).
-# - `handle_oauth_callback()` atomically consumes the single-use `state` token
-#   from SQLite and verifies that the active logged-in session matches the user
-#   who initiated the OAuth flow.
+# MediaVault Pro v6.4 — OAuth 2.0 PKCE Authorize URL Builder & Callback Handler
 # ==============================================================================
 
 import base64
@@ -30,6 +23,10 @@ COMICK_REVOKE_URL = "https://comick.dev/api/auth/oauth2/revoke"
 COMICK_RESOURCE = "https://api.comick.dev/integrations/v1"
 COMICK_SCOPES = "library:read library:write offline_access"
 
+MANGABAKA_AUTHORIZE_URL = "https://mangabaka.org/auth/oauth2/authorize"
+MANGABAKA_TOKEN_URL = "https://mangabaka.org/auth/oauth2/token"
+MANGABAKA_SCOPES = "openid library.read library.write offline_access"
+
 
 def _build_basic_auth_header(client_id: str, client_secret: str) -> str:
     raw = f"{urllib.parse.quote(client_id, safe='')}:{urllib.parse.quote(client_secret, safe='')}"
@@ -47,7 +44,7 @@ def build_oauth_authorize_url(user_id: str, provider: str, base_url: str):
         return None, "Authentication required to start OAuth connection."
 
     provider = str(provider or "").lower().strip()
-    if provider not in ("mal", "anilist", "simkl", "trakt", "comick"):
+    if provider not in ("mal", "anilist", "simkl", "trakt", "comick", "mangabaka"):
         return None, f"Unsupported OAuth provider: {provider}"
 
     clean_base = str(base_url or "").strip().rstrip("/")
@@ -64,7 +61,7 @@ def build_oauth_authorize_url(user_id: str, provider: str, base_url: str):
     else:
         redirect_uri = f"{clean_base}/api/oauth/callback/{provider}"
 
-    ttl = 600 if provider == "comick" else 900
+    ttl = 600 if provider in ("comick", "mangabaka") else 900
     state, verifier = create_oauth_state(clean_uid, provider, redirect_uri, ttl_seconds=ttl)
 
     if provider == "mal":
@@ -137,6 +134,23 @@ def build_oauth_authorize_url(user_id: str, provider: str, base_url: str):
             "code_challenge_method": "S256",
         }
         return f"{COMICK_AUTHORIZE_URL}?{urllib.parse.urlencode(params)}", None
+
+    if provider == "mangabaka":
+        code_challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("utf-8")).digest())
+            .rstrip(b"=")
+            .decode("utf-8")
+        )
+        params = {
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "scope": MANGABAKA_SCOPES,
+            "state": state,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+        }
+        return f"{MANGABAKA_AUTHORIZE_URL}?{urllib.parse.urlencode(params)}", None
 
     return None, f"Unsupported OAuth provider: {provider}"
 
@@ -283,6 +297,27 @@ def handle_oauth_callback(
                 form_body=form,
                 user_id=user_id,
             )
+
+        elif provider == "mangabaka":
+            form = {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": redirect_uri,
+                "code_verifier": verifier,
+            }
+            req_headers = {}
+            if client_secret:
+                req_headers["Authorization"] = _build_basic_auth_header(client_id, client_secret)
+            else:
+                form["client_id"] = client_id
+            token_data = http_json_request(
+                MANGABAKA_TOKEN_URL,
+                "POST",
+                headers=req_headers,
+                form_body=form,
+                user_id=user_id,
+            )
+
         else:
             return False, provider, "Unknown provider"
 

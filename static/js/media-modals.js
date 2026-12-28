@@ -1,11 +1,13 @@
 // ============================================================================
-// MediaVault Pro v6.3 — Stats, Detail, Edit Modals, Quicksearch, Wiki & Adaptation
+// MediaVault Pro v6.4 — Stats, Detail, Edit Modals, Quicksearch, Wiki & Adaptation
 // (static/js/media-modals.js)
 // ============================================================================
 
 const ADAPTATION_CACHE_KEY = 'mv_anime_adaptation_cache_v1';
 const ADAPTATION_FOUND_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const ADAPTATION_MISS_TTL_MS = 3 * 24 * 60 * 60 * 1000;   // 3 days
+
+let pendingEditExternalMeta = {};
 
 function isCurrentlyOffline() {
     return typeof isOfflineMode !== 'undefined' && !!isOfflineMode;
@@ -131,7 +133,6 @@ function renderDetailLinks(item) {
         return;
     }
 
-    // Show reading/watching sites first, then Wiki links cleanly tagged with 📖
     const ordered = [
         ...entries.filter(e => !e.isWiki),
         ...entries.filter(e => e.isWiki),
@@ -157,7 +158,6 @@ function renderDetailLinks(item) {
             `;
         }
 
-        // Preserve main series page link pill + add compact Ch. N jump pill when predictable & progress >= 1
         const showJumpPill = target.isChapterJump && target.href !== entry.url;
         if (showJumpPill) {
             return `
@@ -357,6 +357,7 @@ async function appendLinkToActiveDetailItem(rawUrl, preferredLabel = '', forceWi
     await saveItemToDB(item);
     renderDetailLinks(item);
     refreshDetailQuicksearchLinks();
+    if (typeof renderSiteFilterDropdown === 'function') renderSiteFilterDropdown();
     renderApp();
     showToast(`Saved ${label} link to "${item.title}"!`, 'success');
     return true;
@@ -412,7 +413,7 @@ async function pasteAndSaveDetailLink(preferredSiteName = '') {
     if (ok && input) input.value = '';
 }
 
-// --- INFO-ONLY ANIME ADAPTATION LOOKUP (INDEXEDDB + LOCALSTORAGE CACHE) ---
+// --- INFO-ONLY ANIME ADAPTATION LOOKUP (ANILIST + MANGAUPDATES FALLBACK) ---
 function readAdaptationCache() {
     try {
         return JSON.parse(localStorage.getItem(ADAPTATION_CACHE_KEY) || '{}') || {};
@@ -467,6 +468,20 @@ function formatAdaptationStatus(status) {
     return map[String(status || '').toUpperCase()] || '';
 }
 
+function buildMangaUpdatesAdaptationFallback(item) {
+    const note = String((item && item.adaptation_note) || '').trim();
+    if (!note || !/anime\s+adaptation/i.test(note)) return null;
+    const detailText = note.replace(/^anime\s+adaptation\s*/i, '').replace(/^\((.*)\)$/, '$1').trim();
+    return {
+        found: true,
+        title: item.title || 'Anime Adaptation',
+        format: 'MangaUpdates',
+        statusLabel: detailText || 'Confirmed Adaptation',
+        year: 0,
+        episodes: 0,
+    };
+}
+
 function renderAnimeAdaptationBanner(adaptation) {
     const banner = document.getElementById('detail-adaptation-banner');
     if (!banner) return;
@@ -499,6 +514,12 @@ async function loadAnimeAdaptationInfo(item) {
     banner.innerHTML = '';
 
     if (!item || (item.type !== 'manga' && item.type !== 'novel')) return;
+
+    // Immediately show MangaUpdates anime adaptation metadata if already backfilled in SQLite
+    const muFallback = buildMangaUpdatesAdaptationFallback(item);
+    if (muFallback) {
+        renderAnimeAdaptationBanner(muFallback);
+    }
 
     const cacheKey = item.anilistId
         ? `al:${item.anilistId}`
@@ -615,6 +636,20 @@ function ensureDetailComickSyncButton() {
     return btn;
 }
 
+function ensureDetailMangaBakaSyncButton() {
+    let btn = document.getElementById('detail-sync-mangabaka-btn');
+    if (btn) return btn;
+    const anchor = document.getElementById('detail-sync-comick-btn') || document.getElementById('detail-sync-mal-btn');
+    if (!anchor || !anchor.parentNode) return null;
+    btn = document.createElement('button');
+    btn.id = 'detail-sync-mangabaka-btn';
+    btn.type = 'button';
+    btn.className = 'px-2.5 py-1.5 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/40 rounded-lg text-xs font-semibold transition-all';
+    btn.innerText = '↑ MangaBaka';
+    anchor.insertAdjacentElement('afterend', btn);
+    return btn;
+}
+
 async function openDetailModal(id) {
     const item = mediaItems.find(i => i.id === id);
     if (!item) return;
@@ -683,7 +718,7 @@ async function openDetailModal(id) {
             provBox.innerHTML = `
                 <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                     <span>Field Provenance: <code class="text-slate-300">${escapeHtml(provEntries.join(' • '))}</code></span>
-                    ${(item.anilistId || item.malId) ? `<button type="button" onclick="restoreFieldToApiDefault('${escapeJsString(item.id)}', 'title')" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Reset Title to API</button>` : ''}
+                    ${(item.anilistId || item.malId || item.mangabakaId) ? `<button type="button" onclick="restoreFieldToApiDefault('${escapeJsString(item.id)}', 'title')" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Reset Title to API</button>` : ''}
                 </div>
             `;
             provBox.classList.remove('hidden');
@@ -698,7 +733,6 @@ async function openDetailModal(id) {
     document.getElementById('detail-status-badge').innerText = item.status;
     refreshDetailShareBadge(item);
 
-    // Click-to-type inline progress inside Detail Modal (keeps total with '?' or populated number)
     const detailProgEl = document.getElementById('detail-progress');
     if (detailProgEl) {
         const staleInput = detailProgEl.nextElementSibling;
@@ -820,6 +854,13 @@ async function openDetailModal(id) {
         comickBtn.onclick = guardOfflineSync(typeof syncSingleToComick === 'function' ? syncSingleToComick : null);
     }
 
+    const mbBtn = ensureDetailMangaBakaSyncButton();
+    if (mbBtn) {
+        const supportsMangaBaka = ['manga', 'novel'].includes(item.type);
+        mbBtn.classList.toggle('hidden', !supportsMangaBaka);
+        mbBtn.onclick = guardOfflineSync(typeof syncSingleToMangaBaka === 'function' ? syncSingleToMangaBaka : null);
+    }
+
     switchDetailTab('overview');
     document.getElementById('detail-modal').classList.remove('hidden');
     if (typeof lucide !== 'undefined') lucide.createIcons();
@@ -871,6 +912,7 @@ function openEditModal(id = null) {
         return;
     }
     document.getElementById('edit-form').reset();
+    pendingEditExternalMeta = {};
 
     const matchBox = document.getElementById('edit-match-results');
     if (matchBox) {
@@ -940,10 +982,11 @@ function openEditModal(id = null) {
 }
 
 function closeEditModal() {
+    pendingEditExternalMeta = {};
     closeModalById('edit-modal');
 }
 
-// --- EDIT MODAL: MULTI-SOURCE METADATA MATCHER (ANILIST + COMICK + MANGADEX + MAL) ---
+// --- EDIT MODAL: MULTI-SOURCE METADATA MATCHER (ANILIST + MANGABAKA + COMICK + MANGADEX + MANGAUPDATES + MAL) ---
 let editMatchCandidates = [];
 
 async function searchMetadataForEditModal() {
@@ -965,7 +1008,7 @@ async function searchMetadataForEditModal() {
     }
 
     box.classList.remove('hidden');
-    box.innerHTML = `<p class="text-[11px] text-indigo-400 p-2">Searching AniList, Comick, MangaDex & MAL for "${escapeHtml(query)}"...</p>`;
+    box.innerHTML = `<p class="text-[11px] text-indigo-400 p-2">Searching AniList, MangaBaka, Comick, MangaDex, MangaUpdates & MAL for "${escapeHtml(query)}"...</p>`;
 
     try {
         const res = await apiFetch(`/api/enrich/search?q=${encodeURIComponent(query)}&type=${encodeURIComponent(mtype)}`);
@@ -989,14 +1032,19 @@ async function searchMetadataForEditModal() {
         }
 
         const fallbackCover = 'https://placehold.co/60x90/1e293b/94a3b8?text=No+Cover';
+        const badgeStyles = {
+            MangaBaka: 'bg-purple-500/20 text-purple-300',
+            MangaUpdates: 'bg-amber-500/20 text-amber-300',
+            Comick: 'bg-teal-500/20 text-teal-300',
+            MangaDex: 'bg-orange-500/20 text-orange-300',
+            MAL: 'bg-blue-500/20 text-blue-300',
+            AniList: 'bg-indigo-500/20 text-indigo-300'
+        };
+
         box.innerHTML = editMatchCandidates.map((m, idx) => {
             const safeThumb = escapeHtml(sanitizeExternalUrl(m.thumbnail, fallbackCover));
             const hasDesc = Boolean(m.description && m.description.trim());
-            const badgeCls = m.source_api === 'Comick'
-                ? 'bg-teal-500/20 text-teal-300'
-                : (m.source_api === 'MangaDex'
-                    ? 'bg-orange-500/20 text-orange-300'
-                    : (m.source_api === 'MAL' ? 'bg-blue-500/20 text-blue-300' : 'bg-indigo-500/20 text-indigo-300'));
+            const badgeCls = badgeStyles[m.source_api] || 'bg-indigo-500/20 text-indigo-300';
             return `
                 <div class="bg-slate-900 border border-slate-800 rounded-lg p-2 flex items-center gap-2.5">
                     <img src="${safeThumb}" data-match-thumb="1" class="w-9 h-12 object-cover rounded shrink-0">
@@ -1039,6 +1087,13 @@ function applyEditMatchCandidate(idx) {
     }
     if (m.anilistId) document.getElementById('edit-anilist-id').value = m.anilistId;
     if (m.malId) document.getElementById('edit-mal-id').value = m.malId;
+    if (m.mangabakaId) pendingEditExternalMeta.mangabakaId = parseInt(m.mangabakaId, 10);
+    if (m.mangaupdatesId) pendingEditExternalMeta.mangaupdatesId = parseInt(m.mangaupdatesId, 10);
+    if (m.mu_enriched_at) pendingEditExternalMeta.mu_enriched_at = m.mu_enriched_at;
+    if (m.release_status) pendingEditExternalMeta.release_status = m.release_status;
+    if (m.adaptation_note && document.getElementById('edit-adaptation-note') && !document.getElementById('edit-adaptation-note').value.trim()) {
+        document.getElementById('edit-adaptation-note').value = m.adaptation_note;
+    }
     if (m.season_year && !document.getElementById('edit-season-year').value) {
         document.getElementById('edit-season-year').value = m.season_year;
     }
@@ -1079,6 +1134,10 @@ async function handleSaveItem(e) {
         traktId: document.getElementById('edit-trakt-id').value ? parseInt(document.getElementById('edit-trakt-id').value, 10) : null,
         tmdbId: document.getElementById('edit-tmdb-id').value ? parseInt(document.getElementById('edit-tmdb-id').value, 10) : null,
         imdbId: document.getElementById('edit-imdb-id').value.trim() || null,
+        mangabakaId: pendingEditExternalMeta.mangabakaId ?? existing.mangabakaId ?? null,
+        mangaupdatesId: pendingEditExternalMeta.mangaupdatesId ?? existing.mangaupdatesId ?? null,
+        mu_enriched_at: pendingEditExternalMeta.mu_enriched_at ?? existing.mu_enriched_at ?? '',
+        release_status: pendingEditExternalMeta.release_status || existing.release_status || '',
         title: document.getElementById('edit-title').value.trim(),
         altTitles: document.getElementById('edit-alt-titles').value.trim(),
         thumbnail: document.getElementById('edit-thumbnail').value.trim(),
@@ -1101,6 +1160,7 @@ async function handleSaveItem(e) {
         sync_locked: document.getElementById('edit-sync-locked') ? document.getElementById('edit-sync-locked').checked : false,
         local_only: document.getElementById('edit-local-only') ? document.getElementById('edit-local-only').checked : false
     };
+    pendingEditExternalMeta = {};
     await saveItemToDB(item);
     await loadItems();
     renderApp();

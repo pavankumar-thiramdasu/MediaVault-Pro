@@ -1,10 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.3 — Provider Sync & Dry-Run Workflow Service (services/sync_service.py)
-# ==============================================================================
-# [STUDY NOTE]:
-# - Centralizes the dry-run diff calculator (`compute_pull_dry_run`), the
-#   "Caught Up" status preservation rule, and provider sync dispatching across
-#   AniList, MyAnimeList, Simkl, Trakt.tv, and Comick.dev.
+# MediaVault Pro v6.4 — Provider Sync & Dry-Run Workflow Service (services/sync_service.py)
 # ==============================================================================
 
 from database.connection import redact_secrets
@@ -68,7 +63,6 @@ def preserve_caught_up_status(match: dict, mapped_st: str, remote_prog: int) -> 
     return mapped_st
 
 
-# Aliases for internal backward compatibility
 _compute_pull_dry_run = compute_pull_dry_run
 _preserve_caught_up_status = preserve_caught_up_status
 
@@ -84,14 +78,15 @@ def execute_provider_sync(user_id: str, provider: str, direction: str, items: li
     from integrations.simkl import pull_from_simkl, push_to_simkl
     from integrations.trakt import pull_from_trakt, push_to_trakt
     from integrations.comick import pull_from_comick, push_to_comick
+    from integrations.mangabaka import pull_from_mangabaka, push_to_mangabaka
 
     provider = str(provider or "").lower().strip()
     direction = str(direction or "").lower().strip()
-    if provider not in ("anilist", "mal", "simkl", "trakt", "comick") or direction not in ("pull", "push"):
+    if provider not in ("anilist", "mal", "simkl", "trakt", "comick", "mangabaka") or direction not in ("pull", "push"):
         return False, {"error": "Endpoint not found"}, 404
 
     items_list = items if isinstance(items, list) else []
-    tok = None  # Always resolved from encrypted user_settings in SQLite
+    tok = None
 
     try:
         if provider == "anilist":
@@ -117,6 +112,12 @@ def execute_provider_sync(user_id: str, provider: str, direction: str, items: li
                 pull_from_comick(user_id, tok, dry_run=dry_run)
                 if direction == "pull"
                 else push_to_comick(user_id, items_list, tok, dry_run=dry_run)
+            )
+        elif provider == "mangabaka":
+            res = (
+                pull_from_mangabaka(user_id, tok, dry_run=dry_run)
+                if direction == "pull"
+                else push_to_mangabaka(user_id, items_list, tok, dry_run=dry_run)
             )
         else:
             res = (

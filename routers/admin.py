@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.2 (FastAPI) — Admin Controls, Encrypted Backups & Network
+# MediaVault Pro v6.4 (FastAPI) — Admin Controls, Encrypted Backups & Network
 # ==============================================================================
 
 import os
@@ -118,6 +118,8 @@ def api_admin_oauth_config(
             "anilist": bool(srv_cfg_public.get("anilist_client_id")),
             "simkl": bool(srv_cfg_public.get("simkl_client_id")),
             "trakt": bool(srv_cfg_public.get("trakt_client_id")),
+            "comick": bool(srv_cfg_public.get("comick_client_id")),
+            "mangabaka": bool(srv_cfg_public.get("mangabaka_client_id")),
         },
     }
 

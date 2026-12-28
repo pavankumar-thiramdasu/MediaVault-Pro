@@ -1,5 +1,5 @@
 // ============================================================================
-// MediaVault Pro v6.3 — Global State, CSRF API Client, Offline Sync & Storage
+// MediaVault Pro v6.4 — Global State, CSRF API Client, Offline Sync & Storage
 // (static/js/api.js)
 // ============================================================================
 
@@ -60,7 +60,7 @@ let userSettingsCache = {};
 let serverOAuthConfigCache = {};
 let pendingImportItems = [];
 
-// Offline Retention & Tailscale Auto-Sync State (v6.3)
+// Offline Retention & Tailscale Auto-Sync State
 const STATUS_PROBE_TIMEOUT_MS = 4000;
 const ITEMS_FETCH_TIMEOUT_MS = 6500;
 const RECONNECT_POLL_INTERVAL_MS = 25000;
@@ -112,10 +112,10 @@ function updateOfflineStatusBanner() {
         if (isOfflineMode) {
             badge.innerText = offlinePendingCount > 0
                 ? `Offline (${offlinePendingCount} pending)`
-                : 'Offline Cache v6.3';
+                : 'Offline Cache v6.4';
             badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30';
         } else if (usePythonSQLite) {
-            badge.innerText = 'FastAPI SQLite v6.3';
+            badge.innerText = 'FastAPI SQLite v6.4';
             badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
         } else {
             badge.innerText = 'IndexedDB Mode';
@@ -224,7 +224,7 @@ function enterOfflineModeFromActiveSession(notifyUser = true) {
 async function loadHtmlPartials() {
     const container = document.getElementById('modals-root');
     if (!container || document.getElementById('users-modal')) return;
-    const partials = ['/static/modals-account.html?v=6.3', '/static/modals-vault.html?v=6.3'];
+    const partials = ['/static/modals-account.html?v=6.4', '/static/modals-vault.html?v=6.4'];
     for (const url of partials) {
         try {
             const res = await fetch(url);

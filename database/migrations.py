@@ -1,13 +1,12 @@
 # ==============================================================================
-# MediaVault Pro v6.2 — Schema Initialization, Safe v5->v6.2 Migrations & Indexes
+# MediaVault Pro v6.4 — Schema Initialization, Safe Migrations & Indexes
+# (database/migrations.py)
 # ==============================================================================
-# [STUDY NOTE]:
-# - Automatically creates a verified encrypted backup (`.db.enc`) before running
-#   any schema migration on an existing database, aborting immediately if the
-#   backup fails[cite: 5, 20].
-# - Rebuilds legacy pre-v6 tables to enforce `ON DELETE CASCADE` foreign keys
-#   so deleting a user cleanly removes all of their child rows[cite: 5, 20].
-# - Creates composite B-Tree indexes for fast filtering and sorting[cite: 5].
+# - Creates a verified encrypted backup (.db.enc) before running legacy v5->v6
+#   schema rebuilds on an existing database.
+# - Automatically adds v6.4 columns (`mangabaka_id`, `mangaupdates_id`,
+#   `mu_enriched_at`) via safe idempotent ALTER TABLE statements on startup.
+# - Creates composite B-Tree indexes for fast vault filtering and cross-site sync.
 # ==============================================================================
 
 import os
@@ -70,6 +69,8 @@ _V6_USER_FK_TABLE_SCHEMAS = {
             traktId INTEGER,
             tmdbId INTEGER,
             imdbId TEXT,
+            mangabaka_id INTEGER,
+            mangaupdates_id INTEGER,
             title TEXT,
             altTitles TEXT,
             thumbnail TEXT,
@@ -103,6 +104,7 @@ _V6_USER_FK_TABLE_SCHEMAS = {
             is_archived INTEGER DEFAULT 0,
             is_trashed INTEGER DEFAULT 0,
             provenance_json TEXT DEFAULT '{}',
+            mu_enriched_at TEXT DEFAULT '',
             updated_at TEXT DEFAULT '',
             PRIMARY KEY (user_id, id),
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -170,7 +172,7 @@ def _parse_json_list_local(raw_val):
 def _table_has_valid_user_cascade_fk(cur: sqlite3.Cursor, tbl_name: str) -> bool:
     """
     Verifies that tbl_name has a FOREIGN KEY on user_id referencing users(id)
-    with explicit ON DELETE CASCADE behavior[cite: 5].
+    with explicit ON DELETE CASCADE behavior.
     """
     cur.execute(f"PRAGMA foreign_key_list({tbl_name})")
     fks = cur.fetchall()
@@ -186,7 +188,7 @@ def _table_has_valid_user_cascade_fk(cur: sqlite3.Cursor, tbl_name: str) -> bool
 def _database_needs_v6_migration(target_db: str) -> bool:
     """
     Inspects an existing SQLite database before any schema modifications to
-    determine whether a pre-migration encrypted backup is required[cite: 5].
+    determine whether a pre-migration encrypted backup is required.
     """
     with get_db_connection(target_db) as conn:
         cur = conn.cursor()
@@ -198,7 +200,7 @@ def _database_needs_v6_migration(target_db: str) -> bool:
         if "schema_migrations" not in existing_tables:
             return True
 
-        cur.execute("SELECT version FROM schema_migrations WHERE version IN ('6.0', '6.1', '6.2')")
+        cur.execute("SELECT version FROM schema_migrations WHERE version IN ('6.0', '6.1', '6.2', '6.3', '6.4')")
         versions = {r[0] for r in cur.fetchall()}
         if "6.1" not in versions:
             return True
@@ -216,7 +218,7 @@ def _rebuild_v5_tables_without_foreign_keys(conn: sqlite3.Connection) -> list:
     """
     Rebuilds any user-scoped table that is missing FOREIGN KEY (user_id)
     REFERENCES users(id) ON DELETE CASCADE while preserving all original
-    columns, data, and orphaned user records[cite: 5].
+    columns, data, and orphaned user records.
     """
     cur = conn.cursor()
     rebuilt_tables = []
@@ -290,9 +292,8 @@ def _rebuild_v5_tables_without_foreign_keys(conn: sqlite3.Connection) -> list:
 def init_sqlite_db():
     """
     Initializes SQLite tables, enforces a verified encrypted backup before
-    migrating any existing database, rebuilds legacy tables to enforce
-    ON DELETE CASCADE foreign keys, encrypts plaintext OAuth secrets at rest,
-    and creates B-tree indexes[cite: 5].
+    migrating legacy databases, safely adds v6.4 columns via ALTER TABLE,
+    encrypts plaintext OAuth secrets at rest, and creates B-tree indexes.
     """
     with DB_LOCK:
         target_db = config.resolve_project_path(config.DB_FILE)
@@ -435,6 +436,8 @@ def init_sqlite_db():
                     traktId INTEGER,
                     tmdbId INTEGER,
                     imdbId TEXT,
+                    mangabaka_id INTEGER,
+                    mangaupdates_id INTEGER,
                     title TEXT,
                     altTitles TEXT,
                     thumbnail TEXT,
@@ -468,6 +471,7 @@ def init_sqlite_db():
                     is_archived INTEGER DEFAULT 0,
                     is_trashed INTEGER DEFAULT 0,
                     provenance_json TEXT DEFAULT '{}',
+                    mu_enriched_at TEXT DEFAULT '',
                     updated_at TEXT DEFAULT '',
                     PRIMARY KEY (user_id, id),
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -482,6 +486,8 @@ def init_sqlite_db():
                 ("traktId", "INTEGER"),
                 ("tmdbId", "INTEGER"),
                 ("imdbId", "TEXT"),
+                ("mangabaka_id", "INTEGER"),
+                ("mangaupdates_id", "INTEGER"),
                 ("progress_unit", "TEXT DEFAULT ''"),
                 ("score", "INTEGER DEFAULT 0"),
                 ("notes", "TEXT DEFAULT ''"),
@@ -505,6 +511,7 @@ def init_sqlite_db():
                 ("is_archived", "INTEGER DEFAULT 0"),
                 ("is_trashed", "INTEGER DEFAULT 0"),
                 ("provenance_json", "TEXT DEFAULT '{}'"),
+                ("mu_enriched_at", "TEXT DEFAULT ''"),
                 ("updated_at", "TEXT DEFAULT ''"),
             ]
             for col_name, col_type in new_columns:
@@ -521,6 +528,8 @@ def init_sqlite_db():
                     traktId INTEGER,
                     tmdbId INTEGER,
                     imdbId TEXT,
+                    mangabaka_id INTEGER,
+                    mangaupdates_id INTEGER,
                     title TEXT,
                     altTitles TEXT,
                     thumbnail TEXT,
@@ -540,8 +549,13 @@ def init_sqlite_db():
             """)
             cur.execute("PRAGMA table_info(catalog_cache)")
             cat_cols = [r[1] for r in cur.fetchall()]
-            if "release_season" not in cat_cols:
-                cur.execute("ALTER TABLE catalog_cache ADD COLUMN release_season TEXT DEFAULT ''")
+            for c_col, c_type in [
+                ("release_season", "TEXT DEFAULT ''"),
+                ("mangabaka_id", "INTEGER"),
+                ("mangaupdates_id", "INTEGER"),
+            ]:
+                if c_col not in cat_cols:
+                    cur.execute(f"ALTER TABLE catalog_cache ADD COLUMN {c_col} {c_type}")
 
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS security_logs (
@@ -617,6 +631,8 @@ def init_sqlite_db():
                 "CREATE INDEX IF NOT EXISTS idx_media_user_shared ON media (user_id, is_shared, is_trashed)",
                 "CREATE INDEX IF NOT EXISTS idx_media_anilist ON media (user_id, anilistId)",
                 "CREATE INDEX IF NOT EXISTS idx_media_mal ON media (user_id, malId)",
+                "CREATE INDEX IF NOT EXISTS idx_media_mangabaka ON media (user_id, mangabaka_id)",
+                "CREATE INDEX IF NOT EXISTS idx_media_mangaupdates ON media (user_id, mangaupdates_id)",
                 "CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)",
                 "CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at)",
                 "CREATE INDEX IF NOT EXISTS idx_notif_user_created ON user_notifications (user_id, created_at DESC)",
@@ -666,7 +682,7 @@ def init_sqlite_db():
                 )
 
             now_iso = datetime.now(timezone.utc).isoformat()
-            for ver in ("6.0", "6.1", "6.2"):
+            for ver in ("6.0", "6.1", "6.2", "6.3", "6.4"):
                 cur.execute(
                     "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
                     (ver, now_iso),
@@ -675,7 +691,7 @@ def init_sqlite_db():
 
 
 def explain_query_plans():
-    """Validates that SQLite uses composite B-tree indexes for primary queries[cite: 5]."""
+    """Validates that SQLite uses composite B-tree indexes for primary queries."""
     plans = {}
     with DB_LOCK:
         with get_db_connection() as conn:

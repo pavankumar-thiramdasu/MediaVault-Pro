@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.3 (FastAPI) — Core Static Shell, PWA, Cover Proxy & MAL Auth
+# MediaVault Pro v6.4 (FastAPI) — Core Static Shell, PWA, Cover Proxy & MAL Auth
 # ==============================================================================
 
 import os
@@ -31,7 +31,7 @@ APP_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" 
 </svg>"""
 
 PWA_MANIFEST_JSON = """{
-  "name": "MediaVault Pro v6.3",
+  "name": "MediaVault Pro v6.4",
   "short_name": "MediaVault",
   "start_url": "/index.html",
   "scope": "/",
@@ -90,7 +90,7 @@ def proxy_mangadex_cover(request: Request, url: str = Query(..., min_length=12, 
             resp = client.get(
                 clean_url,
                 headers={
-                    "User-Agent": "MediaVaultPro/6.3 (local-first personal media tracker)",
+                    "User-Agent": "MediaVaultPro/6.4 (local-first personal media tracker)",
                     "Accept": "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8",
                 },
             )

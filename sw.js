@@ -1,5 +1,5 @@
 // ============================================================================
-// MediaVault Pro v6.3.2 — Network-First PWA Shell + Cover Artwork Cache Worker
+// MediaVault Pro v6.4 — Network-First PWA Shell + Cover Artwork Cache Worker
 // (sw.js)
 // ============================================================================
 // - Shell Assets: Network-First with a 3.5s Tailscale timeout fallback so
@@ -9,8 +9,8 @@
 // - Security: NEVER caches /api/*, OAuth callbacks, or non-GET requests.
 // ============================================================================
 
-const SHELL_CACHE_VERSION = 'mediavault-shell-v6.3.2';
-const COVER_CACHE_VERSION = 'mediavault-covers-v6.3.2';
+const SHELL_CACHE_VERSION = 'mediavault-shell-v6.4';
+const COVER_CACHE_VERSION = 'mediavault-covers-v6.4';
 const MAX_COVER_ENTRIES = 450;
 const SHELL_FETCH_TIMEOUT_MS = 3500;
 const COVER_FETCH_TIMEOUT_MS = 10000;

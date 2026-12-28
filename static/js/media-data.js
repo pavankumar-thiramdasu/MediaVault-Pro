@@ -1,5 +1,5 @@
 // ============================================================================
-// MediaVault Pro v6.3 — Backup, Import/Export & Metadata Enrichment
+// MediaVault Pro v6.4 — Backup, Import/Export & Multi-Source Enrichment
 // (static/js/media-data.js)
 // ============================================================================
 
@@ -46,17 +46,41 @@ function exportJSON() {
 
 function exportExcel() {
     const ws = XLSX.utils.json_to_sheet(mediaItems.map(i => ({
-        ID: i.id, Type: i.type, Title: i.title, AlternateTitles: i.altTitles,
-        Status: i.status, Progress: i.progress, Total: i.total, Unit: i.progress_unit || 'episodes',
-        Score: i.score || 0, Rewatches: i.rewatch_count || 0, Season: i.release_season || '', Year: i.season_year || '',
-        Notes: i.notes || '', AdaptationNote: i.adaptation_note || '',
-        Genres: (i.genres || []).join(', '), Tags: (i.custom_tags || []).join(', '), ThumbnailURL: i.thumbnail,
-        Links: i.links, Description: i.description, Shared: i.is_shared ? 'Yes' : 'No'
+        ID: i.id,
+        Type: i.type,
+        Title: i.title,
+        AlternateTitles: i.altTitles,
+        Status: i.status,
+        Progress: i.progress,
+        Total: i.total,
+        Unit: i.progress_unit || 'episodes',
+        Score: i.score || 0,
+        Rewatches: i.rewatch_count || 0,
+        Season: i.release_season || '',
+        Year: i.season_year || '',
+        Notes: i.notes || '',
+        AdaptationNote: i.adaptation_note || '',
+        Genres: (i.genres || []).join(', '),
+        Tags: (i.custom_tags || []).join(', '),
+        ThumbnailURL: i.thumbnail,
+        Links: i.links,
+        Description: i.description,
+        Shared: i.is_shared ? 'Yes' : 'No',
+        AniListID: i.anilistId || '',
+        MALID: i.malId || '',
+        MangaBakaID: i.mangabakaId || '',
+        MangaUpdatesID: i.mangaupdatesId || ''
     })));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "MediaVault");
     XLSX.writeFile(wb, 'MediaVault_Export.xlsx');
     showToast('Exported Excel', 'success');
+}
+
+function parseOptionalIntCell(val) {
+    if (val === undefined || val === null || val === '') return null;
+    const parsed = parseInt(String(val).trim(), 10);
+    return Number.isNaN(parsed) || parsed <= 0 ? null : parsed;
 }
 
 async function handleFileUpload(e) {
@@ -143,6 +167,10 @@ async function handleFileUpload(e) {
                         return {
                             id: r.ID || r.id || (`imp-${Date.now()}-${idx}`),
                             type: rawType,
+                            anilistId: parseOptionalIntCell(r.AniListID ?? r.anilistId),
+                            malId: parseOptionalIntCell(r.MALID ?? r.malId),
+                            mangabakaId: parseOptionalIntCell(r.MangaBakaID ?? r.mangabakaId ?? r.mangabaka_id),
+                            mangaupdatesId: parseOptionalIntCell(r.MangaUpdatesID ?? r.mangaupdatesId ?? r.mangaupdates_id),
                             title: titleVal,
                             altTitles: String(r.AlternateTitles || r.altTitles || '').trim(),
                             thumbnail: String(r.ThumbnailURL || r.thumbnail || '').trim(),
@@ -170,6 +198,19 @@ async function handleFileUpload(e) {
     }
 }
 
+function formatEnrichmentSummary(enr) {
+    if (!enr || typeof enr !== 'object') return '';
+    const parts = [];
+    if (enr.from_anilist) parts.push(`AniList: ${enr.from_anilist}`);
+    if (enr.from_mangabaka) parts.push(`MangaBaka: ${enr.from_mangabaka}`);
+    if (enr.from_comick) parts.push(`Comick: ${enr.from_comick}`);
+    if (enr.from_mangadex) parts.push(`MangaDex: ${enr.from_mangadex}`);
+    if (enr.from_mangaupdates) parts.push(`MangaUpdates: ${enr.from_mangaupdates}`);
+    if (enr.from_mal) parts.push(`MAL: ${enr.from_mal}`);
+    const breakdown = parts.length ? ` • ${parts.join(', ')}` : '';
+    return ` (Filled ${enr.enriched || 0}${breakdown})`;
+}
+
 async function confirmApplyImport(conflictMode = 'preserve_local') {
     if (!pendingImportItems.length) {
         showToast('No parsed items ready to import. Select the file again.', 'error');
@@ -180,7 +221,7 @@ async function confirmApplyImport(conflictMode = 'preserve_local') {
 
     showToast(
         autoEnrich
-            ? `Fetching covers & metadata (AniList / MangaDex / MAL) for ${pendingImportItems.length} title(s)...`
+            ? `Fetching covers & metadata (AniList / MangaBaka / MangaDex / MangaUpdates / MAL) for ${pendingImportItems.length} title(s)...`
             : `Importing ${pendingImportItems.length} title(s)...`,
         'info'
     );
@@ -211,10 +252,7 @@ async function confirmApplyImport(conflictMode = 'preserve_local') {
             await loadItems();
             renderApp();
             closeDataModal();
-            const enr = data.enrichment || {};
-            const enrText = autoEnrich
-                ? ` (Filled ${enr.enriched || 0} • AniList: ${enr.from_anilist || 0}, MangaDex: ${enr.from_mangadex || 0}, MAL: ${enr.from_mal || 0})`
-                : '';
+            const enrText = autoEnrich ? formatEnrichmentSummary(data.enrichment) : '';
             showToast(`Imported ${data.imported} titles${enrText}!`, 'success', data.snapshot_id || null);
         } else {
             showToast(data.error || `Import failed (HTTP ${res.status})`, 'error');
@@ -226,7 +264,7 @@ async function confirmApplyImport(conflictMode = 'preserve_local') {
 
 async function enrichMissingVaultMetadata() {
     if (!usePythonSQLite || isReadOnlyVault()) return;
-    showToast(`Searching AniList, MangaDex & MAL for missing covers/descriptions in ${currentType.toUpperCase()}...`, 'info');
+    showToast(`Searching AniList, MangaBaka, MangaDex, MangaUpdates & MAL for missing metadata in ${currentType.toUpperCase()}...`, 'info');
     try {
         const res = await apiFetch('/api/items/enrich', {
             method: 'POST',

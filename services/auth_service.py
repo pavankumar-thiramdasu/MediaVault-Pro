@@ -1,10 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.2 — Authentication & User Management Service (services/auth_service.py)
-# ==============================================================================
-# [STUDY NOTE]:
-# - Orchestrates multi-step user workflows (status payload assembly, self-service
-#   username/password updates with automatic session revocation, and admin user
-#   actions) so `routers/auth.py` and `routers/admin.py` stay thin and readable.
+# MediaVault Pro v6.4 — Authentication & User Management Service (services/auth_service.py)
 # ==============================================================================
 
 import secrets
@@ -48,6 +43,8 @@ def build_authenticated_status_payload(user: dict) -> dict:
             "anilist": bool(srv_cfg_public.get("anilist_client_id")),
             "simkl": bool(srv_cfg_public.get("simkl_client_id")),
             "trakt": bool(srv_cfg_public.get("trakt_client_id")),
+            "comick": bool(srv_cfg_public.get("comick_client_id")),
+            "mangabaka": bool(srv_cfg_public.get("mangabaka_client_id")),
         },
     }
     if user.get("role") == "admin":

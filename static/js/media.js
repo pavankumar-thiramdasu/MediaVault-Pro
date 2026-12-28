@@ -1,10 +1,115 @@
 // ============================================================================
-// MediaVault Pro v6.3 — Library Rendering, Filters, Cards & Events
+// MediaVault Pro v6.4 — Library Rendering, Filters, Website Source Filter & Cards
 // (static/js/media.js)
 // Modals & Import/Export live in media-modals.js and media-data.js.
 // ============================================================================
 
 const progressBaselineMap = {};
+let currentSiteFilter = 'ALL';
+
+// --- WEBSITE / SOURCE HELPERS (REUSES site-registry.js) ---
+function getItemNonWikiSiteEntries(item) {
+    if (!item || typeof parseItemLinks !== 'function') return [];
+    return parseItemLinks(item).filter((entry) => !entry.isWiki);
+}
+
+function getCanonicalSiteInfo(entry) {
+    if (!entry) return { key: '', name: '' };
+    if (entry.site) {
+        return { key: entry.site.id, name: entry.site.name };
+    }
+    const hostKey = entry.siteKey || `host:${entry.host || String(entry.label || '').toLowerCase()}`;
+    const displayName = entry.siteName || entry.label || entry.host || 'Other Site';
+    return { key: hostKey, name: displayName };
+}
+
+function getItemPrimarySiteName(item) {
+    const entries = getItemNonWikiSiteEntries(item);
+    if (entries.length === 0) return '';
+    return getCanonicalSiteInfo(entries[0]).name;
+}
+
+function getItemSiteCount(item) {
+    const entries = getItemNonWikiSiteEntries(item);
+    const uniqueKeys = new Set(entries.map((e) => getCanonicalSiteInfo(e).key).filter(Boolean));
+    return uniqueKeys.size;
+}
+
+function renderSiteFilterDropdown() {
+    const sel = document.getElementById('site-filter-select');
+    if (!sel) return;
+
+    const tabItems = mediaItems.filter((i) => i.type === currentType && !i.is_trashed && !i.is_archived);
+    const siteCounts = new Map(); // siteKey -> { key, name, count }
+    let noLinkCount = 0;
+
+    // Seed with registered sites scoped to the active media tab
+    const scopedRegistry = (typeof getRegistrySitesForMediaType === 'function')
+        ? getRegistrySitesForMediaType(currentType)
+        : [];
+    scopedRegistry.forEach((s) => {
+        siteCounts.set(s.id, { key: s.id, name: s.name, count: 0, registered: true });
+    });
+
+    // Tally live counts across active items in the current tab
+    tabItems.forEach((item) => {
+        const entries = getItemNonWikiSiteEntries(item);
+        if (entries.length === 0) {
+            noLinkCount += 1;
+            return;
+        }
+        const seenKeys = new Set();
+        entries.forEach((entry) => {
+            const info = getCanonicalSiteInfo(entry);
+            if (!info.key || seenKeys.has(info.key)) return;
+            seenKeys.add(info.key);
+            if (!siteCounts.has(info.key)) {
+                siteCounts.set(info.key, { key: info.key, name: info.name, count: 0, registered: Boolean(entry.site) });
+            }
+            siteCounts.get(info.key).count += 1;
+        });
+    });
+
+    const activeSites = Array.from(siteCounts.values())
+        .filter((s) => s.count > 0)
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+    const emptyRegisteredSites = Array.from(siteCounts.values())
+        .filter((s) => s.count === 0 && s.registered)
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+    const validKeys = new Set(['ALL', '__NO_SITE__', ...activeSites.map((s) => s.key), ...emptyRegisteredSites.map((s) => s.key)]);
+    if (!validKeys.has(currentSiteFilter)) {
+        currentSiteFilter = 'ALL';
+    }
+
+    let html = `<option value="ALL">All Websites (${tabItems.length})</option>`;
+    html += `<option value="__NO_SITE__">🚫 No Website Link (${noLinkCount})</option>`;
+
+    if (activeSites.length > 0) {
+        html += `<optgroup label="Active Websites on This Tab">`;
+        html += activeSites.map((s) =>
+            `<option value="${escapeHtml(s.key)}">${escapeHtml(s.name)} (${s.count})</option>`
+        ).join('');
+        html += `</optgroup>`;
+    }
+
+    if (emptyRegisteredSites.length > 0) {
+        html += `<optgroup label="Other Registered Sites (0)">`;
+        html += emptyRegisteredSites.map((s) =>
+            `<option value="${escapeHtml(s.key)}">${escapeHtml(s.name)} (0)</option>`
+        ).join('');
+        html += `</optgroup>`;
+    }
+
+    sel.innerHTML = html;
+    sel.value = currentSiteFilter;
+}
+
+function changeSiteFilter(val) {
+    currentSiteFilter = val || 'ALL';
+    renderApp();
+}
 
 // --- CARD PROGRESS FORMATTER (OPTION B: Ch. / Ep. WHEN ONGOING, prog/total WHEN KNOWN) ---
 function getProgressPrefix(item) {
@@ -149,6 +254,7 @@ async function quickCaptureToInbox() {
     await saveItemToDB(item);
     await loadItems();
     renderStatusTabs();
+    renderSiteFilterDropdown();
     renderApp();
     showToast(`📥 Captured "${item.title}" to your "To Review" Inbox!`, 'success');
 }
@@ -258,6 +364,7 @@ function switchType(type) {
     currentType = type;
     currentStatusFilter = 'ALL';
     currentTagFilter = 'ALL';
+    currentSiteFilter = 'ALL';
     selectedGenres.clear();
     const activeColors = {
         anime: 'bg-indigo-600 !text-white shadow-md',
@@ -278,6 +385,7 @@ function switchType(type) {
         }
     });
     renderStatusTabs();
+    renderSiteFilterDropdown();
     renderTagFilterPills();
     renderGenreFilterBar();
     renderApp();
@@ -463,6 +571,7 @@ function updateCounts() {
         if (el) el.innerText = mediaItems.filter(i => i.type === t && !i.is_trashed && !i.is_archived).length;
     });
     renderStatusTabs();
+    renderSiteFilterDropdown();
     renderGenreFilterBar();
     renderTagFilterPills();
 }
@@ -495,6 +604,16 @@ function getFilteredAndSortedItems() {
         } else {
             if (i.is_trashed || i.is_archived) return false;
             if (currentStatusFilter !== 'ALL' && i.status !== currentStatusFilter) return false;
+        }
+
+        if (currentSiteFilter && currentSiteFilter !== 'ALL') {
+            const siteEntries = getItemNonWikiSiteEntries(i);
+            if (currentSiteFilter === '__NO_SITE__') {
+                if (siteEntries.length > 0) return false;
+            } else {
+                const matched = siteEntries.some((entry) => getCanonicalSiteInfo(entry).key === currentSiteFilter);
+                if (!matched) return false;
+            }
         }
 
         if (currentTagFilter !== 'ALL') {
@@ -547,6 +666,17 @@ function getFilteredAndSortedItems() {
         filtered.sort((a, b) => String(b.last_consumed_at || b.updated_at || '').localeCompare(String(a.last_consumed_at || a.updated_at || '')));
     } else if (currentSortBy === 'title_asc') {
         filtered.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+    } else if (currentSortBy === 'website_asc') {
+        filtered.sort((a, b) => {
+            const sa = getItemPrimarySiteName(a);
+            const sb = getItemPrimarySiteName(b);
+            if (!sa && !sb) return (a.title || '').localeCompare(b.title || '');
+            if (!sa) return 1;
+            if (!sb) return -1;
+            return sa.localeCompare(sb) || (a.title || '').localeCompare(b.title || '');
+        });
+    } else if (currentSortBy === 'site_count_desc') {
+        filtered.sort((a, b) => getItemSiteCount(b) - getItemSiteCount(a) || (a.title || '').localeCompare(b.title || ''));
     }
 
     return filtered;
@@ -615,6 +745,34 @@ function renderApp() {
             map[g].push(i);
         }));
         Object.keys(map).sort().forEach(g => renderGroupBlock(container, g, map[g]));
+    } else if (currentGroupBy === 'website') {
+        const siteGroups = new Map();
+        const noSiteItems = [];
+        const singleSiteSelected = currentSiteFilter !== 'ALL' && currentSiteFilter !== '__NO_SITE__';
+
+        items.forEach((i) => {
+            const entries = getItemNonWikiSiteEntries(i);
+            if (entries.length === 0) {
+                noSiteItems.push(i);
+                return;
+            }
+            const seenForItem = new Set();
+            entries.forEach((entry) => {
+                const info = getCanonicalSiteInfo(entry);
+                if (singleSiteSelected && info.key !== currentSiteFilter) return;
+                if (!info.name || seenForItem.has(info.name)) return;
+                seenForItem.add(info.name);
+                if (!siteGroups.has(info.name)) siteGroups.set(info.name, []);
+                siteGroups.get(info.name).push(i);
+            });
+        });
+
+        Array.from(siteGroups.keys()).sort((a, b) => a.localeCompare(b)).forEach((siteName) => {
+            renderGroupBlock(container, `🌐 ${siteName}`, siteGroups.get(siteName));
+        });
+        if (noSiteItems.length > 0) {
+            renderGroupBlock(container, '🚫 No Website Link', noSiteItems);
+        }
     }
     if (typeof lucide !== 'undefined') lucide.createIcons();
 }
@@ -912,8 +1070,6 @@ function adjustProgress(id, delta) {
     const prevProg = parseInt(item.progress, 10) || 0;
     const prevConsumed = item.last_consumed_at || '';
 
-    // Capture the pre-burst baseline across rapid +/- taps so offline coalescing
-    // and Undo always know the exact starting chapter before this tap sequence.
     if (!(id in progressBaselineMap)) {
         progressBaselineMap[id] = { progress: prevProg, lastConsumedAt: prevConsumed };
     }
@@ -1080,6 +1236,11 @@ function bindDeclarativeIndexEvents() {
     const vaultOwnerSelect = document.getElementById('vault-owner-select');
     if (vaultOwnerSelect) {
         vaultOwnerSelect.addEventListener('change', (e) => switchVaultOwner(e.target.value));
+    }
+
+    const siteFilterSelect = document.getElementById('site-filter-select');
+    if (siteFilterSelect) {
+        siteFilterSelect.addEventListener('change', (e) => changeSiteFilter(e.target.value));
     }
 
     const sortBySelect = document.getElementById('sort-by-select');

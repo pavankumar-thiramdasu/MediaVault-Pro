@@ -1,11 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.3 — OAuth State, User Settings & Server OAuth Config Repo
-# ==============================================================================
-# [STUDY NOTE]:
-# - Manages atomic, single-use OAuth 2.0 `state` tokens and PKCE verifiers in
-#   SQLite so OAuth callbacks cannot be replayed or hijacked across users.
-# - Automatically encrypts sensitive user tokens and server client secrets at
-#   rest using `encrypt_secret()`, and masks secrets in public API responses.
+# MediaVault Pro v6.4 — OAuth State, User Settings & Server OAuth Config Repo
 # ==============================================================================
 
 import os
@@ -29,14 +23,14 @@ DEFAULT_SERVER_OAUTH = {
     "trakt_client_secret": os.getenv("TRAKT_CLIENT_SECRET", ""),
     "comick_client_id": os.getenv("COMICK_CLIENT_ID", ""),
     "comick_client_secret": os.getenv("COMICK_CLIENT_SECRET", ""),
+    "mangabaka_client_id": os.getenv("MANGABAKA_CLIENT_ID", ""),
+    "mangabaka_client_secret": os.getenv("MANGABAKA_CLIENT_SECRET", ""),
 }
 
-# Internal server-only user_settings keys omitted from public /api/status payloads
 _INTERNAL_USER_SETTING_KEYS = {"comick_hid_map"}
 
 
 def create_oauth_state(user_id: str, provider: str, redirect_uri: str, ttl_seconds: int = 900):
-    """Persists a single-use OAuth state and PKCE verifier bound to user_id."""
     state = f"{provider}_{secrets.token_urlsafe(24)}"
     verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("utf-8")
     now_dt = datetime.now(timezone.utc)
@@ -58,10 +52,6 @@ def create_oauth_state(user_id: str, provider: str, redirect_uri: str, ttl_secon
 
 
 def consume_oauth_state(state: str, expected_provider: str = None):
-    """
-    Atomically validates and marks an OAuth state token as used=1.
-    Rejects missing, malformed, expired, reused, or provider-mismatched states.
-    """
     clean_state = str(state or "").strip()
     if not clean_state:
         return None, "Missing OAuth state parameter."
@@ -117,7 +107,6 @@ def consume_oauth_state(state: str, expected_provider: str = None):
 
 
 def get_server_oauth_config(include_secrets: bool = True):
-    """Retrieves server-wide OAuth client IDs and (optionally decrypted) secrets."""
     with DB_LOCK:
         with get_db_connection() as conn:
             cur = conn.cursor()
@@ -144,20 +133,17 @@ def get_server_oauth_config(include_secrets: bool = True):
             "trakt_has_secret": bool(res.get("trakt_client_secret")),
             "comick_client_id": res.get("comick_client_id", ""),
             "comick_has_secret": bool(res.get("comick_client_secret")),
+            "mangabaka_client_id": res.get("mangabaka_client_id", ""),
+            "mangabaka_has_secret": bool(res.get("mangabaka_client_secret")),
         }
     return res
 
 
 def get_server_oauth_config_public():
-    """Returns client IDs and has_secret flags without exposing decrypted secrets."""
     return get_server_oauth_config(include_secrets=False)
 
 
 def update_server_oauth_config(data: dict):
-    """
-    Updates server OAuth client IDs and secrets.
-    Blank secret inputs preserve the existing stored secret unless clear_<key> is truthy.
-    """
     with DB_LOCK:
         with get_db_connection() as conn:
             cur = conn.cursor()
@@ -183,7 +169,6 @@ def update_server_oauth_config(data: dict):
 
 
 def get_user_settings(user_id: str, include_secrets: bool = True):
-    """Retrieves per-user settings and (optionally decrypted) OAuth tokens."""
     with DB_LOCK:
         with get_db_connection() as conn:
             cur = conn.cursor()
@@ -200,19 +185,17 @@ def get_user_settings(user_id: str, include_secrets: bool = True):
             for k, v in res.items()
             if not is_sensitive_key(k) and k not in _INTERNAL_USER_SETTING_KEYS
         }
-        for prov in ("anilist", "mal", "simkl", "trakt", "comick"):
+        for prov in ("anilist", "mal", "simkl", "trakt", "comick", "mangabaka"):
             public_res[f"{prov}_connected"] = bool(res.get(f"{prov}_access_token"))
         return public_res
     return res
 
 
 def get_user_settings_public(user_id: str):
-    """Returns non-sensitive user settings plus boolean <provider>_connected indicators."""
     return get_user_settings(user_id, include_secrets=False)
 
 
 def update_user_settings(user_id: str, data: dict):
-    """Encrypts sensitive tokens at rest and updates user_settings."""
     with DB_LOCK:
         with get_db_connection() as conn:
             cur = conn.cursor()

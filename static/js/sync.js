@@ -1,11 +1,12 @@
 // ============================================================================
-// MediaVault Pro v6.3 — 1-Click OAuth Popup, Dry-Run Preview & Provider Sync
-// (static/js/sync.js) — Supports AniList, MAL, Comick.dev, Simkl & Trakt.tv
+// MediaVault Pro v6.4 — 1-Click OAuth Popup, Dry-Run Preview & Provider Sync
+// (static/js/sync.js) — Supports AniList, MAL, Comick, MangaBaka, Simkl & Trakt
 // ============================================================================
 
 function isAniListConnected() { return Boolean(userSettingsCache.anilist_connected); }
 function isMalConnected() { return Boolean(userSettingsCache.mal_connected); }
 function isComickConnected() { return Boolean(userSettingsCache.comick_connected); }
+function isMangaBakaConnected() { return Boolean(userSettingsCache.mangabaka_connected); }
 function isSimklConnected() { return Boolean(userSettingsCache.simkl_connected); }
 function isTraktConnected() { return Boolean(userSettingsCache.trakt_connected); }
 
@@ -30,6 +31,7 @@ async function openSyncSettingsModal() {
     setTokenInputState('anilist-token-input', isAniListConnected(), 'AniList');
     setTokenInputState('mal-token-input', isMalConnected(), 'MAL');
     setTokenInputState('comick-token-input', isComickConnected(), 'Comick');
+    setTokenInputState('mangabaka-token-input', isMangaBakaConnected(), 'MangaBaka');
     setTokenInputState('simkl-token-input', isSimklConnected(), 'Simkl');
     setTokenInputState('trakt-token-input', isTraktConnected(), 'Trakt');
 
@@ -49,6 +51,7 @@ async function openSyncSettingsModal() {
             setVal('srv-anilist-cid', serverOAuthConfigCache.anilist_client_id);
             setVal('srv-mal-cid', serverOAuthConfigCache.mal_client_id);
             setVal('srv-comick-cid', serverOAuthConfigCache.comick_client_id);
+            setVal('srv-mangabaka-cid', serverOAuthConfigCache.mangabaka_client_id);
             setVal('srv-simkl-cid', serverOAuthConfigCache.simkl_client_id);
             setVal('srv-trakt-cid', serverOAuthConfigCache.trakt_client_id);
 
@@ -63,6 +66,7 @@ async function openSyncSettingsModal() {
             setSecretPlaceholder('srv-anilist-sec', serverOAuthConfigCache.anilist_has_secret, 'AniList');
             setSecretPlaceholder('srv-mal-sec', serverOAuthConfigCache.mal_has_secret, 'MAL');
             setSecretPlaceholder('srv-comick-sec', serverOAuthConfigCache.comick_has_secret, 'Comick');
+            setSecretPlaceholder('srv-mangabaka-sec', serverOAuthConfigCache.mangabaka_has_secret, 'MangaBaka');
             setSecretPlaceholder('srv-simkl-sec', serverOAuthConfigCache.simkl_has_secret, 'Simkl');
             setSecretPlaceholder('srv-trakt-sec', serverOAuthConfigCache.trakt_has_secret, 'Trakt');
         } else {
@@ -130,9 +134,13 @@ async function previewSyncDryRun(provider, direction = 'pull') {
 
     let itemsPayload = [];
     if (direction === 'push') {
-        itemsPayload = (provider === 'anilist' || provider === 'mal' || provider === 'comick')
-            ? mediaItems.filter(i => ['anime', 'manga', 'novel'].includes(i.type) && !i.is_trashed)
-            : mediaItems.filter(i => !['manga', 'novel'].includes(i.type) && !i.is_trashed);
+        if (provider === 'mangabaka') {
+            itemsPayload = mediaItems.filter(i => ['manga', 'novel'].includes(i.type) && !i.is_trashed);
+        } else if (provider === 'anilist' || provider === 'mal' || provider === 'comick') {
+            itemsPayload = mediaItems.filter(i => ['anime', 'manga', 'novel'].includes(i.type) && !i.is_trashed);
+        } else {
+            itemsPayload = mediaItems.filter(i => !['manga', 'novel'].includes(i.type) && !i.is_trashed);
+        }
     }
 
     try {
@@ -171,8 +179,11 @@ async function previewSyncDryRun(provider, direction = 'pull') {
             `;
         } else {
             const samplePushHtml = (data.sample_changes || []).slice(0, 6).map(c =>
-                `<span class="px-2 py-0.5 bg-emerald-500/15 text-emerald-300 rounded text-[10px]">↑ ${escapeHtml(c.title)}</span>`
+                `<span class="px-2 py-0.5 bg-emerald-500/15 text-emerald-300 rounded text-[10px]">↑ ${escapeHtml(c.title)}${c.completion_safeguarded ? ' (Kept Reading)' : ''}</span>`
             ).join(' ');
+            const safeguardBanner = (data.completion_safeguarded || 0) > 0
+                ? `<p class="text-[11px] text-purple-300">🛡️ Completion safeguard active: ${parseInt(data.completion_safeguarded, 10)} ongoing series will push as <b>reading</b> instead of Completed.</p>`
+                : '';
 
             dryContent.innerHTML = `
                 <div class="space-y-2.5">
@@ -185,6 +196,7 @@ async function previewSyncDryRun(provider, direction = 'pull') {
                         <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Unchanged / Skipped</p><p class="text-sm font-bold text-slate-400">${parseInt(data.unchanged_or_skipped_count, 10) || 0}</p></div>
                         <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">🔒 Local-Only Excluded</p><p class="text-sm font-bold text-amber-400">${parseInt(data.local_only_excluded, 10) || 0}</p></div>
                     </div>
+                    ${safeguardBanner}
                     ${samplePushHtml ? `<div class="flex flex-wrap gap-1.5 pt-1">${samplePushHtml}</div>` : ''}
                 </div>
             `;
@@ -271,6 +283,8 @@ async function saveServerOAuthConfig() {
         mal_client_secret: getVal('srv-mal-sec'),
         comick_client_id: getVal('srv-comick-cid'),
         comick_client_secret: getVal('srv-comick-sec'),
+        mangabaka_client_id: getVal('srv-mangabaka-cid'),
+        mangabaka_client_secret: getVal('srv-mangabaka-sec'),
         simkl_client_id: getVal('srv-simkl-cid'),
         simkl_client_secret: getVal('srv-simkl-sec'),
         trakt_client_id: getVal('srv-trakt-cid'),
@@ -306,6 +320,8 @@ async function refreshOAuthStatusBadges() {
     setBadge('mal-status-badge', isMalConnected());
     const comickUser = userSettingsCache.comick_username ? `✓ Connected (@${userSettingsCache.comick_username})` : '✓ Connected via OAuth';
     setBadge('comick-status-badge', isComickConnected(), comickUser);
+    const mbUser = userSettingsCache.mangabaka_username ? `✓ Connected (@${userSettingsCache.mangabaka_username})` : '✓ Connected via OAuth';
+    setBadge('mangabaka-status-badge', isMangaBakaConnected(), mbUser);
     setBadge('simkl-status-badge', isSimklConnected());
     setBadge('trakt-status-badge', isTraktConnected());
 }
@@ -346,6 +362,14 @@ async function saveComickConfig() {
     await saveSettingsToBackend({ comick_access_token: tok });
     refreshOAuthStatusBadges();
     showToast('Encrypted & saved Comick token!', 'success');
+}
+
+async function saveMangaBakaConfig() {
+    const tok = document.getElementById('mangabaka-token-input').value.trim();
+    if (!tok) return;
+    await saveSettingsToBackend({ mangabaka_access_token: tok });
+    refreshOAuthStatusBadges();
+    showToast('Encrypted & saved MangaBaka token!', 'success');
 }
 
 async function saveSimklConfig() {
@@ -394,6 +418,14 @@ async function autoPushSingleItemIfConnected(item) {
                 });
                 if (r.ok) syncedProviders.push('Comick');
             }
+        }
+        if (['manga', 'novel'].includes(item.type) && isMangaBakaConnected()) {
+            const r = await apiFetch('/api/mangabaka/push', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ items: [item] })
+            });
+            if (r.ok) syncedProviders.push('MangaBaka');
         }
         if (!['manga', 'novel'].includes(item.type)) {
             if (isSimklConnected()) {
@@ -607,6 +639,81 @@ async function pushAllToComick() {
         }
     } catch (e) {
         showToast('Comick Push continuing in background on server...', 'info');
+    }
+}
+
+// --- MANGABAKA PULL & PUSH (MANGA, MANHWA, MANHUA & NOVELS ONLY) ---
+async function pullFromMangaBaka() {
+    if (isReadOnlyVault()) return;
+    showToast('Pulling Manga, Manhwa, Manhua & Novels from MangaBaka...', 'info');
+    try {
+        const res = await apiFetch('/api/mangabaka/pull', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({})
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            await loadItems();
+            if (typeof renderApp === 'function') renderApp();
+            if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
+            await loadUndoSnapshotsInSyncModal();
+            showToast(`MangaBaka Pull Complete! Synced ${data.count} titles.`, 'success', data.snapshot_id || null);
+        } else {
+            showToast(data.error || 'MangaBaka pull failed', 'error');
+        }
+    } catch (e) {
+        showToast('MangaBaka pull request failed', 'error');
+    }
+}
+
+async function syncSingleToMangaBaka(item) {
+    if (!item || !['manga', 'novel'].includes(item.type)) {
+        showToast('MangaBaka only tracks Manga, Manhwa, Manhua & Novels.', 'info');
+        return false;
+    }
+    if (item.local_only) {
+        showToast(`"${item.title}" is marked Local-Only.`, 'error');
+        return false;
+    }
+    const res = await apiFetch('/api/mangabaka/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: [item] })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+        if ((data.synced || 0) > 0) {
+            const sgNote = (data.completion_safeguarded || 0) > 0 ? ' (kept Reading — ongoing series)' : '';
+            showToast(`Synced "${item.title}" to MangaBaka!${sgNote}`, 'success');
+        } else {
+            showToast(`"${item.title}" was skipped (already up to date or no MangaBaka match found).`, 'info');
+        }
+        return true;
+    }
+    showToast(data.error || 'MangaBaka Sync Error', 'error');
+    return false;
+}
+
+async function pushAllToMangaBaka() {
+    const items = mediaItems.filter(i => ['manga', 'novel'].includes(i.type) && !i.is_trashed);
+    showToast(`Smart Delta Pushing ${items.length} manga/novel titles to MangaBaka...`, 'info');
+    try {
+        const res = await apiFetch('/api/mangabaka/push', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
+            const sgPart = (data.completion_safeguarded || 0) > 0 ? `, ${data.completion_safeguarded} ongoing safeguarded` : '';
+            showToast(`MangaBaka Push: ${data.synced || 0} synced, ${data.skipped || 0} unchanged/unmatched (${data.local_only_excluded || 0} local-only${sgPart}), ${data.failed || 0} failed.`, 'success');
+        } else {
+            showToast(data.error || 'MangaBaka Push Error', 'error');
+        }
+    } catch (e) {
+        showToast('MangaBaka Push continuing in background on server...', 'info');
     }
 }
 

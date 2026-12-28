@@ -1,10 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.2 (FastAPI) — Shared Pydantic Schemas (schemas.py)
-# ==============================================================================
-# [STUDY NOTE - FastAPI, MCP & LangGraph]:
-# - In FastAPI, Pydantic `BaseModel` classes validate incoming JSON bodies automatically.
-# - This is the exact same pattern used to define Tool inputs in MCP (Model Context
-#   Protocol) and structured LLM outputs / state schemas in LangChain & LangGraph.
+# MediaVault Pro v6.4 (FastAPI) — Shared Pydantic Schemas (schemas.py)
 # ==============================================================================
 
 from typing import Any, Dict, List, Optional, Union
@@ -48,6 +43,9 @@ class MediaItemSchema(FlexibleModel):
     traktId: Optional[int] = None
     tmdbId: Optional[int] = None
     imdbId: Optional[str] = None
+    mangabakaId: Optional[int] = None
+    mangaupdatesId: Optional[int] = None
+    mu_enriched_at: Optional[str] = ""
     title: Optional[str] = ""
     altTitles: Optional[str] = ""
     thumbnail: Optional[str] = ""
@@ -101,6 +99,13 @@ class BulkUpdateRequest(FlexibleModel):
 class ImportBatchRequest(FlexibleModel):
     items: List[Dict[str, Any]] = Field(default_factory=list)
     conflict_mode: str = "preserve_local"
+    auto_enrich: bool = True
+
+
+class EnrichVaultRequest(FlexibleModel):
+    item_ids: Optional[List[str]] = None
+    media_type: Optional[str] = None
+    only_missing: bool = True
 
 
 class RestoreFieldRequest(FlexibleModel):
@@ -160,15 +165,3 @@ class RestoreBackupRequest(FlexibleModel):
 
 class AdminErrorLogActionRequest(FlexibleModel):
     action: Optional[str] = None
-
-
-class ImportBatchRequest(FlexibleModel):
-    items: List[Dict[str, Any]] = Field(default_factory=list)
-    conflict_mode: str = "preserve_local"
-    auto_enrich: bool = True
-
-
-class EnrichVaultRequest(FlexibleModel):
-    item_ids: Optional[List[str]] = None
-    media_type: Optional[str] = None
-    only_missing: bool = True

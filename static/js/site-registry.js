@@ -1,5 +1,5 @@
 // ============================================================================
-// MediaVault Pro v6.3 — Daily Site Registry (27 Sites), Smart Chapter Jump & Cards
+// MediaVault Pro v6.4 — Daily Site Registry (30 Sites), Smart Chapter Jump & Cards
 // (static/js/site-registry.js)
 // ============================================================================
 
@@ -72,12 +72,12 @@
     }
 
     // ------------------------------------------------------------------------
-    // 27-Site Daily Registry (22 Manhwa/Manga + 4 Anime + AniList in Both)
+    // 30-Site Daily Registry (24 Manhwa/Manga + 4 Anime + 2 Both-Tab Trackers)
     // Unlisted sites saved in item.links are also supported automatically
     // with color-coded domain monogram badges.
     // ------------------------------------------------------------------------
     const DAILY_SITE_REGISTRY = [
-        // === MANHWA / MANGA — DIRECT CHAPTER JUMP (15 SITES) ===
+        // === MANHWA / MANGA — DIRECT CHAPTER JUMP (16 SITES) ===
         {
             id: 'harimanga',
             name: 'Harimanga',
@@ -275,8 +275,6 @@
             supportsChapterJump: true,
             buildChapterUrl: (base, next) => `${stripUrlQueryAndSlash(base)}/chapter-${next}/`,
         },
-
-        // === MANHWA / MANGA — SERIES PAGE ONLY (7 SITES) ===
         {
             id: 'qimanga',
             name: 'Qimanga',
@@ -286,8 +284,19 @@
             domains: ['qimanga.com'],
             homeUrl: 'https://qimanga.com/',
             searchUrl: (q) => `https://qimanga.com/browse?q=${encodeQueryPercent(q)}`,
-            supportsChapterJump: false,
+            supportsChapterJump: true,
+            buildChapterUrl: (base, next) => {
+                try {
+                    const parsed = new URL(base);
+                    const m = parsed.pathname.replace(/\/+$/, '').match(/^\/series\/([^/]+)/i);
+                    return m ? `${parsed.origin}/series/${m[1]}/chapter-${next}` : base;
+                } catch (e) {
+                    return base;
+                }
+            },
         },
+
+        // === MANHWA / MANGA — SERIES PAGE & TRACKER REFERENCES (8 SITES) ===
         {
             id: 'comix_ws',
             name: 'Comix.ws',
@@ -344,18 +353,53 @@
             supportsChapterJump: false,
         },
         {
+            id: 'mangabaka',
+            name: 'MangaBaka',
+            short: 'MB',
+            iconKey: 'mangabaka',
+            category: 'manga',
+            domains: ['mangabaka.org', 'mangabaka.dev'],
+            homeUrl: 'https://mangabaka.org/',
+            searchUrl: (q) => `https://mangabaka.org/search?q=${encodeQueryPercent(q)}`,
+            supportsChapterJump: false,
+        },
+        {
+            id: 'mangaupdates',
+            name: 'MangaUpdates',
+            short: 'BA',
+            iconKey: 'mangaupdates',
+            category: 'manga',
+            domains: ['mangaupdates.com', 'baka-updates.com'],
+            homeUrl: 'https://www.mangaupdates.com/',
+            searchUrl: (q) => `https://www.mangaupdates.com/site/search/result?search=${encodeQueryPlus(q)}`,
+            supportsChapterJump: false,
+        },
+        {
             id: 'myanimelist',
             name: 'MyAnimeList',
             short: 'MAL',
             iconKey: 'myanimelist',
-            category: 'manga',
+            category: 'both',
             domains: ['myanimelist.net'],
             homeUrl: 'https://myanimelist.net/',
             searchUrl: (q) => `https://myanimelist.net/search/all?q=${encodeQueryPercent(q)}&cat=all`,
+            animeSearchUrl: (q) => `https://myanimelist.net/anime.php?q=${encodeQueryPercent(q)}`,
             supportsChapterJump: false,
         },
 
-        // === TRACKER / REFERENCE — BOTH MANGA & ANIME (1 SITE) ===
+        // === TRACKER / REFERENCE — BOTH MANGA & ANIME (2 SITES) ===
+        {
+            id: 'comick',
+            name: 'Comick',
+            short: 'CK',
+            iconKey: 'comick',
+            category: 'both',
+            domains: ['comick.dev', 'comick.io'],
+            homeUrl: 'https://comick.dev/',
+            searchUrl: (q) => `https://comick.dev/search?q=${encodeQueryPercent(q)}`,
+            animeSearchUrl: (q) => `https://comick.dev/search?q=${encodeQueryPercent(q)}`,
+            supportsChapterJump: false,
+        },
         {
             id: 'anilist',
             name: 'AniList',
@@ -502,12 +546,10 @@
                 const prevUrlStart = urlMatches[idx - 1].index;
                 const between = line.slice(prevUrlStart, urlStart);
 
-                // Keep nested redirect URLs inside query parameters intact (?redirect=https://...)
                 if (/[?&][a-zA-Z0-9_.-]+=$/.test(between)) {
                     continue;
                 }
 
-                // Case A: Preceded by space, comma, semicolon, or pipe + "Label: "
                 const delimLabelM = between.match(/[\s,;|]+([A-Za-z][A-Za-z0-9 ._-]{1,28})\s*:\s*$/);
                 if (delimLabelM) {
                     const labelOffset = between.length - delimLabelM[0].length + delimLabelM[0].indexOf(delimLabelM[1]);
@@ -518,7 +560,6 @@
                     }
                 }
 
-                // Case B: Zero-space concatenation with TitleCase/CamelCase label ("...0j5dMangaDex: https://...")
                 const camelLabelM = between.match(/([a-z0-9/_-])([A-Z][A-Za-z0-9 ._-]{1,28})\s*:\s*$/);
                 if (camelLabelM) {
                     const candStart = prevUrlStart + camelLabelM.index + 1;
@@ -528,7 +569,6 @@
                     }
                 }
 
-                // Case C: Zero-space concatenation of two raw URLs ("https://a.com/xhttps://b.com/y")
                 if (urlStart > splitStarts[splitStarts.length - 1]) {
                     splitStarts.push(urlStart);
                 }
@@ -595,6 +635,8 @@
                 url: safeUrl,
                 host,
                 site,
+                siteKey: site ? site.id : `host:${host || finalLabel.toLowerCase()}`,
+                siteName: site ? site.name : finalLabel,
                 iconUri: site ? getSiteIconDataUri(site) : '',
                 short: site ? site.short : deriveShortLetters(finalLabel),
                 badgeColor: getFallbackBadgeColor(host || finalLabel),
@@ -697,7 +739,6 @@
 
     // ------------------------------------------------------------------------
     // Floating Portal Popover for 4+ Links (Hover on Desktop + Tap on Mobile)
-    // Supports internal scrolling without auto-closing.
     // ------------------------------------------------------------------------
     let popoverEl = null;
     let popoverHideTimer = null;
@@ -801,7 +842,6 @@
 
     // ------------------------------------------------------------------------
     // Show / Hide Password Eye Toggle (CSP-Safe Delegated Handler)
-    // Works for Login & First-Run Admin Setup password fields in index.html.
     // ------------------------------------------------------------------------
     function setPasswordToggleState(btn, reveal) {
         const targetId = btn.getAttribute('data-toggle-password');
@@ -856,7 +896,6 @@
         }
     });
 
-    // Only close popover when the outer page scrolls — NEVER when scrolling inside the popover list
     window.addEventListener('scroll', (e) => {
         if (!popoverEl || popoverEl.classList.contains('hidden')) return;
         if (e.target && popoverEl.contains(e.target)) return;
@@ -872,6 +911,16 @@
                 .map((s) => (s.category === 'both' && typeof s.animeSearchUrl === 'function')
                     ? { ...s, searchUrl: s.animeSearchUrl }
                     : s);
+        }
+        if (mediaType === 'manga' || mediaType === 'novel') {
+            return DAILY_SITE_REGISTRY.filter((s) => s.category === 'manga' || s.category === 'both');
+        }
+        return [];
+    }
+
+    function getRegistrySitesForMediaType(mediaType) {
+        if (mediaType === 'anime') {
+            return DAILY_SITE_REGISTRY.filter((s) => s.category === 'anime' || s.category === 'both');
         }
         if (mediaType === 'manga' || mediaType === 'novel') {
             return DAILY_SITE_REGISTRY.filter((s) => s.category === 'manga' || s.category === 'both');
@@ -897,6 +946,7 @@
     window.toggleSiteLinksPopover = toggleSiteLinksPopover;
     window.hideSiteLinksPopover = hideSiteLinksPopover;
     window.getQuicksearchSitesForType = getQuicksearchSitesForType;
+    window.getRegistrySitesForMediaType = getRegistrySitesForMediaType;
     window.buildWikiQuicksearchUrl = buildWikiQuicksearchUrl;
     window.resetPasswordToggles = resetPasswordToggles;
 })();

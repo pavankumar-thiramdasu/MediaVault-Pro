@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MediaVault Pro v6.3 — Anime, Manga, Novels, Movies & TV Shows</title>
+    <title>MediaVault Pro v6.4 — Anime, Manga, Novels, Movies & TV Shows</title>
     <!-- Custom SVG App Icon, Apple Touch Icon & Mobile PWA Manifest -->
     <link rel="icon" type="image/svg+xml" href="/icon.svg">
     <link rel="apple-touch-icon" href="/icon.svg">
@@ -11,14 +11,14 @@
     <meta name="theme-color" content="#4f46e5">
 
     <!-- Locally Compiled Tailwind CSS -->
-    <link rel="stylesheet" href="/static/tailwind-built.css?v=6.3">
+    <link rel="stylesheet" href="/static/tailwind-built.css?v=6.4">
 
     <!-- Local Vendor Libraries -->
     <script src="/static/vendor/lucide.min.js"></script>
     <script src="/static/vendor/xlsx.full.min.js"></script>
     <script src="/static/vendor/qrcode.min.js"></script>
 
-    <link rel="stylesheet" href="/static/styles.css?v=6.3">
+    <link rel="stylesheet" href="/static/styles.css?v=6.4">
 </head>
 <body class="min-h-screen flex antialiased selection:bg-indigo-500 selection:text-white overflow-x-hidden">
 
@@ -117,7 +117,7 @@
                     <h1 class="text-base font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent truncate leading-tight">
                         MediaVault
                     </h1>
-                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v6.3 FastAPI Vault</p>
+                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v6.4 FastAPI Vault</p>
                 </div>
             </div>
 
@@ -256,7 +256,7 @@
             <div class="flex items-center justify-between gap-2">
                 <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Database</span>
                 <span id="db-mode-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                    FastAPI SQLite v6.3
+                    FastAPI SQLite v6.4
                 </span>
             </div>
         </div>
@@ -266,7 +266,7 @@
     <div class="flex-1 flex flex-col min-w-0 min-h-screen">
         <!-- Main Toolbar -->
         <section class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 pb-2 w-full space-y-3">
-            <!-- Subtle Offline Mode & Tailscale Auto-Sync Pill (v6.3) -->
+            <!-- Subtle Offline Mode & Tailscale Auto-Sync Pill -->
             <div id="offline-status-banner" class="mv-offline-banner hidden">
                 <div class="mv-offline-banner-left">
                     <span class="mv-offline-dot" aria-hidden="true"></span>
@@ -312,7 +312,7 @@
                     </div>
                 </div>
 
-                <!-- LINE 2: Quick Action Buttons & Vault/Sort/Group/View Controls -->
+                <!-- LINE 2: Quick Action Buttons & Vault/Site/Sort/Group/View Controls -->
                 <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-800/70">
                     <div class="flex flex-wrap items-center gap-2">
                         <button type="button" data-action="quick-capture-inbox" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-teal-300 text-xs font-semibold flex items-center gap-1.5" title="Quickly save a recommendation to your 'To Review' Inbox">
@@ -352,6 +352,13 @@
                         </div>
 
                         <div class="flex items-center space-x-1.5">
+                            <span class="text-xs text-slate-400 font-medium uppercase tracking-wider hidden sm:inline">Site:</span>
+                            <select id="site-filter-select" aria-label="Filter by Website" title="Filter titles by saved reading or streaming website" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-cyan-300 font-semibold focus:outline-none focus:border-indigo-500 max-w-[190px]">
+                                <option value="ALL">All Websites</option>
+                            </select>
+                        </div>
+
+                        <div class="flex items-center space-x-1.5">
                             <span class="text-xs text-slate-400 font-medium uppercase tracking-wider hidden sm:inline">Sort:</span>
                             <select id="sort-by-select" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-emerald-300 font-semibold focus:outline-none focus:border-indigo-500">
                                 <option value="default">Default Order</option>
@@ -361,6 +368,8 @@
                                 <option value="progress_desc">📈 Progress (High → Low)</option>
                                 <option value="updated_desc">🕒 Last Active / Consumed</option>
                                 <option value="title_asc">🔤 Title (A → Z)</option>
+                                <option value="website_asc">🌐 Primary Website (A → Z)</option>
+                                <option value="site_count_desc">🔗 Most Sites → Fewest</option>
                             </select>
                         </div>
 
@@ -371,6 +380,7 @@
                                 <option value="season">🗓️ By Release Season</option>
                                 <option value="franchise">By Franchise / Series</option>
                                 <option value="genre">By Genre</option>
+                                <option value="website">🌐 By Website</option>
                                 <option value="none">Flat (No Grouping)</option>
                             </select>
                         </div>
@@ -444,17 +454,17 @@
     <!-- Dynamic Root Container for Split HTML Modals (modals-account.html & modals-vault.html) -->
     <div id="modals-root"></div>
 
-    <!-- Split Modular Frontend Scripts (v6.3) -->
-    <script src="/static/js/offline-store.js?v=6.3"></script>
-    <script src="/static/js/api.js?v=6.3"></script>
-    <script src="/static/js/site-icons.js?v=6.3"></script>
-    <script src="/static/js/site-registry.js?v=6.3"></script>
-    <script src="/static/js/notifications.js?v=6.3"></script>
-    <script src="/static/js/account.js?v=6.3"></script>
-    <script src="/static/js/catalog.js?v=6.3"></script>
-    <script src="/static/js/sync.js?v=6.3"></script>
-    <script src="/static/js/media-data.js?v=6.3"></script>
-    <script src="/static/js/media-modals.js?v=6.3"></script>
-    <script src="/static/js/media.js?v=6.3"></script>
+    <!-- Split Modular Frontend Scripts (v6.4) -->
+    <script src="/static/js/offline-store.js?v=6.4"></script>
+    <script src="/static/js/api.js?v=6.4"></script>
+    <script src="/static/js/site-icons.js?v=6.4"></script>
+    <script src="/static/js/site-registry.js?v=6.4"></script>
+    <script src="/static/js/notifications.js?v=6.4"></script>
+    <script src="/static/js/account.js?v=6.4"></script>
+    <script src="/static/js/catalog.js?v=6.4"></script>
+    <script src="/static/js/sync.js?v=6.4"></script>
+    <script src="/static/js/media-data.js?v=6.4"></script>
+    <script src="/static/js/media-modals.js?v=6.4"></script>
+    <script src="/static/js/media.js?v=6.4"></script>
 </body>
 </html>

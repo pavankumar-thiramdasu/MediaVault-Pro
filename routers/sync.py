@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.3 (FastAPI) — OAuth 2.0 Handshakes & Provider Sync Router
+# MediaVault Pro v6.4 (FastAPI) — OAuth 2.0 Handshakes & Provider Sync Router
 # ==============================================================================
 
 import urllib.parse
@@ -88,13 +88,16 @@ def api_oauth_disconnect(
     user: dict = Depends(get_current_user),
 ):
     provider = str(payload.provider or "").lower().strip()
-    if provider in ("mal", "anilist", "simkl", "trakt", "comick"):
+    if provider in ("mal", "anilist", "simkl", "trakt", "comick", "mangabaka"):
         revoke_oauth_provider_tokens(user["id"], provider)
         delete_user_setting(user["id"], f"{provider}_access_token")
         delete_user_setting(user["id"], f"{provider}_refresh_token")
         if provider == "comick":
             delete_user_setting(user["id"], "comick_scope")
             delete_user_setting(user["id"], "comick_username")
+        elif provider == "mangabaka":
+            delete_user_setting(user["id"], "mangabaka_scope")
+            delete_user_setting(user["id"], "mangabaka_username")
     return {"success": True, "settings": get_user_settings_public(user["id"])}
 
 
@@ -121,6 +124,6 @@ def _register_provider_sync_route(provider_name: str, direction_name: str):
     )
 
 
-for _prov in ("anilist", "mal", "simkl", "trakt", "comick"):
+for _prov in ("anilist", "mal", "simkl", "trakt", "comick", "mangabaka"):
     for _dir in ("pull", "push"):
         _register_provider_sync_route(_prov, _dir)

@@ -1,10 +1,6 @@
 # ==============================================================================
-# MediaVault Pro v6.2 — Media Vault CRUD, Consistency & Catalog Cache Repository
-# ==============================================================================
-# [STUDY NOTE]:
-# - Handles all per-user media item CRUD, field provenance tracking, sync-lock
-#   protection, atomic bulk updates, multi-site link/progress import merging,
-#   cross-title/ID/cover deduplication, and local catalog caching.
+# MediaVault Pro v6.4 — Media Vault CRUD, Consistency & Catalog Cache Repository
+# (database/repositories/media.py)
 # ==============================================================================
 
 import re
@@ -27,6 +23,16 @@ _URL_EXTRACT_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 _GENERIC_TITLE_STOPWORDS = {
     "none", "null", "unknown", "untitled", "manga", "manhwa", "manhua", "anime", "novel",
 }
+_EXT_ID_KEYS = (
+    "anilistId",
+    "malId",
+    "simklId",
+    "traktId",
+    "tmdbId",
+    "imdbId",
+    "mangabakaId",
+    "mangaupdatesId",
+)
 
 
 def _normalize_title(title) -> str:
@@ -48,7 +54,7 @@ def _safe_int(val, default: int = 0) -> int:
         return default
     try:
         num = float(val)
-        if num != num:  # NaN guard
+        if num != num:
             return default
         return int(num)
     except (ValueError, TypeError):
@@ -60,11 +66,23 @@ def _safe_optional_int(val, fallback=None):
         return fallback
     try:
         num = float(val)
-        if num != num:  # NaN guard
+        if num != num:
             return fallback
         return int(num)
     except (ValueError, TypeError):
         return fallback
+
+
+def _get_ext_id_val(item: dict, id_key: str):
+    if not isinstance(item, dict):
+        return None
+    val = item.get(id_key)
+    if val in (None, ""):
+        if id_key == "mangabakaId":
+            val = item.get("mangabaka_id")
+        elif id_key == "mangaupdatesId":
+            val = item.get("mangaupdates_id")
+    return val if val not in (None, "") else None
 
 
 def _normalize_thumb_url(url) -> str:
@@ -133,9 +151,9 @@ def _extract_title_variants(item: dict) -> set:
 def _register_item_in_lookup(item: dict, mtype: str, by_id: dict, by_ext_id: dict, by_norm: dict, by_thumb: dict):
     """Registers an item across all lookup indexes so subsequent rows in the same batch match it too."""
     by_id[str(item["id"])] = item
-    for id_key in ("anilistId", "malId", "simklId", "traktId", "tmdbId", "imdbId"):
-        val = item.get(id_key)
-        if val:
+    for id_key in _EXT_ID_KEYS:
+        val = _get_ext_id_val(item, id_key)
+        if val is not None:
             by_ext_id.setdefault((mtype, id_key, str(val)), item)
     for v in _extract_title_variants(item):
         by_norm.setdefault((mtype, v), item)
@@ -158,9 +176,9 @@ def _find_vault_match(inc: dict, inc_type: str, by_id: dict, by_ext_id: dict, by
     match = by_id.get(str(inc.get("id")))
     if match:
         return match
-    for id_key in ("anilistId", "malId", "simklId", "traktId", "tmdbId", "imdbId"):
-        val = inc.get(id_key)
-        if val:
+    for id_key in _EXT_ID_KEYS:
+        val = _get_ext_id_val(inc, id_key)
+        if val is not None:
             match = by_ext_id.get((inc_type, id_key, str(val)))
             if match:
                 return match
@@ -244,6 +262,9 @@ def get_all_items(user_id: str, shared_only: bool = False, include_archived: boo
         d["genres"] = norm_genres
         d["custom_tags"] = _parse_json_list(d.get("custom_tags"))
         d["provenance"] = _parse_json_dict(d.get("provenance_json"))
+        d["mangabakaId"] = _safe_optional_int(d.get("mangabaka_id"))
+        d["mangaupdatesId"] = _safe_optional_int(d.get("mangaupdates_id"))
+        d["mu_enriched_at"] = d.get("mu_enriched_at") or ""
         d["is_shared"] = bool(d.get("is_shared", 0))
         d["sync_locked"] = bool(d.get("sync_locked", 0))
         d["local_only"] = bool(d.get("local_only", 0))
@@ -363,22 +384,28 @@ def _upsert_item_cursor(cur, user_id: str, item: dict, source: str = "manual"):
     rel_season = str(item.get("release_season") or existing.get("release_season") or "").upper().strip()
     s_year = _safe_int(item.get("season_year"), _safe_int(existing.get("season_year"), 0))
 
+    raw_mb_id = item.get("mangabakaId") if item.get("mangabakaId") is not None else item.get("mangabaka_id")
+    raw_mu_id = item.get("mangaupdatesId") if item.get("mangaupdatesId") is not None else item.get("mangaupdates_id")
+    mu_enriched_at = str(
+        item.get("mu_enriched_at") if item.get("mu_enriched_at") is not None else (existing.get("mu_enriched_at") or "")
+    )
+
     cur.execute(
         """
         INSERT OR REPLACE INTO media (
-            user_id, id, type, anilistId, malId, simklId, traktId, tmdbId, imdbId,
+            user_id, id, type, anilistId, malId, simklId, traktId, tmdbId, imdbId, mangabaka_id, mangaupdates_id,
             title, altTitles, thumbnail, status, progress, total, progress_unit, score, notes,
             genres, custom_tags, links, description, is_shared,
             release_status, next_airing_ep, next_airing_at, airing_day, release_season, season_year, sequel_alert,
             rewatch_count, started_at, completed_at, last_consumed_at, drop_reason, adaptation_note, source_credit,
-            sync_locked, local_only, is_archived, is_trashed, provenance_json, updated_at
+            sync_locked, local_only, is_archived, is_trashed, provenance_json, mu_enriched_at, updated_at
         ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?
         )
         """,
         (
@@ -391,6 +418,8 @@ def _upsert_item_cursor(cur, user_id: str, item: dict, source: str = "manual"):
             _safe_optional_int(item.get("traktId"), existing.get("traktId") if existing else None),
             _safe_optional_int(item.get("tmdbId"), existing.get("tmdbId") if existing else None),
             str(item["imdbId"]).strip() if item.get("imdbId") else (existing.get("imdbId") if existing else None),
+            _safe_optional_int(raw_mb_id, existing.get("mangabaka_id") if existing else None),
+            _safe_optional_int(raw_mu_id, existing.get("mangaupdates_id") if existing else None),
             str(item.get("title") if item.get("title") is not None else existing.get("title", ""))[:300],
             str(item.get("altTitles") if item.get("altTitles") is not None else existing.get("altTitles", ""))[:500],
             str(item.get("thumbnail") if item.get("thumbnail") is not None else existing.get("thumbnail", ""))[:600],
@@ -424,6 +453,7 @@ def _upsert_item_cursor(cur, user_id: str, item: dict, source: str = "manual"):
             is_archived_val,
             is_trashed_val,
             json.dumps(prov),
+            mu_enriched_at,
             now_iso,
         ),
     )
@@ -479,6 +509,9 @@ def reset_field_to_catalog_default(user_id: str, item_id: str, field_name: str):
                 cat_row = cur.fetchone()
             if not cat_row and item.get("malId"):
                 cur.execute("SELECT * FROM catalog_cache WHERE malId = ? LIMIT 1", (_safe_int(item["malId"]),))
+                cat_row = cur.fetchone()
+            if not cat_row and item.get("mangabaka_id"):
+                cur.execute("SELECT * FROM catalog_cache WHERE mangabaka_id = ? LIMIT 1", (_safe_int(item["mangabaka_id"]),))
                 cat_row = cur.fetchone()
             if not cat_row:
                 return False, "No cached API record found for this entry."
@@ -587,6 +620,10 @@ def apply_import_batch(user_id: str, incoming_items: list, conflict_mode: str = 
         inc = dict(inc)
         inc["type"] = inc_type
         inc["genres"] = norm_g
+        if inc.get("mangabakaId") is None and inc.get("mangabaka_id") is not None:
+            inc["mangabakaId"] = _safe_optional_int(inc.get("mangabaka_id"))
+        if inc.get("mangaupdatesId") is None and inc.get("mangaupdates_id") is not None:
+            inc["mangaupdatesId"] = _safe_optional_int(inc.get("mangaupdates_id"))
         if not inc.get("id"):
             inc["id"] = f"imp-{secrets.token_hex(4)}"
 
@@ -630,8 +667,9 @@ def apply_import_batch(user_id: str, incoming_items: list, conflict_mode: str = 
             # 5. Fill only missing metadata fields in preserve_local mode (never wipe existing covers/info)
             fill_only_if_empty = [
                 "anilistId", "malId", "simklId", "traktId", "tmdbId", "imdbId",
+                "mangabakaId", "mangaupdatesId", "mu_enriched_at",
                 "thumbnail", "description", "release_status", "release_season",
-                "season_year", "adaptation_note", "drop_reason",
+                "season_year", "adaptation_note", "source_credit", "drop_reason",
             ]
             for k in fill_only_if_empty:
                 inc_val = inc.get(k)
@@ -714,7 +752,7 @@ def run_library_consistency_check(user_id: str, auto_repair: bool = True):
             1 if _safe_int(x.get("score"), 0) > 0 else 0,
             _safe_int(x.get("progress"), 0),
             1 if str(x.get("notes") or "").strip() else 0,
-            1 if (x.get("anilistId") or x.get("malId")) else 0,
+            1 if (x.get("anilistId") or x.get("malId") or x.get("mangabakaId")) else 0,
             1 if str(x.get("links") or "").strip() else 0,
         ),
         reverse=True,
@@ -740,6 +778,8 @@ def run_library_consistency_check(user_id: str, auto_repair: bool = True):
             same_id = (
                 (item.get("anilistId") and cand.get("anilistId") == item.get("anilistId"))
                 or (item.get("malId") and cand.get("malId") == item.get("malId"))
+                or (item.get("mangabakaId") and cand.get("mangabakaId") == item.get("mangabakaId"))
+                or (item.get("mangaupdatesId") and cand.get("mangaupdatesId") == item.get("mangaupdatesId"))
                 or (item.get("simklId") and cand.get("simklId") == item.get("simklId"))
                 or (item.get("traktId") and cand.get("traktId") == item.get("traktId"))
                 or (item.get("tmdbId") and cand.get("tmdbId") == item.get("tmdbId"))
@@ -771,9 +811,10 @@ def run_library_consistency_check(user_id: str, auto_repair: bool = True):
             if item.get("type") == "anime" and match.get("type") == "tv":
                 match["type"] = "anime"
             for k in [
-                "anilistId", "malId", "simklId", "traktId", "tmdbId", "imdbId",
+                "anilistId", "malId", "mangabakaId", "mangaupdatesId", "mu_enriched_at",
+                "simklId", "traktId", "tmdbId", "imdbId",
                 "thumbnail", "description", "release_status", "airing_day",
-                "release_season", "sequel_alert", "notes", "adaptation_note", "drop_reason"
+                "release_season", "sequel_alert", "notes", "adaptation_note", "source_credit", "drop_reason"
             ]:
                 if not match.get(k) and item.get(k):
                     match[k] = item[k]
@@ -840,12 +881,18 @@ def upsert_catalog_items(items_list: list):
                 norm_type, norm_genres = _normalize_category_and_genres(
                     it.get("type", "anime"), _parse_json_list(it.get("genres"))
                 )
+                mb_id = _safe_optional_int(it.get("mangabakaId") if it.get("mangabakaId") is not None else it.get("mangabaka_id"))
+                mu_id = _safe_optional_int(it.get("mangaupdatesId") if it.get("mangaupdatesId") is not None else it.get("mangaupdates_id"))
                 ckey = it.get("catalog_key")
                 if not ckey:
                     if it.get("anilistId"):
                         ckey = f"anilist-{norm_type}-{it['anilistId']}"
                     elif it.get("malId"):
                         ckey = f"mal-{norm_type}-{it['malId']}"
+                    elif mb_id:
+                        ckey = f"mangabaka-{norm_type}-{mb_id}"
+                    elif mu_id:
+                        ckey = f"mangaupdates-{norm_type}-{mu_id}"
                     elif it.get("simklId"):
                         ckey = f"simkl-{norm_type}-{it['simklId']}"
                     else:
@@ -861,11 +908,11 @@ def upsert_catalog_items(items_list: list):
                 cur.execute(
                     """
                     INSERT OR REPLACE INTO catalog_cache (
-                        catalog_key, type, anilistId, malId, simklId, traktId, tmdbId, imdbId,
+                        catalog_key, type, anilistId, malId, simklId, traktId, tmdbId, imdbId, mangabaka_id, mangaupdates_id,
                         title, altTitles, thumbnail, total, genres, description,
                         release_status, next_airing_ep, next_airing_at, airing_day,
                         release_season, season_year, mean_score, relations_json, cached_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         ckey,
@@ -876,6 +923,8 @@ def upsert_catalog_items(items_list: list):
                         _safe_optional_int(it.get("traktId")),
                         _safe_optional_int(it.get("tmdbId")),
                         it.get("imdbId"),
+                        mb_id,
+                        mu_id,
                         it.get("title", "Untitled"),
                         it.get("altTitles", ""),
                         it.get("thumbnail", ""),
@@ -899,7 +948,7 @@ def upsert_catalog_items(items_list: list):
 
 
 def search_local_catalog(query_str: str = "", media_type: str = None, limit: int = 24, exclude_user_id: str = None):
-    owned_anilist, owned_mal, owned_simkl, owned_titles = set(), set(), set(), set()
+    owned_anilist, owned_mal, owned_simkl, owned_mb, owned_mu, owned_titles = set(), set(), set(), set(), set(), set()
     if exclude_user_id:
         user_items = get_all_items(exclude_user_id, include_archived=True, include_trashed=False)
         for ui in user_items:
@@ -909,6 +958,10 @@ def search_local_catalog(query_str: str = "", media_type: str = None, limit: int
                 owned_mal.add(_safe_int(ui["malId"]))
             if ui.get("simklId"):
                 owned_simkl.add(_safe_int(ui["simklId"]))
+            if ui.get("mangabakaId"):
+                owned_mb.add(_safe_int(ui["mangabakaId"]))
+            if ui.get("mangaupdatesId"):
+                owned_mu.add(_safe_int(ui["mangaupdatesId"]))
             for v in _extract_title_variants(ui):
                 owned_titles.add(v)
 
@@ -933,12 +986,18 @@ def search_local_catalog(query_str: str = "", media_type: str = None, limit: int
     res = []
     for r in rows:
         d = dict(r)
+        d["mangabakaId"] = _safe_optional_int(d.get("mangabaka_id"))
+        d["mangaupdatesId"] = _safe_optional_int(d.get("mangaupdates_id"))
         if exclude_user_id:
             if d.get("anilistId") and _safe_int(d["anilistId"]) in owned_anilist:
                 continue
             if d.get("malId") and _safe_int(d["malId"]) in owned_mal:
                 continue
             if d.get("simklId") and _safe_int(d["simklId"]) in owned_simkl:
+                continue
+            if d.get("mangabakaId") and _safe_int(d["mangabakaId"]) in owned_mb:
+                continue
+            if d.get("mangaupdatesId") and _safe_int(d["mangaupdatesId"]) in owned_mu:
                 continue
             if _extract_title_variants(d) & owned_titles:
                 continue
