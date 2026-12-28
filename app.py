@@ -1,6 +1,7 @@
 import os
 import sys
 import ssl
+import glob
 import json
 import socket
 import sqlite3
@@ -37,52 +38,101 @@ HTTPS_ENABLED = False
 CERT_FILE = "mediavault.crt"
 KEY_FILE = "mediavault.key"
 DB_FILE = "mediavault.db"
+BACKUP_DIR = "backups"
+MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB cap for POST payloads
+DB_LOCK = threading.Lock()
 PKCE_VERIFIER = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("utf-8")
+
+DEFAULT_ANILIST_TOKEN = (
+    ""
+    ""
+    ""
+)
+DEFAULT_MAL_CLIENT_ID = ""
+
+
+def get_db_connection():
+    """Returns a SQLite connection configured with WAL mode and busy timeout for concurrency."""
+    conn = sqlite3.connect(DB_FILE, timeout=15.0)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("PRAGMA busy_timeout=15000;")
+    return conn
+
+
+def create_rolling_backup(max_backups=5):
+    """Creates a safe SQLite backup in ./backups before large batch operations."""
+    if not os.path.exists(DB_FILE):
+        return
+    try:
+        os.makedirs(BACKUP_DIR, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_path = os.path.join(BACKUP_DIR, f"mediavault_{stamp}.db")
+        with get_db_connection() as src_conn:
+            dst_conn = sqlite3.connect(backup_path)
+            with dst_conn:
+                src_conn.backup(dst_conn)
+            dst_conn.close()
+
+        backups = sorted(glob.glob(os.path.join(BACKUP_DIR, "mediavault_*.db")))
+        while len(backups) > max_backups:
+            oldest = backups.pop(0)
+            try:
+                os.remove(oldest)
+            except OSError:
+                pass
+    except Exception as e:
+        print(f"[Backup Warning] Could not create rolling backup: {e}")
 
 
 def init_sqlite_db():
     """Creates the SQLite database tables for media items and API settings."""
-    conn = sqlite3.connect(DB_FILE)
-    cur = conn.cursor()
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS media (
-            id TEXT PRIMARY KEY,
-            type TEXT,
-            anilistId INTEGER,
-            malId INTEGER,
-            title TEXT,
-            altTitles TEXT,
-            thumbnail TEXT,
-            status TEXT,
-            progress INTEGER DEFAULT 0,
-            total INTEGER DEFAULT 0,
-            genres TEXT,
-            links TEXT,
-            description TEXT
+    with DB_LOCK:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS media (
+                id TEXT PRIMARY KEY,
+                type TEXT,
+                anilistId INTEGER,
+                malId INTEGER,
+                title TEXT,
+                altTitles TEXT,
+                thumbnail TEXT,
+                status TEXT,
+                progress INTEGER DEFAULT 0,
+                total INTEGER DEFAULT 0,
+                genres TEXT,
+                links TEXT,
+                description TEXT
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            )
+        """)
+        cur.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+            ("mal_client_id", DEFAULT_MAL_CLIENT_ID),
         )
-    """)
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS settings (
-            key TEXT PRIMARY KEY,
-            value TEXT
+        cur.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+            ("anilist_access_token", DEFAULT_ANILIST_TOKEN),
         )
-    """)
-    # Set default MAL Client ID if not already stored
-    cur.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
-        ("mal_client_id", ""),
-    )
-    conn.commit()
-    conn.close()
+        conn.commit()
+        conn.close()
 
 
 def get_all_items():
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM media")
-    rows = cur.fetchall()
-    conn.close()
+    with DB_LOCK:
+        conn = get_db_connection()
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM media")
+        rows = cur.fetchall()
+        conn.close()
     items = []
     for r in rows:
         d = dict(r)
@@ -95,22 +145,27 @@ def get_all_items():
 
 
 def save_item(item):
-    conn = sqlite3.connect(DB_FILE)
-    cur = conn.cursor()
-    _upsert_item_cursor(cur, item)
-    conn.commit()
-    conn.close()
+    with DB_LOCK:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        _upsert_item_cursor(cur, item)
+        conn.commit()
+        conn.close()
 
 
 def save_items_batch(items):
     """Saves a batch of items (e.g., from AniList or MAL sync) in a single fast SQLite transaction."""
-    conn = sqlite3.connect(DB_FILE)
-    cur = conn.cursor()
-    for item in items:
-        _upsert_item_cursor(cur, item)
-    conn.commit()
-    conn.close()
-    print(f"[SQLite Manual Sync] Saved {len(items)} item(s) into {DB_FILE}")
+    if not items:
+        return
+    with DB_LOCK:
+        create_rolling_backup()
+        conn = get_db_connection()
+        cur = conn.cursor()
+        for item in items:
+            _upsert_item_cursor(cur, item)
+        conn.commit()
+        conn.close()
+    print(f"[SQLite Batch Sync] Saved {len(items)} item(s) into {DB_FILE}")
 
 
 def _upsert_item_cursor(cur, item):
@@ -138,30 +193,33 @@ def _upsert_item_cursor(cur, item):
 
 
 def delete_item(item_id):
-    conn = sqlite3.connect(DB_FILE)
-    cur = conn.cursor()
-    cur.execute("DELETE FROM media WHERE id = ?", (item_id,))
-    conn.commit()
-    conn.close()
+    with DB_LOCK:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("DELETE FROM media WHERE id = ?", (item_id,))
+        conn.commit()
+        conn.close()
 
 
 def get_settings():
-    conn = sqlite3.connect(DB_FILE)
-    cur = conn.cursor()
-    cur.execute("SELECT key, value FROM settings")
-    res = {k: v for k, v in cur.fetchall()}
-    conn.close()
+    with DB_LOCK:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT key, value FROM settings")
+        res = {k: v for k, v in cur.fetchall()}
+        conn.close()
     return res
 
 
 def update_settings(data):
-    conn = sqlite3.connect(DB_FILE)
-    cur = conn.cursor()
-    for k, v in data.items():
-        if v is not None:
-            cur.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, str(v)))
-    conn.commit()
-    conn.close()
+    with DB_LOCK:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        for k, v in data.items():
+            if v is not None:
+                cur.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, str(v)))
+        conn.commit()
+        conn.close()
 
 
 def detect_lan_ip():
@@ -177,7 +235,6 @@ def detect_lan_ip():
     except Exception:
         pass
 
-    # Prefer 192.168.x.x (standard home Wi-Fi router subnet)
     for ip in candidates:
         if ip.startswith("192.168."):
             return ip
@@ -185,7 +242,6 @@ def detect_lan_ip():
         if ip.startswith("10.") or ip.startswith("172."):
             return ip
 
-    # Fallback socket probe if not on Tailscale default route
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.connect(("8.8.8.8", 80))
@@ -244,7 +300,6 @@ def is_tailscale_serve_active(port):
         if not raw or raw == "{}":
             return False
         data = json.loads(raw)
-        # Check if any Web or TCP handler is configured and pointing to our port
         dump = json.dumps(data)
         return str(port) in dump or bool(data.get("Web")) or bool(data.get("TCP"))
     except Exception:
@@ -301,7 +356,6 @@ def ensure_windows_firewall_rule(port):
         if check.returncode == 0:
             return
 
-        # Try adding the rules directly (succeeds if CMD is already running as Administrator)
         add_port = subprocess.run(
             [
                 "netsh", "advfirewall", "firewall", "add", "rule",
@@ -321,7 +375,6 @@ def ensure_windows_firewall_rule(port):
             stderr=subprocess.DEVNULL,
         )
 
-        # If not running as Admin, request one-time UAC elevation to unblock Wi-Fi LAN access
         if add_port.returncode != 0:
             print(f"[Firewall] Requesting one-time Admin permission to open Wi-Fi port {port} in Windows Firewall...")
             cmd_args = (
@@ -343,14 +396,12 @@ def ensure_windows_firewall_rule(port):
 
 def ensure_ssl_certificate(lan_ip, ts_ip, ts_dns):
     """Generates a local SSL certificate (mediavault.crt & mediavault.key) for HTTPS over Wi-Fi & Tailscale IP."""
-    # Rebuild or create certificate so current LAN IP and Tailscale IP are in SANs
     ips = ["127.0.0.1"]
     if lan_ip and lan_ip not in ips:
         ips.append(lan_ip)
     if ts_ip and ts_ip not in ips:
         ips.append(ts_ip)
 
-    # 1. Try Python `cryptography` library (auto-installs if needed)
     try:
         from cryptography import x509
         from cryptography.x509.oid import NameOID
@@ -408,7 +459,6 @@ def ensure_ssl_certificate(lan_ip, ts_ip, ts_dns):
         except Exception as e:
             print(f"[HTTPS Cert Warning] {e}")
 
-    # 2. Fallback to OpenSSL CLI (Git for Windows or system OpenSSL)
     openssl_bins = ["openssl", r"C:\Program Files\Git\usr\bin\openssl.exe"]
     for bin_path in openssl_bins:
         try:
@@ -436,7 +486,7 @@ def ensure_ssl_certificate(lan_ip, ts_ip, ts_dns):
 
 class DualProtocolHTTPServer(ThreadingHTTPServer):
     """
-    Accepts BOTH HTTPS (TLS) and HTTP connections on the exact same port!
+    Accepts BOTH HTTPS (TLS) and HTTP connections on the exact same port.
     Performs TLS detection and handshake inside each worker thread so the main accept
     loop never blocks and aborted self-signed cert probes never raise WinError 10038.
     """
@@ -452,15 +502,12 @@ class DualProtocolHTTPServer(ThreadingHTTPServer):
                 request.settimeout(5.0)
                 first_byte = request.recv(1, socket.MSG_PEEK)
                 if not first_byte:
-                    # Browser closed an idle pre-connect socket without sending data
                     self.shutdown_request(request)
                     return
                 request.settimeout(None)
-                # 0x16 indicates a TLS ClientHello Handshake (HTTPS request)
                 if first_byte == b"\x16":
                     request = self.ssl_context.wrap_socket(request, server_side=True)
             except (ssl.SSLError, ConnectionError, OSError, socket.timeout):
-                # Normal when mobile browser pauses to ask user to accept self-signed certificate
                 try:
                     request.close()
                 except Exception:
@@ -476,7 +523,6 @@ class DualProtocolHTTPServer(ThreadingHTTPServer):
         try:
             self.finish_request(request, client_address)
         except (ssl.SSLError, ConnectionError, OSError, socket.timeout):
-            # Suppress noisy client disconnect tracebacks
             pass
         except Exception:
             self.handle_error(request, client_address)
@@ -503,15 +549,22 @@ def mal_api_request(url, method="GET", token="", form_data=None):
 
 class MediaVaultHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
-        # Clean console logging
         print(f"[MediaVault] {self.address_string()} - {format % args}")
+
+    def is_authorized_api_call(self):
+        """
+        Ensures /api/* calls come from the same-origin MediaVault UI via custom header.
+        Blocks cross-origin websites from reading tokens or triggering state changes.
+        """
+        return self.headers.get("X-Requested-With") == "MediaVault"
 
     def send_json(self, data, status=200):
         raw = json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -523,7 +576,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
         if "code" in query and parsed.path in ["/", "/index.html"]:
             auth_code = query["code"][0]
             settings = get_settings()
-            client_id = settings.get("mal_client_id", "")
+            client_id = settings.get("mal_client_id", DEFAULT_MAL_CLIENT_ID)
             client_secret = settings.get("mal_client_secret", "")
 
             token_payload = {
@@ -556,10 +609,10 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 err_msg = e.read().decode("utf-8", errors="ignore")
                 print(f"[MAL OAuth Error] {err_msg}")
 
-        # 2. Start 1-Click MAL OAuth
+        # 2. Start 1-Click MAL OAuth (Top-level navigation)
         if parsed.path == "/api/mal/oauth-start":
             settings = get_settings()
-            client_id = settings.get("mal_client_id", "")
+            client_id = settings.get("mal_client_id", DEFAULT_MAL_CLIENT_ID)
             redirect_uri = urllib.parse.quote(f"http://localhost:{PORT}/index.html")
             auth_url = (
                 f"https://myanimelist.net/v1/oauth2/authorize?"
@@ -572,12 +625,18 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
+        # Require custom header on JSON API endpoints to block cross-site reads
+        if parsed.path.startswith("/api/"):
+            if not self.is_authorized_api_call():
+                self.send_json({"error": "Forbidden: Missing X-Requested-With header"}, 403)
+                return
+
         # 3. API Status & Settings
         if parsed.path == "/api/status":
             self.send_json({"ok": True, "db": DB_FILE, "settings": get_settings()})
             return
 
-        # 4. Network & Tailscale Info (Reflects actual running flags & live status)
+        # 4. Network & Tailscale Info
         if parsed.path == "/api/network-info":
             lan_ip = detect_lan_ip() if LAN_MODE else None
             ts_ip = detect_tailscale_ip() if LAN_MODE else None
@@ -605,7 +664,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             self.send_json(get_all_items())
             return
 
-        # 5b. Quietly handle favicon.ico so browsers don't log 404 errors
+        # 5b. Quietly handle favicon.ico
         if parsed.path == "/favicon.ico":
             self.send_response(204)
             self.end_headers()
@@ -619,6 +678,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(content)))
+                self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
                 self.wfile.write(content)
             except FileNotFoundError:
@@ -628,10 +688,22 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
         self.send_error(404, "Not Found")
 
     def do_POST(self):
+        if not self.is_authorized_api_call():
+            self.send_json({"error": "Forbidden: Missing X-Requested-With header"}, 403)
+            return
+
         parsed = urllib.parse.urlparse(self.path)
         length = int(self.headers.get("Content-Length", 0))
+        if length > MAX_BODY_BYTES:
+            self.send_json({"error": "Payload too large"}, 413)
+            return
+
         raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
-        data = json.loads(raw_body)
+        try:
+            data = json.loads(raw_body)
+        except json.JSONDecodeError:
+            self.send_json({"error": "Invalid JSON body"}, 400)
+            return
 
         # Save item(s) to SQLite
         if parsed.path == "/api/items":
@@ -640,7 +712,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 self.send_json({"success": True, "count": len(data)})
             else:
                 save_item(data)
-                print(f"[SQLite Manual Sync] Saved '{data.get('title', 'item')}' to {DB_FILE}")
+                print(f"[SQLite Sync] Saved '{data.get('title', 'item')}' to {DB_FILE}")
                 self.send_json({"success": True, "count": 1})
             return
 
@@ -666,7 +738,7 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
             }, 200 if ok else 400)
             return
 
-        # Pull Anime & Manga Lists from MyAnimeList (Server-side Proxy)
+        # Pull Anime & Manga Lists from MyAnimeList (Server-side Proxy with Batch Transaction)
         if parsed.path == "/api/mal/pull":
             token = data.get("token") or get_settings().get("mal_access_token", "")
             if not token:
@@ -674,9 +746,8 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                 return
 
             existing_items = get_all_items()
-            count = 0
+            batch_to_save = []
             try:
-                # Pull both Anime and Manga from MAL
                 for mtype in ["anime", "manga"]:
                     endpoint = (
                         f"https://api.myanimelist.net/v2/users/@me/{mtype}list?"
@@ -689,7 +760,6 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                         mal_id = node.get("id")
                         mal_title = node.get("title", "Untitled")
 
-                        # Map MAL status to Vault status
                         raw_st = st.get("status", "")
                         if mtype == "anime":
                             status_map = {
@@ -730,10 +800,8 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                             None,
                         )
 
-                        # If we already have a clean primary title (e.g. from AniList or manual entry), 
-                        # keep it as primary and push MAL title into alternate titles to prevent data corruption!
                         final_title = match.get("title") if (match and match.get("title")) else mal_title
-                        
+
                         combined_alt = set()
                         if match and match.get("altTitles"):
                             for t in match.get("altTitles").split("|"):
@@ -763,10 +831,10 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                             "genres": [g["name"] for g in node.get("genres", [])] if not (match and match.get("genres")) else match.get("genres"),
                             "description": node.get("synopsis", "") or (match.get("description", "") if match else ""),
                         }
-                        save_item(item_obj)
-                        count += 1
+                        batch_to_save.append(item_obj)
 
-                self.send_json({"success": True, "count": count})
+                save_items_batch(batch_to_save)
+                self.send_json({"success": True, "count": len(batch_to_save)})
             except urllib.error.HTTPError as e:
                 err_body = e.read().decode("utf-8", errors="ignore")
                 self.send_json({"error": f"MAL API HTTP {e.code}: {err_body}"}, 400)
@@ -789,7 +857,6 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                     mal_id = item.get("malId")
                     title = item.get("title", "")
 
-                    # Automatically resolve MAL ID if missing
                     if not mal_id and title:
                         q = urllib.parse.quote(title[:60])
                         search_url = f"https://api.myanimelist.net/v2/{mtype}?q={q}&limit=1"
@@ -806,17 +873,25 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
                     st = item.get("status", "")
                     if mtype == "anime":
                         mal_st = "watching"
-                        if st == "Completed": mal_st = "completed"
-                        elif st == "On Hold": mal_st = "on_hold"
-                        elif st == "Dropped": mal_st = "dropped"
-                        elif st in ["Plan to Watch", "Plan to Read"]: mal_st = "plan_to_watch"
+                        if st == "Completed":
+                            mal_st = "completed"
+                        elif st == "On Hold":
+                            mal_st = "on_hold"
+                        elif st == "Dropped":
+                            mal_st = "dropped"
+                        elif st in ["Plan to Watch", "Plan to Read"]:
+                            mal_st = "plan_to_watch"
                         form = {"status": mal_st, "num_watched_episodes": int(item.get("progress") or 0)}
                     else:
                         mal_st = "reading"
-                        if st == "Completed": mal_st = "completed"
-                        elif st == "On Hold": mal_st = "on_hold"
-                        elif st == "Dropped": mal_st = "dropped"
-                        elif st in ["Plan to Read", "Plan to Watch"]: mal_st = "plan_to_read"
+                        if st == "Completed":
+                            mal_st = "completed"
+                        elif st == "On Hold":
+                            mal_st = "on_hold"
+                        elif st == "Dropped":
+                            mal_st = "dropped"
+                        elif st in ["Plan to Read", "Plan to Watch"]:
+                            mal_st = "plan_to_read"
                         form = {"status": mal_st, "num_read_chapters": int(item.get("progress") or 0)}
 
                     update_url = f"https://api.myanimelist.net/v2/{mtype}/{mal_id}/my_list_status"
@@ -834,6 +909,10 @@ class MediaVaultHandler(BaseHTTPRequestHandler):
         self.send_error(404, "Endpoint not found")
 
     def do_DELETE(self):
+        if not self.is_authorized_api_call():
+            self.send_json({"error": "Forbidden: Missing X-Requested-With header"}, 403)
+            return
+
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path.startswith("/api/items/"):
             item_id = urllib.parse.unquote(parsed.path.split("/api/items/")[1])
@@ -888,9 +967,10 @@ if __name__ == "__main__":
     local_url = f"http://localhost:{PORT}/index.html"
 
     print("=" * 72)
-    print("  MediaVault Pro - Python SQLite Server")
+    print("  MediaVault Pro - Python SQLite Server (WAL Mode + CSRF Protected)")
     print("=" * 72)
     print(f"  Local SQLite DB        : {os.path.abspath(DB_FILE)}")
+    print(f"  Rolling Backups Folder : {os.path.abspath(BACKUP_DIR)}")
     print(f"  Laptop Browser URL     : {local_url}  (Auto-opening...)")
     if LAN_MODE:
         print(f"  Same Wi-Fi (--lan)     : {scheme}://{lan_ip}:{PORT}")
