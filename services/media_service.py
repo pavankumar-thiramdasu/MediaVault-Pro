@@ -1,15 +1,15 @@
 # ==============================================================================
-# MediaVault Pro v6.2 — Media Vault Business Workflow Service (services/media_service.py)
+# MediaVault Pro v7.0 — Media Vault Business Workflow Service (services/media_service.py)
 # ==============================================================================
-# [STUDY NOTE]:
-# - Provides clean workflow functions for saving single or batch media items,
-#   bulk updates, import previews/applies, field provenance resets, and library
-#   consistency checks.
-# - Ready to be called by both FastAPI routers and future MCP / LangGraph tools.
+# Orchestrates CRUD, multi-source enrichment, file-only enrichment (Option B),
+# Auto-Link Finder, 1-Click Bookmarklet Quick-Link, Release Checker, Unread
+# list, Bulk Domain Migration, Broken-Link Health Scanner & Activity Heatmap.
 # ==============================================================================
-# ==============================================================================
-# MediaVault Pro v6.2 — Media Vault Business Workflow Service (services/media_service.py)
-# ==============================================================================
+
+import difflib
+import re
+import secrets
+import urllib.parse
 
 from database.repositories.media import (
     get_all_items,
@@ -21,9 +21,97 @@ from database.repositories.media import (
     apply_import_batch,
     reset_field_to_catalog_default,
     run_library_consistency_check,
+    append_links_to_items,
+    preview_domain_migration,
+    apply_domain_migration,
+    get_consumption_activity,
+    _normalize_title,
+    _clean_match_title,
+    _extract_title_variants,
+    _safe_int,
 )
 from database.repositories.notifications import add_user_notification
 from integrations.enrichment import enrich_items_metadata
+from integrations.link_finder import (
+    PROBE_SITE_REGISTRY,
+    discover_links_for_item,
+    get_probeable_sites_for_type,
+    scan_links_health,
+)
+from integrations.release_checker import check_latest_releases
+
+_PAGE_TITLE_NOISE_RE = re.compile(
+    r"(?:\s*[-–—|•:]\s*(?:chapter|ch\.?|ep\.?|episode)\s*\d+.*$|"
+    r"\s*[-–—|•]\s*(?:read\s+online|free\s+manga|manga\s+online|manhwa|manhua|manga|anime|"
+    r"asura\s*scans?|qimanga|mangafire|harimanga|mangaread|manhuaus|vortexscans|comick|"
+    r"comix|mangadex|weebcentral|mgeko|arenascan|kingofshojo|thunderscans|topmanhua|"
+    r"coffeemanga|elftoon|kaynscans|mangahub|anidoor|anime\s*nexus|anikage|anix|"
+    r"anilist|myanimelist|mangabaka|mangaupdates|fandom|wiki).*$)",
+    re.IGNORECASE,
+)
+_READ_PREFIX_RE = re.compile(r"^\s*(?:read|watch)\s+", re.IGNORECASE)
+
+_DOMAIN_LABEL_MAP = {
+    "harimanga.co.uk": "Harimanga",
+    "harimanga.me": "Harimanga",
+    "harimanga.com": "Harimanga",
+    "mangaread.org": "MangaRead",
+    "manhuaus.com": "ManhuaUS",
+    "vortexscans.org": "VortexScans",
+    "asurascans.rip": "AsuraScans.rip",
+    "asurascans.com": "AsuraScans.com",
+    "asuracomic.net": "AsuraScans.com",
+    "elftoon.net": "ElfToon",
+    "kingofshojo.com": "Kingofshojo",
+    "arenascan.com": "Arenascan",
+    "arenascans.com": "Arenascan",
+    "en-thunderscans.com": "Thunderscans",
+    "thunderscans.com": "Thunderscans",
+    "mangahub.io": "MangaHub",
+    "mgeko.cc": "Mgeko",
+    "mgeko.com": "Mgeko",
+    "kaynscans.com": "Kaynscans",
+    "topmanhua.fan": "Topmanhua",
+    "topmanhua.com": "Topmanhua",
+    "coffeemanga.net": "CoffeeManga",
+    "coffeemanga.io": "CoffeeManga",
+    "qimanga.com": "Qimanga",
+    "comix.ws": "Comix.ws",
+    "comix.to": "Comix.to",
+    "mangafire.to": "MangaFire",
+    "mangadex.org": "MangaDex",
+    "weebcentral.com": "WeebCentral",
+    "mangabaka.org": "MangaBaka",
+    "mangabaka.dev": "MangaBaka",
+    "mangaupdates.com": "MangaUpdates",
+    "myanimelist.net": "MyAnimeList",
+    "comick.dev": "Comick",
+    "comick.io": "Comick",
+    "anilist.co": "AniList",
+    "anidoor.me": "Anidoor",
+    "anime.nexus": "Anime Nexus",
+    "anikage.cc": "Anikage",
+    "anix.com.pl": "Anix",
+}
+
+_ANIME_DOMAINS = {"anidoor.me", "anime.nexus", "anikage.cc", "anix.com.pl"}
+
+
+def _format_enrich_breakdown(stats: dict) -> str:
+    parts = []
+    for key, label in (
+        ("from_anilist", "AniList"),
+        ("from_mangabaka", "MangaBaka"),
+        ("from_comick", "Comick"),
+        ("from_mangadex", "MangaDex"),
+        ("from_mangaupdates", "MangaUpdates"),
+        ("from_mal", "MAL"),
+        ("from_cache", "Cache"),
+    ):
+        val = int(stats.get(key) or 0)
+        if val > 0:
+            parts.append(f"{label}: {val}")
+    return ", ".join(parts) if parts else "0 matches"
 
 
 def save_media_payload_workflow(user_id: str, payload):
@@ -62,7 +150,10 @@ def import_apply_workflow(
         "enriched": 0,
         "from_cache": 0,
         "from_anilist": 0,
+        "from_mangabaka": 0,
+        "from_comick": 0,
         "from_mangadex": 0,
+        "from_mangaupdates": 0,
         "from_mal": 0,
         "unmatched": 0,
     }
@@ -77,11 +168,7 @@ def import_apply_workflow(
         add_user_notification(
             user_id,
             "Auto-Enriched Imported Titles",
-            (
-                f"Fetched covers & metadata for {enrich_stats['enriched']} title(s) "
-                f"(AniList: {enrich_stats['from_anilist']}, MangaDex: {enrich_stats['from_mangadex']}, "
-                f"MAL: {enrich_stats['from_mal']}, Cache: {enrich_stats['from_cache']})."
-            ),
+            f"Fetched covers & metadata for {enrich_stats['enriched']} title(s) ({_format_enrich_breakdown(enrich_stats)}).",
             badge="IMPORT",
         )
     return {"success": True, **apply_res, "enrichment": enrich_stats}
@@ -129,18 +216,14 @@ def enrich_existing_vault_workflow(
         add_user_notification(
             user_id,
             "Vault Metadata Enriched",
-            (
-                f"Filled covers & metadata for {stats['enriched']}/{len(targets)} title(s) "
-                f"(AniList: {stats['from_anilist']}, MangaDex: {stats['from_mangadex']}, MAL: {stats['from_mal']})."
-            ),
+            f"Filled covers & metadata for {stats['enriched']}/{len(targets)} title(s) ({_format_enrich_breakdown(stats)}).",
             badge="CATALOG",
         )
 
     msg = (
-        f"Auto-filled {stats['enriched']}/{len(targets)} title(s) "
-        f"(AniList: {stats['from_anilist']}, MangaDex: {stats['from_mangadex']}, MAL: {stats['from_mal']}, Unmatched: {stats['unmatched']})."
+        f"Auto-filled {stats['enriched']}/{len(targets)} title(s) ({_format_enrich_breakdown(stats)}, Unmatched: {stats['unmatched']})."
         if stats["enriched"] > 0
-        else f"Checked {len(targets)} title(s) missing covers, but 0 matched on AniList, MangaDex, or MAL."
+        else f"Checked {len(targets)} title(s) missing covers, but 0 matched across AniList, MangaBaka, MangaDex, MangaUpdates, or MAL."
     )
     return {
         "success": True,
@@ -148,6 +231,39 @@ def enrich_existing_vault_workflow(
         "snapshot_id": snap_id,
         "message": msg,
         **stats,
+    }
+
+
+def enrich_file_only_workflow(
+    user_id: str,
+    incoming_items: list,
+    only_missing: bool = True,
+) -> dict:
+    """
+    Option B side tool: runs the full 7-stage metadata & ID enricher on an
+    uploaded Excel/JSON list WITHOUT writing to the user's SQLite vault,
+    returning ready-to-download enriched rows for Excel/JSON export.
+    """
+    clean_items = [dict(i) for i in (incoming_items or []) if isinstance(i, dict) and i.get("title")]
+    if not clean_items:
+        return {
+            "success": False,
+            "error": "No valid rows with a Title found to enrich.",
+            "items": [],
+        }
+
+    enriched_items, stats = enrich_items_metadata(
+        user_id,
+        clean_items,
+        only_missing=only_missing,
+        skip_vault_lookup=True,
+    )
+    return {
+        "success": True,
+        "count": len(enriched_items),
+        "items": enriched_items,
+        "stats": stats,
+        "message": f"Enriched {stats['enriched']}/{len(enriched_items)} row(s) ({_format_enrich_breakdown(stats)}). Ready to download!",
     }
 
 
@@ -159,3 +275,411 @@ def restore_field_workflow(user_id: str, item_id: str, field_name: str) -> dict:
 def consistency_check_workflow(user_id: str, auto_repair: bool = True) -> dict:
     report = run_library_consistency_check(user_id, auto_repair=auto_repair)
     return {"success": True, "merged": report.get("total_repairs", 0), **report}
+
+
+# ==============================================================================
+# v7.0 WORKFLOWS: AUTO-LINK FINDER, QUICK-LINK BOOKMARKLET, RELEASES, UNREAD,
+# DOMAIN MIGRATOR, BROKEN-LINK SCANNER & CONSUMPTION HEATMAP
+# ==============================================================================
+
+def list_probe_sites_workflow(media_type: str = None) -> dict:
+    sites = get_probeable_sites_for_type(media_type) if media_type else PROBE_SITE_REGISTRY
+    return {
+        "success": True,
+        "sites": [
+            {
+                "id": s["id"],
+                "name": s["name"],
+                "category": s["category"],
+                "tier": s["tier"],
+                "domains": s["domains"],
+            }
+            for s in sites
+        ],
+    }
+
+
+def discover_links_workflow(
+    user_id: str,
+    item_id: str = None,
+    item_ids: list = None,
+    site_ids: list = None,
+    include_trackers: bool = True,
+    probe_sites: bool = True,
+    force_refresh: bool = False,
+    auto_apply_high_confidence: bool = False,
+) -> dict:
+    all_items = get_all_items(user_id, include_archived=True, include_trashed=False)
+    by_id = {str(i["id"]): i for i in all_items}
+
+    target_ids = []
+    if item_id:
+        target_ids.append(str(item_id))
+    if item_ids:
+        for iid in item_ids:
+            s_id = str(iid)
+            if s_id not in target_ids:
+                target_ids.append(s_id)
+
+    # Cap per request to 15 titles (matches frontend chunked batch runner)
+    targets = [by_id[iid] for iid in target_ids if iid in by_id][:15]
+    if not targets:
+        return {"success": False, "error": "No matching vault items found.", "results": []}
+
+    results = []
+    auto_updates = []
+    total_high = 0
+    total_possible = 0
+    total_blocked = 0
+
+    for item in targets:
+        res = discover_links_for_item(
+            user_id=user_id,
+            item=item,
+            site_ids=site_ids,
+            include_trackers=include_trackers,
+            probe_sites=probe_sites,
+            force_refresh=force_refresh,
+        )
+        results.append(res)
+        total_high += len(res["high_confidence"])
+        total_possible += len(res["possible_matches"])
+        total_blocked += len(res["blocked"])
+
+        if auto_apply_high_confidence and res["high_confidence"]:
+            lines = [f"{entry['site_name']}: {entry['url']}" for entry in res["high_confidence"] if entry.get("url")]
+            if lines:
+                auto_updates.append({"item_id": item["id"], "links": "\n".join(lines)})
+
+    applied_count = 0
+    snapshot_id = None
+    if auto_updates:
+        apply_res = append_links_to_items(user_id, auto_updates, snapshot_label="Auto-Link Finder")
+        applied_count = apply_res.get("updated", 0)
+        snapshot_id = apply_res.get("snapshot_id")
+
+    return {
+        "success": True,
+        "checked": len(targets),
+        "total_high": total_high,
+        "total_possible": total_possible,
+        "total_blocked": total_blocked,
+        "applied_count": applied_count,
+        "snapshot_id": snapshot_id,
+        "results": results,
+    }
+
+
+def apply_discovered_links_workflow(user_id: str, updates: list, snapshot_label: str = "Auto-Link Finder") -> dict:
+    res = append_links_to_items(user_id, updates or [], snapshot_label=snapshot_label or "Auto-Link Finder")
+    return {"success": True, **res}
+
+
+def _clean_bookmarklet_title(page_title: str, url: str) -> str:
+    clean = str(page_title or "").strip()
+    for _ in range(3):
+        next_clean = _PAGE_TITLE_NOISE_RE.sub("", clean).strip(" -–—|•:")
+        if next_clean == clean:
+            break
+        clean = next_clean
+    clean = _READ_PREFIX_RE.sub("", clean).strip(" -–—|•:")
+    if len(clean) >= 3:
+        return clean
+
+    # Fallback: extract title from URL slug
+    try:
+        segs = [s for s in urllib.parse.urlparse(url).path.strip("/").split("/") if s]
+        for seg in reversed(segs):
+            if re.match(r"^(?:chapter|ch|ep|episode)[-_]?\d+", seg, re.I):
+                continue
+            cand = re.sub(r"^\d+-", "", seg).replace("-", " ").replace("_", " ").strip()
+            if len(cand) >= 3:
+                return cand.title()
+    except Exception:
+        pass
+    return clean or "Untitled"
+
+
+def _strip_chapter_from_series_url(url: str) -> str:
+    """Normalizes chapter URLs (e.g. /series/foo/chapter-45) back to the series page when obvious."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+        clean_path = re.sub(r"/(?:chapter|ch)[-_]?\d+(?:\.\d+)?(?:/.*)?$", "", parsed.path, flags=re.I)
+        if clean_path and clean_path != parsed.path:
+            return urllib.parse.urlunparse((parsed.scheme, parsed.netloc, clean_path.rstrip("/") + "/", "", "", ""))
+    except Exception:
+        pass
+    return url
+
+
+def _derive_link_label(url: str) -> tuple:
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        bare = host[4:] if host.startswith("www.") else host
+        if any(bare.endswith(w) for w in ("fandom.com", "wiki.gg", "wikipedia.org", "miraheze.org")):
+            return "Wiki", "manga"
+        if bare in _DOMAIN_LABEL_MAP:
+            return _DOMAIN_LABEL_MAP[bare], ("anime" if bare in _ANIME_DOMAINS else "manga")
+        for dom, lbl in _DOMAIN_LABEL_MAP.items():
+            if bare.endswith("." + dom):
+                return lbl, ("anime" if dom in _ANIME_DOMAINS else "manga")
+        root = bare.split(".")[0] if bare else "Site"
+        return root.capitalize(), "manga"
+    except Exception:
+        return "Link", "manga"
+
+
+def quick_link_bookmarklet_workflow(
+    user_id: str,
+    url: str,
+    page_title: str = "",
+    item_id: str = None,
+    add_to_inbox_if_missing: bool = False,
+    media_type: str = "",
+) -> dict:
+    raw_url = str(url or "").strip()
+    parsed = urllib.parse.urlparse(raw_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return {"success": False, "error": "Invalid URL provided (must start with http:// or https://)."}
+
+    series_url = _strip_chapter_from_series_url(raw_url)
+    label, inferred_type = _derive_link_label(series_url)
+    cleaned_title = _clean_bookmarklet_title(page_title, series_url)
+    link_line = f"{label}: {series_url}"
+
+    all_items = get_all_items(user_id, include_archived=True, include_trashed=False)
+
+    # 1. Explicit target item_id selected by user in the popup
+    if item_id:
+        target = next((i for i in all_items if str(i["id"]) == str(item_id)), None)
+        if not target:
+            return {"success": False, "error": "Selected vault entry not found."}
+        res = append_links_to_items(
+            user_id,
+            [{"item_id": target["id"], "links": link_line}],
+            snapshot_label=f"Quick-Link: {label}",
+        )
+        return {
+            "success": True,
+            "matched": True,
+            "action": "linked",
+            "item": {"id": target["id"], "title": target["title"], "type": target["type"]},
+            "label": label,
+            "url": series_url,
+            "already_present": res.get("updated", 0) == 0,
+            "snapshot_id": res.get("snapshot_id"),
+        }
+
+    # 2. Fuzzy-match against Main + Alt titles across the user's vault
+    norm_q = _normalize_title(cleaned_title)
+    clean_q = _clean_match_title(cleaned_title)
+    scored_candidates = []
+
+    for it in all_items:
+        variants = _extract_title_variants(it)
+        if (norm_q and norm_q in variants) or (clean_q and clean_q in variants):
+            scored_candidates.append((1.0, it))
+            continue
+
+        best = 0.0
+        raw_t = [it.get("title", "")] + [p.strip() for p in str(it.get("altTitles") or "").split("|") if p.strip()]
+        for cand_t in raw_t:
+            if not cand_t:
+                continue
+            r = difflib.SequenceMatcher(None, cleaned_title.lower(), cand_t.lower()).ratio()
+            if r > best:
+                best = r
+        if best >= 0.55:
+            scored_candidates.append((round(best, 3), it))
+
+    scored_candidates.sort(key=lambda x: x[0], reverse=True)
+
+    # Auto-link immediately on a high-confidence match (>= 0.86)
+    if scored_candidates and scored_candidates[0][0] >= 0.86:
+        best_score, target = scored_candidates[0]
+        res = append_links_to_items(
+            user_id,
+            [{"item_id": target["id"], "links": link_line}],
+            snapshot_label=f"Quick-Link: {label}",
+        )
+        return {
+            "success": True,
+            "matched": True,
+            "action": "linked",
+            "confidence": best_score,
+            "item": {"id": target["id"], "title": target["title"], "type": target["type"]},
+            "label": label,
+            "url": series_url,
+            "already_present": res.get("updated", 0) == 0,
+            "snapshot_id": res.get("snapshot_id"),
+        }
+
+    # 3. Optional 1-click "Add to Inbox (To Review)"
+    if add_to_inbox_if_missing:
+        resolved_type = media_type if media_type in ("anime", "manga", "novel", "movie", "tv") else inferred_type
+        new_item = {
+            "id": f"bmk-{secrets.token_hex(4)}",
+            "type": resolved_type,
+            "title": cleaned_title,
+            "status": "To Review",
+            "progress": 0,
+            "total": 0,
+            "links": link_line,
+            "source_credit": f"Bookmarklet ({label})",
+            "is_shared": False,
+        }
+        save_item(user_id, new_item, source="manual")
+        return {
+            "success": True,
+            "matched": True,
+            "action": "added_to_inbox",
+            "item": {"id": new_item["id"], "title": new_item["title"], "type": new_item["type"]},
+            "label": label,
+            "url": series_url,
+        }
+
+    # 4. Return close candidates so the bookmarklet popup lets the user pick in 1 click
+    return {
+        "success": True,
+        "matched": False,
+        "action": "select_or_add",
+        "cleaned_title": cleaned_title,
+        "inferred_type": inferred_type,
+        "label": label,
+        "url": series_url,
+        "candidates": [
+            {
+                "id": it["id"],
+                "title": it["title"],
+                "type": it["type"],
+                "status": it.get("status", ""),
+                "progress": it.get("progress", 0),
+                "score": sc,
+            }
+            for sc, it in scored_candidates[:6]
+        ],
+    }
+
+
+def get_unread_items_workflow(user_id: str) -> dict:
+    """
+    Dedicated Unread / New Chapters feed (kept completely separate from
+    Season Reminders and App Activity notifications).
+    """
+    items = get_all_items(user_id, include_archived=False, include_trashed=False)
+    unread_list = []
+
+    for it in items:
+        if it.get("status") in ("Completed", "Dropped"):
+            continue
+        prog = _safe_int(it.get("progress"), 0)
+        latest = _safe_int(it.get("latest_released"), 0)
+        next_air_ep = _safe_int(it.get("next_airing_ep"), 0)
+
+        # For airing anime, nextAiringEpisode - 1 is also a reliable aired episode count
+        if it.get("type") == "anime" and next_air_ep > 1:
+            latest = max(latest, next_air_ep - 1)
+
+        if latest > prog:
+            unread_cnt = latest - prog
+            unread_list.append({
+                "id": it["id"],
+                "title": it.get("title", ""),
+                "type": it.get("type", "manga"),
+                "status": it.get("status", ""),
+                "thumbnail": it.get("thumbnail", ""),
+                "progress": prog,
+                "latest_released": latest,
+                "unread_count": unread_cnt,
+                "is_hiatus": bool(it.get("is_hiatus")),
+                "release_checked_at": it.get("release_checked_at") or "",
+                "links": it.get("links") or "",
+            })
+
+    unread_list.sort(
+        key=lambda x: (1 if x["status"] == "Caught Up" else 0, x["unread_count"], x["title"].lower()),
+        reverse=True,
+    )
+    return {
+        "success": True,
+        "count": len(unread_list),
+        "total_unread_units": sum(x["unread_count"] for x in unread_list),
+        "items": unread_list,
+    }
+
+
+def check_releases_workflow(
+    user_id: str,
+    item_ids: list = None,
+    media_type: str = None,
+    force: bool = False,
+    max_items: int = 40,
+) -> dict:
+    all_items = get_all_items(user_id, include_archived=False, include_trashed=False)
+    id_set = set(str(x) for x in item_ids) if item_ids else None
+    targets = []
+    for it in all_items:
+        if id_set and str(it["id"]) not in id_set:
+            continue
+        if media_type and media_type != "all" and it.get("type") != media_type:
+            continue
+        targets.append(it)
+
+    # Prioritize Caught Up and actively Reading/Watching titles first
+    targets.sort(
+        key=lambda x: (
+            2 if x.get("status") == "Caught Up" else (1 if x.get("status") in ("Reading", "Watching") else 0),
+            1 if (x.get("mangabakaId") or x.get("anilistId") or x.get("mangaupdatesId")) else 0,
+        ),
+        reverse=True,
+    )
+
+    updated_items, summary = check_latest_releases(
+        user_id=user_id,
+        items=targets,
+        force=force,
+        max_items=max_items,
+    )
+    for it in updated_items:
+        save_item(user_id, it, source="api")
+
+    unread_feed = get_unread_items_workflow(user_id)
+    return {
+        "success": True,
+        **summary,
+        "unread_items_count": unread_feed["count"],
+        "unread_items": unread_feed["items"],
+    }
+
+
+def domain_migrate_workflow(user_id: str, old_domain: str, new_domain: str, apply: bool = False) -> dict:
+    if apply:
+        res = apply_domain_migration(user_id, old_domain, new_domain)
+        return {"success": True, "applied": True, **res}
+    res = preview_domain_migration(user_id, old_domain, new_domain)
+    return {"success": True, "applied": False, **res}
+
+
+def check_links_health_workflow(
+    user_id: str,
+    item_ids: list = None,
+    media_type: str = None,
+    max_links: int = 60,
+) -> dict:
+    all_items = get_all_items(user_id, include_archived=True, include_trashed=False)
+    id_set = set(str(x) for x in item_ids) if item_ids else None
+    targets = []
+    for it in all_items:
+        if id_set and str(it["id"]) not in id_set:
+            continue
+        if media_type and media_type != "all" and it.get("type") != media_type:
+            continue
+        if it.get("links"):
+            targets.append(it)
+
+    report = scan_links_health(user_id, targets, max_links=max_links)
+    return {"success": True, **report}
+
+
+def activity_stats_workflow(user_id: str, days: int = 365) -> dict:
+    return {"success": True, **get_consumption_activity(user_id, days=days)}

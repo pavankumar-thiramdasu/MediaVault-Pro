@@ -1,20 +1,27 @@
 # ==============================================================================
-# MediaVault Pro v6.2 (FastAPI) — Media CRUD, Bulk Edit, Import, Undo & Alerts
+# MediaVault Pro v7.0 (FastAPI) — Media CRUD, Auto-Link Finder, Releases,
+# Unread Feed, Domain Migrator, Link Health, File Enricher & Heatmap Router
 # ==============================================================================
 
 from fastapi import APIRouter, Request, Depends, Body
 from fastapi.responses import JSONResponse
-from schemas import EnrichVaultRequest
-from services.media_service import enrich_existing_vault_workflow
 
 from schemas import (
     BulkUpdateRequest,
     ImportBatchRequest,
+    EnrichVaultRequest,
+    EnrichFileOnlyRequest,
     RestoreFieldRequest,
     ConsistencyCheckRequest,
     NotificationActionRequest,
     ReminderActionRequest,
     UndoRestoreRequest,
+    DiscoverLinksRequest,
+    ApplyDiscoveredLinksRequest,
+    QuickLinkRequest,
+    CheckReleasesRequest,
+    DomainMigrateRequest,
+    CheckLinksHealthRequest,
 )
 from dependencies import get_current_user
 from database import (
@@ -34,12 +41,23 @@ from services.media_service import (
     bulk_update_items_workflow,
     import_preview_workflow,
     import_apply_workflow,
+    enrich_existing_vault_workflow,
+    enrich_file_only_workflow,
     restore_field_workflow,
     consistency_check_workflow,
+    list_probe_sites_workflow,
+    discover_links_workflow,
+    apply_discovered_links_workflow,
+    quick_link_bookmarklet_workflow,
+    get_unread_items_workflow,
+    check_releases_workflow,
+    domain_migrate_workflow,
+    check_links_health_workflow,
+    activity_stats_workflow,
 )
 from services.sharing_service import get_vault_items_for_viewer
 
-router = APIRouter(tags=["Media Vault CRUD & Undo"])
+router = APIRouter(tags=["Media Vault CRUD, Links, Releases & Analytics"])
 
 
 @router.get("/api/items")
@@ -93,13 +111,6 @@ def api_import_preview(
     return import_preview_workflow(user["id"], payload.items)
 
 
-# @router.post("/api/items/import-apply")
-# def api_import_apply(
-#     payload: ImportBatchRequest = Body(default=ImportBatchRequest()),
-#     user: dict = Depends(get_current_user),
-# ):
-#     return import_apply_workflow(user["id"], payload.items, conflict_mode=payload.conflict_mode)
-
 @router.post("/api/items/import-apply")
 def api_import_apply(
     payload: ImportBatchRequest = Body(default=ImportBatchRequest()),
@@ -112,6 +123,7 @@ def api_import_apply(
         auto_enrich=bool(payload.auto_enrich),
     )
 
+
 @router.post("/api/items/enrich")
 def api_enrich_items(
     payload: EnrichVaultRequest = Body(default=EnrichVaultRequest()),
@@ -123,6 +135,23 @@ def api_enrich_items(
         media_type=payload.media_type,
         only_missing=bool(payload.only_missing),
     )
+
+
+@router.post("/api/items/enrich-file")
+def api_enrich_file_only(
+    payload: EnrichFileOnlyRequest = Body(default=EnrichFileOnlyRequest()),
+    user: dict = Depends(get_current_user),
+):
+    """Side tool (Option B): enriches an uploaded spreadsheet/JSON without importing into SQLite."""
+    res = enrich_file_only_workflow(
+        user["id"],
+        incoming_items=payload.items,
+        only_missing=bool(payload.only_missing),
+    )
+    if not res.get("success"):
+        return JSONResponse(res, status_code=400)
+    return res
+
 
 @router.post("/api/items/restore-field")
 def api_restore_field(
@@ -139,6 +168,118 @@ def api_vault_consistency(
     user: dict = Depends(get_current_user),
 ):
     return consistency_check_workflow(user["id"], auto_repair=bool(payload.auto_repair))
+
+
+# --- v7.0: Auto-Link Finder, Bookmarklet, Releases, Unread, Domain Migrator & Heatmap ---
+@router.get("/api/items/probe-sites")
+def api_probe_sites(request: Request, user: dict = Depends(get_current_user)):
+    mtype = (request.query_params.get("type") or "").strip().lower() or None
+    return list_probe_sites_workflow(media_type=mtype)
+
+
+@router.post("/api/items/discover-links")
+def api_discover_links(
+    payload: DiscoverLinksRequest = Body(default=DiscoverLinksRequest()),
+    user: dict = Depends(get_current_user),
+):
+    res = discover_links_workflow(
+        user_id=user["id"],
+        item_id=payload.item_id,
+        item_ids=payload.item_ids,
+        site_ids=payload.site_ids,
+        include_trackers=bool(payload.include_trackers),
+        probe_sites=bool(payload.probe_sites),
+        force_refresh=bool(payload.force_refresh),
+        auto_apply_high_confidence=bool(payload.auto_apply_high_confidence),
+    )
+    if not res.get("success"):
+        return JSONResponse(res, status_code=400)
+    return res
+
+
+@router.post("/api/items/discover-links/apply")
+def api_apply_discovered_links(
+    payload: ApplyDiscoveredLinksRequest = Body(default=ApplyDiscoveredLinksRequest()),
+    user: dict = Depends(get_current_user),
+):
+    return apply_discovered_links_workflow(
+        user_id=user["id"],
+        updates=payload.updates,
+        snapshot_label=payload.snapshot_label,
+    )
+
+
+@router.post("/api/items/quick-link")
+def api_quick_link(
+    payload: QuickLinkRequest = Body(default=QuickLinkRequest()),
+    user: dict = Depends(get_current_user),
+):
+    res = quick_link_bookmarklet_workflow(
+        user_id=user["id"],
+        url=payload.url,
+        page_title=payload.page_title,
+        item_id=payload.item_id,
+        add_to_inbox_if_missing=bool(payload.add_to_inbox_if_missing),
+        media_type=payload.media_type,
+    )
+    if not res.get("success"):
+        return JSONResponse(res, status_code=400)
+    return res
+
+
+@router.get("/api/items/unread")
+def api_get_unread_items(user: dict = Depends(get_current_user)):
+    return get_unread_items_workflow(user["id"])
+
+
+@router.post("/api/items/check-releases")
+def api_check_releases(
+    payload: CheckReleasesRequest = Body(default=CheckReleasesRequest()),
+    user: dict = Depends(get_current_user),
+):
+    return check_releases_workflow(
+        user_id=user["id"],
+        item_ids=payload.item_ids,
+        media_type=payload.media_type,
+        force=bool(payload.force),
+        max_items=int(payload.max_items or 40),
+    )
+
+
+@router.post("/api/items/domain-migrate")
+def api_domain_migrate(
+    payload: DomainMigrateRequest = Body(default=DomainMigrateRequest()),
+    user: dict = Depends(get_current_user),
+):
+    return domain_migrate_workflow(
+        user_id=user["id"],
+        old_domain=payload.old_domain,
+        new_domain=payload.new_domain,
+        apply=bool(payload.apply),
+    )
+
+
+@router.post("/api/items/check-links")
+def api_check_links_health(
+    payload: CheckLinksHealthRequest = Body(default=CheckLinksHealthRequest()),
+    user: dict = Depends(get_current_user),
+):
+    return check_links_health_workflow(
+        user_id=user["id"],
+        item_ids=payload.item_ids,
+        media_type=payload.media_type,
+        max_links=int(payload.max_links or 60),
+    )
+
+
+@router.get("/api/stats/activity")
+def api_stats_activity(request: Request, user: dict = Depends(get_current_user)):
+    raw_days = request.query_params.get("days", "365")
+    try:
+        days = int(raw_days)
+    except ValueError:
+        days = 365
+    return activity_stats_workflow(user["id"], days=days)
 
 
 @router.get("/api/notifications")

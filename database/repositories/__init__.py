@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.2 — Repositories Package Exports (database/repositories/__init__.py)
+# MediaVault Pro v7.0 — Repositories Package Exports (database/repositories/__init__.py)
 # ==============================================================================
 
 from database.repositories.users import (
@@ -62,6 +62,12 @@ from database.repositories.media import (
     apply_import_batch,
     deduplicate_user_vault,
     run_library_consistency_check,
+    append_links_to_items,
+    preview_domain_migration,
+    apply_domain_migration,
+    get_link_discovery_cache,
+    set_link_discovery_cache,
+    get_consumption_activity,
     upsert_catalog_items,
     search_local_catalog,
     get_catalog_stats,
@@ -117,6 +123,12 @@ __all__ = [
     "apply_import_batch",
     "deduplicate_user_vault",
     "run_library_consistency_check",
+    "append_links_to_items",
+    "preview_domain_migration",
+    "apply_domain_migration",
+    "get_link_discovery_cache",
+    "set_link_discovery_cache",
+    "get_consumption_activity",
     "upsert_catalog_items",
     "search_local_catalog",
     "get_catalog_stats",

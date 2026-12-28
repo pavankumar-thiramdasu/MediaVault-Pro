@@ -1,12 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.3 (FastAPI) — Application Factory, Middleware & Server Runner
-# ==============================================================================
-# [STUDY NOTE - FastAPI Architecture]:
-# 1. `create_app(test_config)` creates a clean FastAPI instance, isolates test
-#    configs without leaking state, initializes SQLite WAL, registers all 7
-#    modular APIRouters, and attaches the CSRF + CSP security middleware.
-# 2. Runs via Uvicorn on both Windows (`python app.py` or `python app.py --lan`)
-#    and Linux/Ubuntu VM (`uvicorn asgi:app`).
+# MediaVault Pro v7.0 (FastAPI) — Application Factory, Middleware & Server Runner
 # ==============================================================================
 
 import os
@@ -53,9 +46,9 @@ def create_app(test_config: dict = None) -> FastAPI:
     restore_baseline_config()
 
     app = FastAPI(
-        title="MediaVault Pro v6.3",
-        description="Local-First Media Tracker with Argon2id, MultiFernet, OAuth 2.0 Sync & Offline PWA Support",
-        version="6.3.0",
+        title="MediaVault Pro v7.0",
+        description="Local-First Media Tracker with Auto-Link Finder, Hiatus/Unread Tracking, Bookmarklet, Heatmap, Argon2id, MultiFernet & Tailscale Offline PWA",
+        version="7.0.0",
     )
 
     runtime_cfg = dict(_BASELINE_CONFIG)
@@ -97,19 +90,33 @@ def create_app(test_config: dict = None) -> FastAPI:
 
     @app.middleware("http")
     async def security_and_csrf_middleware(request: Request, call_next):
-        # Bind this app instance's isolated config for the current request
         apply_config_mapping(getattr(request.app.state, "mv_runtime_config", _BASELINE_CONFIG))
+
+        # 0. Enforce MAX_BODY_BYTES (default 25 MB) before parsing request bodies
+        raw_cl = request.headers.get("content-length")
+        if raw_cl is not None:
+            try:
+                content_len = int(raw_cl)
+            except ValueError:
+                return JSONResponse({"error": "Invalid Content-Length header"}, status_code=400)
+            max_bytes = int(getattr(config, "MAX_BODY_BYTES", 25 * 1024 * 1024))
+            if content_len < 0:
+                return JSONResponse({"error": "Invalid Content-Length header"}, status_code=400)
+            if content_len > max_bytes:
+                max_mb = max(1, max_bytes // (1024 * 1024))
+                return JSONResponse(
+                    {"error": f"Request payload too large (limit: {max_mb} MB)"},
+                    status_code=413,
+                )
 
         path = request.url.path
         if path.startswith("/api/") and not path.startswith("/api/oauth/callback/"):
-            # 1. Require custom anti-CSRF header on all JSON/API calls
             if request.headers.get("x-requested-with") != "MediaVault":
                 return JSONResponse(
                     {"error": "Forbidden: Missing X-Requested-With header"},
                     status_code=403,
                 )
 
-            # 2. On state-changing requests, verify Origin (if present) and CSRF token
             if request.method in ("POST", "PUT", "DELETE", "PATCH"):
                 origin = request.headers.get("origin")
                 host = request.headers.get("host")
@@ -137,7 +144,6 @@ def create_app(test_config: dict = None) -> FastAPI:
 
         response = await call_next(request)
 
-        # 3. Attach hardened security & cache headers
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "SAMEORIGIN"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
@@ -147,7 +153,6 @@ def create_app(test_config: dict = None) -> FastAPI:
         https_req = is_https_request(request, https_enabled=network.HTTPS_ENABLED)
         img_src = "'self' data: https: blob:" if https_req else "'self' data: https: http: blob:"
 
-        # Allow Swagger UI (/docs) and ReDoc (/redoc) CDN assets while keeping main app locked down
         if path.startswith(("/docs", "/redoc", "/openapi.json")):
             csp = (
                 "default-src 'self'; "
@@ -159,8 +164,6 @@ def create_app(test_config: dict = None) -> FastAPI:
                 "connect-src 'self';"
             )
         elif path == "/sw.js":
-            # Service Worker needs connect-src matching img-src to fetch & cache external cover artwork,
-            # while the main HTML document keeps its strict connect-src allowlist.
             sw_connect_src = "'self' https:" if https_req else "'self' https: http:"
             csp = (
                 "default-src 'self'; "
@@ -202,7 +205,7 @@ def background_catalog_sync_loop():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="MediaVault Pro v6.3 — FastAPI, Argon2id, Cookie/CSRF & Multi-User Server"
+        description="MediaVault Pro v7.0 — FastAPI, Argon2id, Cookie/CSRF & Multi-User Server"
     )
     parser.add_argument("--lan", action="store_true", help="Enable HTTPS serving over Wi-Fi & Tailscale IP")
     parser.add_argument("--tailscale", action="store_true", help="Automatically start 'tailscale serve --bg <port>'")
@@ -241,7 +244,7 @@ if __name__ == "__main__":
     local_url = f"{scheme}://localhost:{network.PORT}/index.html"
 
     print("=" * 76)
-    print("  MediaVault Pro v6.3 — FastAPI, Argon2id, Cookie/CSRF & Encrypted SQLite")
+    print("  MediaVault Pro v7.0 — FastAPI, Argon2id, Cookie/CSRF & Encrypted SQLite")
     print("=" * 76)
     print(f"  Local SQLite DB        : {os.path.abspath(config.DB_FILE)}")
     print(f"  Encrypted Backups Dir  : {os.path.abspath(config.BACKUP_DIR)}")

@@ -1,19 +1,24 @@
 // ============================================================================
-// MediaVault Pro v6.4 — Stats, Detail, Edit Modals, Quicksearch, Wiki & Adaptation
+// MediaVault Pro v7.0 — Stats + Activity Heatmap, Detail (Linked-ID Strip,
+// Auto-Link Finder, Hiatus Toggle, Quicksearch & Adaptation) & Edit Modal
 // (static/js/media-modals.js)
 // ============================================================================
 
 const ADAPTATION_CACHE_KEY = 'mv_anime_adaptation_cache_v1';
-const ADAPTATION_FOUND_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
-const ADAPTATION_MISS_TTL_MS = 3 * 24 * 60 * 60 * 1000;   // 3 days
+const ADAPTATION_FOUND_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const ADAPTATION_MISS_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 
 let pendingEditExternalMeta = {};
+let lastDetailDiscoveryResult = null;
 
 function isCurrentlyOffline() {
     return typeof isOfflineMode !== 'undefined' && !!isOfflineMode;
 }
 
-// --- RICHER STATS MODAL ---
+// ============================================================================
+// VAULT STATISTICS MODAL + ACTIVITY HEATMAP, STREAKS & 12-WEEK TREND
+// ============================================================================
+
 function openStatsModal() {
     const activeItems = mediaItems.filter(i => !i.is_trashed);
     document.getElementById('stat-total-anime').innerText = activeItems.filter(i => i.type === 'anime').length;
@@ -113,15 +118,135 @@ function openStatsModal() {
         .join('') || '<p class="text-xs text-slate-500">No genres</p>';
 
     document.getElementById('stats-modal').classList.remove('hidden');
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    loadActivityHeatmapInStatsModal();
 }
 
 function closeStatsModal() {
     closeModalById('stats-modal');
 }
 
+async function loadActivityHeatmapInStatsModal() {
+    const gridEl = document.getElementById('stat-activity-heatmap');
+    const summaryEl = document.getElementById('stat-heatmap-summary');
+    const trendEl = document.getElementById('stat-weekly-trend');
+    if (!gridEl) return;
+
+    if (!usePythonSQLite || isCurrentlyOffline()) {
+        gridEl.innerHTML = `<span class="text-xs text-slate-500 italic">Connect to SQLite server to load your yearly activity heatmap.</span>`;
+        return;
+    }
+
+    gridEl.innerHTML = `<span class="text-xs text-emerald-400 animate-pulse">Loading heatmap...</span>`;
+    try {
+        const res = await apiFetch('/api/stats/activity?days=182', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+
+        const dayMap = new Map();
+        (data.daily || []).forEach((d) => dayMap.set(d.date, d));
+
+        if (summaryEl) {
+            summaryEl.innerHTML = `
+                <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">🔥 Streak: ${int(data.current_streak)}d</span>
+                <span class="px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800 font-semibold">Best: ${int(data.longest_streak)}d</span>
+                <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">${int(data.total_units).toLocaleString()} units (${int(data.active_days)} active days)</span>
+            `;
+        }
+
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const start = new Date(today);
+        start.setDate(today.getDate() - 181);
+        start.setDate(start.getDate() - start.getDay());
+
+        const cells = [];
+        const cur = new Date(start);
+        while (cur <= today) {
+            const ymd = cur.toISOString().slice(0, 10);
+            const rec = dayMap.get(ymd);
+            const tot = rec ? int(rec.total) : 0;
+            const lvl = tot === 0 ? 0 : (tot <= 2 ? 1 : (tot <= 6 ? 2 : (tot <= 14 ? 3 : 4)));
+            const tip = rec
+                ? `${ymd}: ${tot} total (${rec.chapters || 0} ch, ${rec.episodes || 0} ep)`
+                : `${ymd}: No logged progress`;
+            cells.push(`<div class="mv-heatmap-cell mv-hm-${lvl}" title="${escapeHtml(tip)}"></div>`);
+            cur.setDate(cur.getDate() + 1);
+        }
+        gridEl.innerHTML = cells.join('');
+
+        if (trendEl && Array.isArray(data.weekly_trend)) {
+            const maxW = Math.max(1, ...data.weekly_trend.map((w) => int(w.total)));
+            trendEl.innerHTML = `
+                <div class="flex items-center justify-between mb-1.5">
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Weekly Chapters & Episodes Trend (Last 12 Weeks)</span>
+                    <span class="text-[10px] text-slate-500">${int(data.chapters_total)} ch • ${int(data.episodes_total)} ep</span>
+                </div>
+                <div class="mv-weekly-trend-grid">
+                    ${data.weekly_trend.map((w) => {
+                        const hPct = w.total > 0 ? Math.max(10, Math.round((w.total / maxW) * 100)) : 4;
+                        return `
+                            <div class="flex flex-col items-center gap-1 h-full justify-end" title="${escapeHtml(w.label)}: ${w.total} (${w.chapters} ch, ${w.episodes} ep)">
+                                <div class="w-full rounded-t bg-gradient-to-t from-indigo-600 to-emerald-400 transition-all" style="height:${hPct}%; opacity:${w.total > 0 ? 1 : 0.2}"></div>
+                                <span class="text-[8px] text-slate-500 truncate w-full text-center">${escapeHtml(w.label.split(' ')[1] || w.label)}</span>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            `;
+        }
+    } catch (_) {
+        gridEl.innerHTML = `<span class="text-xs text-slate-500 italic">Could not load activity heatmap.</span>`;
+    }
+}
+
 // ============================================================================
-// DETAIL MODAL HELPERS: LINKS, QUICKSEARCH, WIKI & INFO-ONLY ANIME ADAPTATION
+// DETAIL MODAL: LINKED-ID PILL STRIP, OPT-IN AUTO-LINK FINDER & QUICKSEARCH
 // ============================================================================
+
+function renderDetailLinkedIdsStrip(item) {
+    const strip = document.getElementById('detail-linked-ids-strip');
+    if (!strip || !item) return;
+
+    const mtype = item.type || 'manga';
+    const mediaPath = (mtype === 'manga' || mtype === 'novel') ? 'manga' : 'anime';
+    const linksStr = String(item.links || '');
+    const comickMatch = linksStr.match(/https?:\/\/(?:www\.)?comick\.(?:dev|io)\/[^\s]+/i);
+    const comickUrl = comickMatch ? comickMatch[0] : (String(item.id || '').startsWith('comick-') ? `https://comick.dev/` : '');
+
+    const pills = [];
+    const addPill = (code, name, url, linked) => {
+        if (linked && url) {
+            pills.push(
+                `<a href="${escapeHtml(sanitizeExternalUrl(url, '#'))}" target="_blank" rel="noopener noreferrer" ` +
+                `title="Open on ${escapeHtml(name)}" class="mv-id-pill mv-id-pill-linked">${escapeHtml(code)} ↗</a>`
+            );
+        } else {
+            pills.push(
+                `<span title="${escapeHtml(name)} ID not linked yet" class="mv-id-pill mv-id-pill-unlinked">${escapeHtml(code)}</span>`
+            );
+        }
+    };
+
+    if (['anime', 'manga', 'novel'].includes(mtype)) {
+        addPill('AL', 'AniList', item.anilistId ? `https://anilist.co/${mediaPath}/${item.anilistId}` : '', Boolean(item.anilistId));
+        addPill('MAL', 'MyAnimeList', item.malId ? `https://myanimelist.net/${mediaPath}/${item.malId}` : '', Boolean(item.malId));
+    }
+    if (['manga', 'novel'].includes(mtype)) {
+        addPill('MB', 'MangaBaka', item.mangabakaId ? `https://mangabaka.org/${item.mangabakaId}` : '', Boolean(item.mangabakaId));
+        addPill('MU', 'MangaUpdates', item.mangaupdatesId ? `https://www.mangaupdates.com/series.html?id=${item.mangaupdatesId}` : '', Boolean(item.mangaupdatesId));
+    }
+    if (['anime', 'manga', 'novel'].includes(mtype)) {
+        addPill('CK', 'Comick', comickUrl, Boolean(comickUrl));
+    }
+    if (['anime', 'movie', 'tv'].includes(mtype)) {
+        const skPath = mtype === 'movie' ? 'movies' : (mtype === 'anime' ? 'anime' : 'tv');
+        addPill('SK', 'Simkl', item.simklId ? `https://simkl.com/${skPath}/${item.simklId}` : '', Boolean(item.simklId));
+        addPill('TK', 'Trakt', item.traktId ? `https://trakt.tv/search/trakt/${item.traktId}?id_type=${mtype === 'movie' ? 'movie' : 'show'}` : '', Boolean(item.traktId));
+    }
+
+    strip.innerHTML = pills.join('');
+}
 
 function renderDetailLinks(item) {
     const linksBox = document.getElementById('detail-links');
@@ -129,7 +254,7 @@ function renderDetailLinks(item) {
 
     const entries = (typeof parseItemLinks === 'function') ? parseItemLinks(item) : [];
     if (entries.length === 0) {
-        linksBox.innerHTML = '<span class="text-xs text-slate-500">No links saved yet. Use Quicksearch or paste a URL below.</span>';
+        linksBox.innerHTML = '<span class="text-xs text-slate-500">No links saved yet. Use Auto-Find Links, Quicksearch, or paste a URL below.</span>';
         return;
     }
 
@@ -189,6 +314,182 @@ function renderDetailLinks(item) {
     }).join('');
 
     if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+// --- OPT-IN DETAIL AUTO-LINK FINDER ---
+async function runDetailAutoLinkFinder(forceRefresh = false) {
+    if (isReadOnlyVault() || !activeDetailItem || !usePythonSQLite) return;
+    if (isCurrentlyOffline()) {
+        showToast('Offline Mode — reconnect to Tailscale to run Auto-Link Finder.', 'info');
+        return;
+    }
+
+    const panel = document.getElementById('detail-auto-link-panel');
+    const resultsBox = document.getElementById('detail-auto-link-results');
+    if (!panel || !resultsBox) return;
+
+    panel.classList.remove('hidden');
+    resultsBox.innerHTML = `<p class="text-cyan-300 animate-pulse">Pass 1: Building tracker links from IDs... Pass 2: Politely probing reading/watching sites for "${escapeHtml(activeDetailItem.title)}"...</p>`;
+
+    try {
+        const res = await apiFetch('/api/items/discover-links', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                item_id: activeDetailItem.id,
+                include_trackers: true,
+                probe_sites: true,
+                force_refresh: !!forceRefresh,
+                auto_apply_high_confidence: false
+            })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success || !data.results || !data.results.length) {
+            resultsBox.innerHTML = `<p class="text-red-400">${escapeHtml(data.error || 'Auto-Link Finder failed.')}</p>`;
+            return;
+        }
+
+        const r = data.results[0];
+        lastDetailDiscoveryResult = r;
+
+        const high = r.high_confidence || [];
+        const possible = r.possible_matches || [];
+        const blocked = r.blocked || [];
+
+        const renderRow = (entry, idx, group, preChecked) => {
+            const badge = group === 'high'
+                ? '<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold uppercase">High Match</span>'
+                : '<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold uppercase">Verify</span>';
+            return `
+                <label class="flex items-center justify-between gap-2 bg-slate-900 px-2.5 py-2 rounded-lg border border-slate-800 cursor-pointer hover:border-cyan-500/40">
+                    <div class="flex items-center gap-2 min-w-0 flex-1">
+                        <input type="checkbox" class="detail-autolink-chk rounded text-cyan-500 focus:ring-0"
+                               data-site-name="${escapeHtml(entry.site_name)}"
+                               data-site-url="${escapeHtml(entry.url)}"
+                               ${preChecked ? 'checked' : ''}>
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="font-bold text-slate-200">${escapeHtml(entry.site_name)}</span>
+                                ${badge}
+                                <span class="text-[10px] text-slate-400 truncate">${escapeHtml(entry.matched_title || '')}</span>
+                            </div>
+                            <p class="text-[10px] text-slate-500 font-mono truncate">${escapeHtml(entry.url)}</p>
+                        </div>
+                    </div>
+                    <a href="${escapeHtml(sanitizeExternalUrl(entry.url, '#'))}" target="_blank" rel="noopener noreferrer"
+                       onclick="event.stopPropagation()" class="px-2 py-1 bg-slate-950 hover:bg-slate-800 text-indigo-300 border border-slate-800 rounded text-[10px] font-semibold shrink-0">Open ↗</a>
+                </label>
+            `;
+        };
+
+        let html = '';
+        if (high.length > 0) {
+            html += `<div class="space-y-1.5"><p class="text-[10px] font-bold uppercase text-emerald-400">✓ High Confidence (${high.length} — Pre-Checked)</p>${high.map((e, i) => renderRow(e, i, 'high', true)).join('')}</div>`;
+        }
+        if (possible.length > 0) {
+            html += `<div class="space-y-1.5"><p class="text-[10px] font-bold uppercase text-amber-400">⚠ Possible Matches (${possible.length} — Unchecked, Verify Before Saving)</p>${possible.map((e, i) => renderRow(e, i, 'possible', false)).join('')}</div>`;
+        }
+        if (blocked.length > 0) {
+            html += `
+                <div class="space-y-1.5">
+                    <p class="text-[10px] font-bold uppercase text-yellow-400">🛡️ Cloudflare / Protected (${blocked.length} — Use Bookmarklet or Open Manually)</p>
+                    <div class="flex flex-wrap gap-1.5">
+                        ${blocked.map((b) => `
+                            <a href="${escapeHtml(sanitizeExternalUrl(b.manual_url, '#'))}" target="_blank" rel="noopener noreferrer"
+                               title="${escapeHtml(b.reason || 'Protected site')}"
+                               class="px-2.5 py-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 rounded-lg text-[11px] font-semibold">
+                                ${escapeHtml(b.site_name)} • Open Manually ↗
+                            </a>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        if (high.length === 0 && possible.length === 0) {
+            html += `<p class="text-slate-400 italic">No new links discovered automatically (${r.skipped_existing?.length || 0} already linked, ${r.not_found_count || 0} not found). Try the manual Quicksearch below or the 1-Click Bookmarklet!</p>`;
+        } else {
+            html += `
+                <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
+                    <span class="text-[10px] text-slate-400">Appends safely via <code>_merge_links()</code> (never overwrites existing links)</span>
+                    <button type="button" onclick="applySelectedDetailAutoLinks()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-bold shadow">
+                        ✓ Save Selected Links
+                    </button>
+                </div>
+            `;
+        }
+
+        resultsBox.innerHTML = html;
+    } catch (e) {
+        resultsBox.innerHTML = `<p class="text-red-400">Auto-Link Finder request failed.</p>`;
+    }
+}
+
+async function applySelectedDetailAutoLinks() {
+    if (!activeDetailItem || isReadOnlyVault()) return;
+    const checks = Array.from(document.querySelectorAll('#detail-auto-link-results .detail-autolink-chk:checked'));
+    if (checks.length === 0) {
+        showToast('Select at least 1 link to save.', 'info');
+        return;
+    }
+
+    const lines = checks.map((c) => `${c.getAttribute('data-site-name')}: ${c.getAttribute('data-site-url')}`);
+    try {
+        const res = await apiFetch('/api/items/discover-links/apply', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                updates: [{ item_id: activeDetailItem.id, links: lines.join('\n') }],
+                snapshot_label: `Auto-Link: ${activeDetailItem.title}`
+            })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            await loadItems();
+            const refreshed = mediaItems.find((m) => m.id === activeDetailItem.id);
+            if (refreshed) {
+                activeDetailItem = refreshed;
+                renderDetailLinks(refreshed);
+                renderDetailLinkedIdsStrip(refreshed);
+                refreshDetailQuicksearchLinks();
+            }
+            if (typeof renderSiteFilterDropdown === 'function') renderSiteFilterDropdown();
+            if (typeof renderApp === 'function') renderApp();
+            const panel = document.getElementById('detail-auto-link-panel');
+            if (panel) panel.classList.add('hidden');
+            showToast(`Saved ${lines.length} discovered link(s) to "${activeDetailItem.title}"!`, 'success', data.snapshot_id || null);
+        } else {
+            showToast(data.error || 'Could not save discovered links', 'error');
+        }
+    } catch (e) {
+        showToast('Failed saving discovered links', 'error');
+    }
+}
+
+async function toggleDetailHiatusStatus(id) {
+    if (isReadOnlyVault()) return;
+    if (isCurrentlyOffline()) {
+        showToast('Offline Mode — reconnect to Tailscale to change hiatus status.', 'info');
+        return;
+    }
+    const item = mediaItems.find((i) => i.id === id);
+    if (!item) return;
+
+    const currentlyHiatus = isItemOnHiatus(item);
+    item.manual_hiatus = currentlyHiatus ? -1 : 1;
+    item.is_hiatus = !currentlyHiatus;
+
+    await saveItemToDB(item);
+    await loadItems();
+    const fresh = mediaItems.find((i) => i.id === id) || item;
+    if (activeDetailItem && activeDetailItem.id === id) {
+        openDetailModal(id);
+    }
+    if (typeof renderApp === 'function') renderApp();
+    showToast(
+        fresh.is_hiatus ? `⏸️ Marked "${fresh.title}" as On Hiatus` : `▶️ Cleared Hiatus for "${fresh.title}"`,
+        'success'
+    );
 }
 
 function getTitleVariantsForQuicksearch(item) {
@@ -356,6 +657,7 @@ async function appendLinkToActiveDetailItem(rawUrl, preferredLabel = '', forceWi
 
     await saveItemToDB(item);
     renderDetailLinks(item);
+    renderDetailLinkedIdsStrip(item);
     refreshDetailQuicksearchLinks();
     if (typeof renderSiteFilterDropdown === 'function') renderSiteFilterDropdown();
     renderApp();
@@ -413,7 +715,7 @@ async function pasteAndSaveDetailLink(preferredSiteName = '') {
     if (ok && input) input.value = '';
 }
 
-// --- INFO-ONLY ANIME ADAPTATION LOOKUP (ANILIST + MANGAUPDATES FALLBACK) ---
+// --- INFO-ONLY ANIME ADAPTATION LOOKUP ---
 function readAdaptationCache() {
     try {
         return JSON.parse(localStorage.getItem(ADAPTATION_CACHE_KEY) || '{}') || {};
@@ -515,7 +817,6 @@ async function loadAnimeAdaptationInfo(item) {
 
     if (!item || (item.type !== 'manga' && item.type !== 'novel')) return;
 
-    // Immediately show MangaUpdates anime adaptation metadata if already backfilled in SQLite
     const muFallback = buildMangaUpdatesAdaptationFallback(item);
     if (muFallback) {
         renderAnimeAdaptationBanner(muFallback);
@@ -622,39 +923,14 @@ function refreshDetailShareBadge(item) {
     }
 }
 
-function ensureDetailComickSyncButton() {
-    let btn = document.getElementById('detail-sync-comick-btn');
-    if (btn) return btn;
-    const malBtn = document.getElementById('detail-sync-mal-btn');
-    if (!malBtn || !malBtn.parentNode) return null;
-    btn = document.createElement('button');
-    btn.id = 'detail-sync-comick-btn';
-    btn.type = 'button';
-    btn.className = 'px-2.5 py-1.5 bg-teal-600/20 hover:bg-teal-600/30 text-teal-300 border border-teal-500/40 rounded-lg text-xs font-semibold transition-all';
-    btn.innerText = '↑ Comick';
-    malBtn.insertAdjacentElement('afterend', btn);
-    return btn;
-}
-
-function ensureDetailMangaBakaSyncButton() {
-    let btn = document.getElementById('detail-sync-mangabaka-btn');
-    if (btn) return btn;
-    const anchor = document.getElementById('detail-sync-comick-btn') || document.getElementById('detail-sync-mal-btn');
-    if (!anchor || !anchor.parentNode) return null;
-    btn = document.createElement('button');
-    btn.id = 'detail-sync-mangabaka-btn';
-    btn.type = 'button';
-    btn.className = 'px-2.5 py-1.5 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/40 rounded-lg text-xs font-semibold transition-all';
-    btn.innerText = '↑ MangaBaka';
-    anchor.insertAdjacentElement('afterend', btn);
-    return btn;
-}
-
 async function openDetailModal(id) {
     const item = mediaItems.find(i => i.id === id);
     if (!item) return;
     activeDetailItem = item;
     const readOnly = isReadOnlyVault();
+
+    const autoLinkPanel = document.getElementById('detail-auto-link-panel');
+    if (autoLinkPanel) autoLinkPanel.classList.add('hidden');
 
     const fallbackCover = 'https://placehold.co/200x300';
     document.getElementById('detail-img').src = sanitizeExternalUrl(item.thumbnail, fallbackCover);
@@ -667,6 +943,21 @@ async function openDetailModal(id) {
         altC.classList.add('hidden');
     }
 
+    const onHiatus = isItemOnHiatus(item);
+    const hiatusBadge = document.getElementById('detail-hiatus-badge');
+    if (hiatusBadge) hiatusBadge.classList.toggle('hidden', !onHiatus);
+
+    const unreadCnt = getItemUnreadCount(item);
+    const unreadBadge = document.getElementById('detail-unread-badge');
+    if (unreadBadge) {
+        if (unreadCnt > 0) {
+            unreadBadge.innerText = `+${unreadCnt} New (Latest: ${int(item.latest_released)})`;
+            unreadBadge.classList.remove('hidden');
+        } else {
+            unreadBadge.classList.add('hidden');
+        }
+    }
+
     const scoreBadge = document.getElementById('detail-score-badge');
     if (scoreBadge) {
         if (!isGuestMode && int(item.score) > 0) {
@@ -676,6 +967,8 @@ async function openDetailModal(id) {
             scoreBadge.classList.add('hidden');
         }
     }
+
+    renderDetailLinkedIdsStrip(item);
 
     const notesBox = document.getElementById('detail-notes-box');
     if (notesBox) {
@@ -785,6 +1078,13 @@ async function openDetailModal(id) {
         renderDetailLinks(item);
     };
 
+    const hiatusBtn = document.getElementById('detail-hiatus-btn');
+    if (hiatusBtn) {
+        hiatusBtn.classList.toggle('hidden', readOnly);
+        hiatusBtn.innerText = onHiatus ? '▶️ Clear Hiatus' : '⏸️ Mark Hiatus';
+        hiatusBtn.onclick = () => toggleDetailHiatusStatus(item.id);
+    }
+
     const rewatchBtn = document.getElementById('detail-rewatch-btn');
     if (rewatchBtn) {
         rewatchBtn.classList.toggle('hidden', readOnly);
@@ -796,6 +1096,12 @@ async function openDetailModal(id) {
         archiveBtn.classList.toggle('hidden', readOnly);
         archiveBtn.innerText = item.is_archived ? 'Unsnooze' : '💤 Snooze';
         archiveBtn.onclick = () => toggleItemArchive(item.id);
+    }
+
+    const autoFindBtn = document.getElementById('detail-auto-find-btn');
+    if (autoFindBtn) {
+        const supportsAutoFind = ['anime', 'manga', 'novel'].includes(item.type);
+        autoFindBtn.classList.toggle('hidden', readOnly || !supportsAutoFind);
     }
 
     document.getElementById('detail-progress-actions').classList.toggle('hidden', readOnly);
@@ -847,14 +1153,14 @@ async function openDetailModal(id) {
     document.getElementById('detail-sync-simkl-btn').onclick = guardOfflineSync(syncSingleToSimkl);
     document.getElementById('detail-sync-trakt-btn').onclick = guardOfflineSync(syncSingleToTrakt);
 
-    const comickBtn = ensureDetailComickSyncButton();
+    const comickBtn = document.getElementById('detail-sync-comick-btn');
     if (comickBtn) {
         const supportsComick = ['anime', 'manga', 'novel'].includes(item.type);
         comickBtn.classList.toggle('hidden', !supportsComick);
         comickBtn.onclick = guardOfflineSync(typeof syncSingleToComick === 'function' ? syncSingleToComick : null);
     }
 
-    const mbBtn = ensureDetailMangaBakaSyncButton();
+    const mbBtn = document.getElementById('detail-sync-mangabaka-btn');
     if (mbBtn) {
         const supportsMangaBaka = ['manga', 'novel'].includes(item.type);
         mbBtn.classList.toggle('hidden', !supportsMangaBaka);
@@ -939,6 +1245,9 @@ function openEditModal(id = null) {
             document.getElementById('edit-title').value = item.title || '';
             document.getElementById('edit-alt-titles').value = item.altTitles || '';
             document.getElementById('edit-thumbnail').value = item.thumbnail || '';
+            if (document.getElementById('edit-manual-hiatus')) {
+                document.getElementById('edit-manual-hiatus').value = String(int(item.manual_hiatus || 0));
+            }
             document.getElementById('edit-progress').value = item.progress || 0;
             document.getElementById('edit-total').value = item.total || 0;
             if (document.getElementById('edit-progress-unit')) {
@@ -964,6 +1273,7 @@ function openEditModal(id = null) {
         document.getElementById('edit-id').value = 'item-' + Date.now();
         document.getElementById('edit-type').value = currentType;
         populateEditStatusOptions(currentType);
+        if (document.getElementById('edit-manual-hiatus')) document.getElementById('edit-manual-hiatus').value = '0';
         if (document.getElementById('edit-progress-unit')) {
             document.getElementById('edit-progress-unit').value = (currentType === 'manga' || currentType === 'novel') ? 'chapters' : 'episodes';
         }
@@ -986,7 +1296,7 @@ function closeEditModal() {
     closeModalById('edit-modal');
 }
 
-// --- EDIT MODAL: MULTI-SOURCE METADATA MATCHER (ANILIST + MANGABAKA + COMICK + MANGADEX + MANGAUPDATES + MAL) ---
+// --- EDIT MODAL: MULTI-SOURCE METADATA MATCHER ---
 let editMatchCandidates = [];
 
 async function searchMetadataForEditModal() {
@@ -1098,7 +1408,6 @@ function applyEditMatchCandidate(idx) {
         document.getElementById('edit-season-year').value = m.season_year;
     }
 
-    // Merge alternate titles without changing your Primary Title or Links
     const primaryLower = (document.getElementById('edit-title').value || '').trim().toLowerCase();
     const altInput = document.getElementById('edit-alt-titles');
     const existingAlts = new Set((altInput.value || '').split('|').map(s => s.trim()).filter(Boolean));
@@ -1138,6 +1447,7 @@ async function handleSaveItem(e) {
         mangaupdatesId: pendingEditExternalMeta.mangaupdatesId ?? existing.mangaupdatesId ?? null,
         mu_enriched_at: pendingEditExternalMeta.mu_enriched_at ?? existing.mu_enriched_at ?? '',
         release_status: pendingEditExternalMeta.release_status || existing.release_status || '',
+        manual_hiatus: document.getElementById('edit-manual-hiatus') ? parseInt(document.getElementById('edit-manual-hiatus').value, 10) : int(existing.manual_hiatus || 0),
         title: document.getElementById('edit-title').value.trim(),
         altTitles: document.getElementById('edit-alt-titles').value.trim(),
         thumbnail: document.getElementById('edit-thumbnail').value.trim(),

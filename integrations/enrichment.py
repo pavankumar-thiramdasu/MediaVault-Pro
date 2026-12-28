@@ -1,17 +1,17 @@
 # ==============================================================================
-# MediaVault Pro v6.4 — Multi-Source Auto-Enrichment (integrations/enrichment.py)
+# MediaVault Pro v7.0 — Multi-Source Auto-Enrichment (integrations/enrichment.py)
 # ==============================================================================
 # Lookup order per missing title (retries Main + Alternate titles automatically,
 # and continues across stages if only partial data was found):
 #   1. Local SQLite `catalog_cache` (exact title / alt-title match, 0 network)
 #   2. AniList Public GraphQL (batches of 5, plus alt-title fallback & synonyms)
 #   3. MangaBaka Public API v1 (for manga/novel — strong manhwa/manhua/novel
-#      coverage and AniList/MAL/MangaUpdates cross-IDs, no login required)
+#      coverage, HIATUS status & AniList/MAL/MangaUpdates cross-IDs)
 #   4. Comick.dev Library API `/titles` (when Comick OAuth is connected)
 #   5. MangaDex Public API (fallback for niche Manhwa / Manhua)
 #   6. MangaUpdates API v1 (metadata-only fallback with `mu_enriched_at` local
-#      cache: backfills aliases, description, cover, year, status, genres, and
-#      anime adaptation notes; excludes Hentai/Doujinshi)
+#      cache: backfills aliases, description, cover, year, HIATUS status, genres,
+#      and anime adaptation notes; excludes Hentai/Doujinshi)
 #   7. MyAnimeList REST v2 (if linked) / Jikan v4 public MAL API fallback
 # ==============================================================================
 
@@ -39,6 +39,7 @@ _SCRAPED_NOISE_RE = re.compile(
     r"\s*(?:[-–—|:]\s*(?:chapter|ch\.?|ep\.?|episode)\s*\d+.*|\((?:manhwa|manhua|manga|novel|webtoon|official|colored|raw)\)|\[(?:official|raw|manhwa|manhua)\])\s*$",
     re.IGNORECASE,
 )
+_REL_STATUS_PRIORITY = {"": 0, "RELEASING": 1, "HIATUS": 2, "CANCELLED": 3, "FINISHED": 4}
 
 
 def _safe_int(val, default: int = 0) -> int:
@@ -54,7 +55,6 @@ def _safe_int(val, default: int = 0) -> int:
 
 
 def _clean_search_title(raw_title: str) -> str:
-    """Strips common scraper suffixes (e.g., '(Manhwa)', '- Chapter 45') for cleaner search."""
     t = str(raw_title or "").strip()
     cleaned = _SCRAPED_NOISE_RE.sub("", t).strip()
     return cleaned or t
@@ -67,7 +67,6 @@ def _strip_html(text: str) -> str:
 
 
 def _item_search_candidates(item: dict, max_total: int = 4) -> list:
-    """Returns deduplicated cleaned search titles: Main Title first, then Alternate Titles."""
     raw_list = [item.get("title")]
     alt_str = item.get("altTitles") or ""
     if alt_str:
@@ -107,7 +106,6 @@ def _meta_title_keys(meta: dict) -> set:
 
 
 def _needs_enrichment(item: dict, existing_vault_match: dict = None) -> bool:
-    """Returns True if an item is missing cover art or synopsis."""
     thumb = item.get("thumbnail") or (existing_vault_match.get("thumbnail") if existing_vault_match else "")
     desc = item.get("description") or (existing_vault_match.get("description") if existing_vault_match else "")
     return not (thumb and desc)
@@ -116,7 +114,7 @@ def _needs_enrichment(item: dict, existing_vault_match: dict = None) -> bool:
 def _apply_metadata_preserve_user_fields(target: dict, meta: dict) -> dict:
     """
     Merges discovered API metadata into `target` while strictly preserving
-    user-scraped reading links, progress, status, score, and personal notes.
+    user-scraped reading links, progress, status, score, manual_hiatus, and personal notes.
     """
     merged = dict(target)
     if not merged.get("anilistId") and meta.get("anilistId"):
@@ -145,8 +143,13 @@ def _apply_metadata_preserve_user_fields(target: dict, meta: dict) -> dict:
         merged["genres"] = meta["genres"]
     if _safe_int(merged.get("total"), 0) == 0 and _safe_int(meta.get("total"), 0) > 0:
         merged["total"] = _safe_int(meta.get("total"), 0)
-    if not merged.get("release_status") and meta.get("release_status"):
-        merged["release_status"] = meta["release_status"]
+
+    # Upgrade release_status cleanly (e.g., empty/RELEASING -> HIATUS or FINISHED)
+    inc_rel = str(meta.get("release_status") or "").strip().upper()
+    cur_rel = str(merged.get("release_status") or "").strip().upper()
+    if inc_rel and _REL_STATUS_PRIORITY.get(inc_rel, 1) > _REL_STATUS_PRIORITY.get(cur_rel, 0):
+        merged["release_status"] = inc_rel
+
     if not merged.get("release_season") and meta.get("release_season"):
         merged["release_season"] = str(meta["release_season"]).upper()
     if _safe_int(merged.get("season_year"), 0) == 0 and _safe_int(meta.get("season_year"), 0) > 0:
@@ -226,10 +229,6 @@ def _single_lookup_anilist(query_title: str, mtype: str, user_id: str = "") -> d
 
 
 def _batch_lookup_anilist(entries: list, user_id: str = "") -> dict:
-    """
-    Looks up up to 5 items in a single AniList public GraphQL request.
-    Falls back to individual lookups if the batched request is rejected.
-    """
     if not entries:
         return {}
 
@@ -295,7 +294,6 @@ def _batch_lookup_anilist(entries: list, user_id: str = "") -> dict:
 
 
 def _lookup_mangabaka(item: dict, user_id: str = "") -> dict:
-    """Looks up Manga/Manhwa/Manhua/Novel metadata via MangaBaka v1 public API."""
     mtype = str(item.get("type") or "manga").lower()
     if mtype not in ("manga", "novel"):
         return None
@@ -323,10 +321,6 @@ def _lookup_mangabaka(item: dict, user_id: str = "") -> dict:
 
 
 def _lookup_comick(item: dict, user_id: str = "") -> dict:
-    """
-    Looks up Manga / Manhwa / Manhua / Anime on Comick.dev's tracker API
-    (`GET /integrations/v1/titles`) when the user has connected Comick.
-    """
     mtype = str(item.get("type") or "manga").lower()
     if mtype not in ("anime", "manga", "novel"):
         return None
@@ -411,7 +405,10 @@ def _lookup_mangadex_single(q_title: str, mtype: str, user_id: str = "") -> dict
     total_ch = _safe_int(attrs.get("lastChapter"), 0)
 
     raw_st = str(attrs.get("status") or "").lower()
-    rel_status = "RELEASING" if raw_st == "ongoing" else ("FINISHED" if raw_st == "completed" else raw_st.upper())
+    rel_status = (
+        "RELEASING" if raw_st == "ongoing"
+        else ("FINISHED" if raw_st == "completed" else raw_st.upper())
+    )
 
     return {
         "catalog_key": f"mangadex-{mtype}-{md_id}",
@@ -430,10 +427,6 @@ def _lookup_mangadex_single(q_title: str, mtype: str, user_id: str = "") -> dict
 
 
 def _lookup_mangadex(item: dict, user_id: str = "") -> dict:
-    """
-    Looks up Manga / Manhwa / Manhua on MangaDex's public REST API (no login needed).
-    Retries Main Title and up to 2 Alternate Titles if the primary search misses.
-    """
     mtype = str(item.get("type") or "manga").lower()
     if mtype not in ("manga", "novel"):
         return None
@@ -478,6 +471,12 @@ def _fallback_lookup_mal_or_jikan_single(q_title: str, mtype: str, user_id: str 
                 alts = [a.strip() for a in alts if a and a.strip() and a.strip().lower() != primary.lower()]
                 start_s = node.get("start_season") or {}
                 total_u = node.get("num_episodes") if mal_kind == "anime" else (node.get("num_chapters") or node.get("num_volumes"))
+                raw_mal_st = (node.get("status") or "").lower()
+                rel_st = (
+                    "HIATUS" if "hiatus" in raw_mal_st
+                    else ("RELEASING" if "currently" in raw_mal_st
+                    else ("FINISHED" if "finished" in raw_mal_st else raw_mal_st.upper()))
+                )
                 return {
                     "catalog_key": f"mal-{mtype}-{node.get('id')}",
                     "type": mtype,
@@ -488,7 +487,7 @@ def _fallback_lookup_mal_or_jikan_single(q_title: str, mtype: str, user_id: str 
                     "total": _safe_int(total_u, 0),
                     "genres": [g["name"] for g in (node.get("genres") or []) if g.get("name")],
                     "description": _strip_html(node.get("synopsis") or ""),
-                    "release_status": (node.get("status") or "").upper(),
+                    "release_status": rel_st,
                     "release_season": str(start_s.get("season") or "").upper(),
                     "season_year": _safe_int(start_s.get("year"), 0),
                     "mean_score": _safe_int(float(node.get("mean") or 0) * 10, 0),
@@ -508,6 +507,11 @@ def _fallback_lookup_mal_or_jikan_single(q_title: str, mtype: str, user_id: str 
             alts = [j.get("title"), j.get("title_japanese")] + list(j.get("title_synonyms") or [])
             alts = [a.strip() for a in alts if a and a.strip() and a.strip().lower() != primary.lower()]
             total_u = j.get("episodes") if mal_kind == "anime" else (j.get("chapters") or j.get("volumes"))
+            j_status = str(j.get("status") or "").lower()
+            rel_st = (
+                "HIATUS" if "hiatus" in j_status
+                else ("RELEASING" if (j.get("publishing") or j.get("airing")) else "FINISHED")
+            )
             return {
                 "catalog_key": f"mal-{mtype}-{j.get('mal_id')}",
                 "type": mtype,
@@ -518,7 +522,7 @@ def _fallback_lookup_mal_or_jikan_single(q_title: str, mtype: str, user_id: str 
                 "total": _safe_int(total_u, 0),
                 "genres": [g["name"] for g in (j.get("genres") or []) if g.get("name")],
                 "description": _strip_html(j.get("synopsis") or ""),
-                "release_status": "RELEASING" if j.get("publishing") or j.get("airing") else "FINISHED",
+                "release_status": rel_st,
                 "release_season": str(j.get("season") or "").upper(),
                 "season_year": _safe_int(j.get("year"), 0),
                 "mean_score": _safe_int(float(j.get("score") or 0) * 10, 0),
@@ -530,7 +534,6 @@ def _fallback_lookup_mal_or_jikan_single(q_title: str, mtype: str, user_id: str 
 
 
 def _fallback_lookup_mal_or_jikan(item: dict, user_id: str = "", mal_token: str = "") -> dict:
-    """Fallback lookup via official MAL v2 (if connected) or Jikan v4, retrying alt titles."""
     mtype = str(item.get("type") or "manga").lower()
     if mtype not in ("anime", "manga", "novel"):
         return None
@@ -542,10 +545,9 @@ def _fallback_lookup_mal_or_jikan(item: dict, user_id: str = "", mal_token: str 
     return None
 
 
-def enrich_items_metadata(user_id: str, items: list, only_missing: bool = True):
+def enrich_items_metadata(user_id: str, items: list, only_missing: bool = True, skip_vault_lookup: bool = False):
     """
-    Enriches media dicts across 7 stages (retrying Main + Alternate Titles and
-    continuing through stages if a title still lacks cover art or description):
+    Enriches media dicts across 7 stages:
       1. Exact local SQLite `catalog_cache` match
       2. AniList GraphQL (batches of 5 + alternate-title retry)
       3. MangaBaka v1 Public API (manga/novel)
@@ -567,14 +569,17 @@ def enrich_items_metadata(user_id: str, items: list, only_missing: bool = True):
             "unmatched": 0,
         }
 
-    existing_vault = get_all_items(user_id, include_archived=True, include_trashed=True)
-    vault_by_norm = {
-        (i.get("type", "manga"), _normalize_title(i.get("title"))): i
-        for i in existing_vault
-        if i.get("title")
-    }
-    mal_token = _resolve_active_token(user_id, "mal")
-    has_comick_token = bool(_resolve_active_token(user_id, "comick"))
+    vault_by_norm = {}
+    if not skip_vault_lookup and user_id:
+        existing_vault = get_all_items(user_id, include_archived=True, include_trashed=True)
+        vault_by_norm = {
+            (i.get("type", "manga"), _normalize_title(i.get("title"))): i
+            for i in existing_vault
+            if i.get("title")
+        }
+
+    mal_token = _resolve_active_token(user_id, "mal") if user_id else ""
+    has_comick_token = bool(_resolve_active_token(user_id, "comick")) if user_id else False
 
     out_items = [dict(it) for it in items]
     enriched_indices = set()
@@ -592,7 +597,7 @@ def enrich_items_metadata(user_id: str, items: list, only_missing: bool = True):
         "unmatched": 0,
     }
 
-    # Pass 1: Strict local catalog cache match (checks Main + Alternate Titles)
+    # Pass 1: Local catalog cache
     for idx, it in enumerate(out_items):
         if not it.get("title"):
             continue
@@ -629,7 +634,7 @@ def enrich_items_metadata(user_id: str, items: list, only_missing: bool = True):
         if not (out_items[idx].get("thumbnail") and out_items[idx].get("description")):
             pending_api_indices.append(idx)
 
-    # Pass 2: AniList GraphQL (5 per batch on Main Title, then Alt-Title retry)
+    # Pass 2: AniList GraphQL
     after_anilist_incomplete = []
     batch_size = 5
     for start in range(0, len(pending_api_indices), batch_size):
@@ -669,7 +674,7 @@ def enrich_items_metadata(user_id: str, items: list, only_missing: bool = True):
         if start + batch_size < len(pending_api_indices):
             time.sleep(0.75)
 
-    # Pass 3: MangaBaka Public API v1 (manga & novels)
+    # Pass 3: MangaBaka Public API v1
     after_mangabaka_incomplete = []
     for global_idx in after_anilist_incomplete:
         meta = _lookup_mangabaka(out_items[global_idx], user_id=user_id)
@@ -683,7 +688,7 @@ def enrich_items_metadata(user_id: str, items: list, only_missing: bool = True):
         if not (out_items[global_idx].get("thumbnail") and out_items[global_idx].get("description")):
             after_mangabaka_incomplete.append(global_idx)
 
-    # Pass 4: Comick.dev Library API `/titles` (when Comick is connected)
+    # Pass 4: Comick.dev
     after_comick_incomplete = []
     if has_comick_token:
         for global_idx in after_mangabaka_incomplete:
@@ -701,7 +706,7 @@ def enrich_items_metadata(user_id: str, items: list, only_missing: bool = True):
     else:
         after_comick_incomplete = after_mangabaka_incomplete
 
-    # Pass 5: MangaDex Public API (high hit rate for Korean Manhwa & Chinese Manhua)
+    # Pass 5: MangaDex
     after_mangadex_incomplete = []
     for global_idx in after_comick_incomplete:
         meta = _lookup_mangadex(out_items[global_idx], user_id=user_id)
@@ -716,7 +721,7 @@ def enrich_items_metadata(user_id: str, items: list, only_missing: bool = True):
             after_mangadex_incomplete.append(global_idx)
         time.sleep(0.3)
 
-    # Pass 6: MangaUpdates API v1 (metadata-only fallback when AniList/MangaBaka miss)
+    # Pass 6: MangaUpdates API v1
     after_mu_incomplete = []
     for global_idx in after_mangadex_incomplete:
         item_cur = out_items[global_idx]
@@ -766,11 +771,6 @@ def enrich_items_metadata(user_id: str, items: list, only_missing: bool = True):
 
 
 def search_enrichment_candidates(user_id: str, query_str: str, media_type: str = "manga") -> list:
-    """
-    Returns up to 18 metadata candidates from AniList, MangaBaka, Comick (when
-    connected), MangaDex, MangaUpdates, and Jikan/MAL WITHOUT filtering out
-    titles already in the user's vault — used inside the Edit Entry modal.
-    """
     clean_q = _clean_search_title(query_str)[:80]
     if not clean_q:
         return []
@@ -791,7 +791,7 @@ def search_enrichment_candidates(user_id: str, query_str: str, media_type: str =
         seen.add(key)
         candidates.append({**meta, "source_api": source_label})
 
-    # 1. AniList (top 5 matches)
+    # 1. AniList
     try:
         ani_q = """
         query ($s: String, $t: MediaType) {
@@ -820,7 +820,7 @@ def search_enrichment_candidates(user_id: str, query_str: str, media_type: str =
     except Exception:
         pass
 
-    # 2. MangaBaka Public API v1 (top 4 matches for manga/novels)
+    # 2. MangaBaka
     if mtype in ("manga", "novel"):
         try:
             for mb in search_mangabaka_series(clean_q, media_type=mtype, limit=4, user_id=user_id):
@@ -828,14 +828,14 @@ def search_enrichment_candidates(user_id: str, query_str: str, media_type: str =
         except Exception:
             pass
 
-    # 3. Comick.dev (top 4 matches when connected via OAuth)
+    # 3. Comick.dev
     try:
         for cm in search_comick_titles(user_id, clean_q, media_type=mtype, limit=4):
             _add("Comick", cm)
     except Exception:
         pass
 
-    # 4. MangaDex (top 4 matches for manga/novels)
+    # 4. MangaDex
     if mtype in ("manga", "novel"):
         try:
             params = urllib.parse.urlencode(
@@ -867,6 +867,8 @@ def search_enrichment_candidates(user_id: str, query_str: str, media_type: str =
                     for t in (attrs.get("tags") or [])
                 ]
                 links_obj = attrs.get("links") or {}
+                raw_st = str(attrs.get("status") or "").lower()
+                rel_st = "RELEASING" if raw_st == "ongoing" else ("FINISHED" if raw_st == "completed" else raw_st.upper())
                 _add("MangaDex", {
                     "type": mtype,
                     "anilistId": int(links_obj["al"]) if str(links_obj.get("al", "")).isdigit() else None,
@@ -877,12 +879,13 @@ def search_enrichment_candidates(user_id: str, query_str: str, media_type: str =
                     "total": _safe_int(attrs.get("lastChapter"), 0),
                     "genres": [g for g in genres if g][:8],
                     "description": _strip_html(desc)[:3000],
+                    "release_status": rel_st,
                     "season_year": _safe_int(attrs.get("year"), 0),
                 })
         except Exception:
             pass
 
-    # 5. MangaUpdates API v1 (top 3 metadata-only matches for manga/novels)
+    # 5. MangaUpdates
     if mtype in ("manga", "novel"):
         try:
             for mu in search_mangaupdates_series(clean_q, media_type=mtype, limit=3, user_id=user_id):
@@ -890,7 +893,7 @@ def search_enrichment_candidates(user_id: str, query_str: str, media_type: str =
         except Exception:
             pass
 
-    # 6. Jikan / MAL (top 3 matches)
+    # 6. Jikan / MAL
     try:
         mal_kind = "anime" if mtype == "anime" else "manga"
         url = f"https://api.jikan.moe/v4/{mal_kind}?q={urllib.parse.quote(clean_q)}&limit=3"
@@ -899,6 +902,8 @@ def search_enrichment_candidates(user_id: str, query_str: str, media_type: str =
             imgs = (j.get("images") or {}).get("jpg") or {}
             primary = j.get("title_english") or j.get("title") or ""
             total_u = j.get("episodes") if mal_kind == "anime" else (j.get("chapters") or j.get("volumes"))
+            j_status = str(j.get("status") or "").lower()
+            rel_st = "HIATUS" if "hiatus" in j_status else ("RELEASING" if (j.get("publishing") or j.get("airing")) else "FINISHED")
             _add("MAL", {
                 "type": mtype,
                 "malId": j.get("mal_id"),
@@ -908,6 +913,7 @@ def search_enrichment_candidates(user_id: str, query_str: str, media_type: str =
                 "total": _safe_int(total_u, 0),
                 "genres": [g["name"] for g in (j.get("genres") or []) if g.get("name")],
                 "description": _strip_html(j.get("synopsis") or ""),
+                "release_status": rel_st,
                 "season_year": _safe_int(j.get("year"), 0),
             })
     except Exception:

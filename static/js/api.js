@@ -1,5 +1,5 @@
 // ============================================================================
-// MediaVault Pro v6.4 — Global State, CSRF API Client, Offline Sync & Storage
+// MediaVault Pro v7.0 — Global State, CSRF API Client, Offline Sync & Storage
 // (static/js/api.js)
 // ============================================================================
 
@@ -37,6 +37,7 @@ let currentGroupBy = 'status';
 let currentSortBy = 'default';
 let currentStatusFilter = 'ALL';
 let currentTagFilter = 'ALL';
+let hideHiatusMode = false;
 let selectedGenres = new Set();
 let genreMatchMode = 'ALL';
 let searchQuery = '';
@@ -86,6 +87,27 @@ function getShortUnitLabel(item) {
     return (item.type === 'manga' || item.type === 'novel') ? 'ch' : 'eps';
 }
 
+function isItemOnHiatus(item) {
+    if (!item) return false;
+    const mh = int(item.manual_hiatus || 0);
+    if (mh > 0) return true;
+    if (mh < 0) return false;
+    if (typeof item.is_hiatus === 'boolean') return item.is_hiatus;
+    return String(item.release_status || '').trim().toUpperCase() === 'HIATUS';
+}
+
+function getItemUnreadCount(item) {
+    if (!item || item.is_trashed || item.is_archived) return 0;
+    if (['Completed', 'Dropped'].includes(item.status)) return 0;
+    const prog = Math.max(0, int(item.progress || 0));
+    let latest = Math.max(0, int(item.latest_released || 0));
+    const nextAir = int(item.next_airing_ep || 0);
+    if (item.type === 'anime' && nextAir > 1) {
+        latest = Math.max(latest, nextAir - 1);
+    }
+    return latest > prog ? (latest - prog) : 0;
+}
+
 function closeModalById(modalId) {
     const el = document.getElementById(modalId);
     if (!el) return;
@@ -112,10 +134,10 @@ function updateOfflineStatusBanner() {
         if (isOfflineMode) {
             badge.innerText = offlinePendingCount > 0
                 ? `Offline (${offlinePendingCount} pending)`
-                : 'Offline Cache v6.4';
+                : 'Offline Cache v7.0';
             badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30';
         } else if (usePythonSQLite) {
-            badge.innerText = 'FastAPI SQLite v6.4';
+            badge.innerText = 'FastAPI SQLite v7.0';
             badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
         } else {
             badge.innerText = 'IndexedDB Mode';
@@ -224,7 +246,7 @@ function enterOfflineModeFromActiveSession(notifyUser = true) {
 async function loadHtmlPartials() {
     const container = document.getElementById('modals-root');
     if (!container || document.getElementById('users-modal')) return;
-    const partials = ['/static/modals-account.html?v=6.4', '/static/modals-vault.html?v=6.4'];
+    const partials = ['/static/modals-account.html?v=7.0', '/static/modals-vault.html?v=7.0'];
     for (const url of partials) {
         try {
             const res = await fetch(url);
@@ -334,27 +356,38 @@ function isReadOnlyVault() {
     return usePythonSQLite && !isOfflineMode && currentVaultOwner !== 'me' && currentUser && currentVaultOwner !== currentUser.id;
 }
 
-// --- DARK / LIGHT THEME & GUEST PRESENTATION MODE ---
+// --- DARK / LIGHT THEME WITH SMOOTH CROSS-FADE & ICON SPIN ---
 function initTheme() {
     const savedTheme = localStorage.getItem('mediavault_theme') || 'dark';
     if (savedTheme === 'light') document.documentElement.classList.remove('dark');
     else document.documentElement.classList.add('dark');
-    updateThemeIcon();
+    updateThemeIcon(false);
 }
 
 function toggleTheme() {
-    const isDark = document.documentElement.classList.toggle('dark');
+    const root = document.documentElement;
+    root.classList.add('mv-theme-transitioning');
+    const isDark = root.classList.toggle('dark');
     localStorage.setItem('mediavault_theme', isDark ? 'dark' : 'light');
-    updateThemeIcon();
+    updateThemeIcon(true);
+    setTimeout(() => root.classList.remove('mv-theme-transitioning'), 340);
     showToast(`Switched to ${isDark ? 'Dark' : 'Light'} Mode`, 'info');
 }
 
-function updateThemeIcon() {
+function updateThemeIcon(animate = false) {
     const icon = document.getElementById('theme-icon');
     if (!icon) return;
     const isDark = document.documentElement.classList.contains('dark');
     icon.setAttribute('data-lucide', isDark ? 'sun' : 'moon');
     if (typeof lucide !== 'undefined') lucide.createIcons();
+    if (animate) {
+        const freshIcon = document.getElementById('theme-icon');
+        if (freshIcon) {
+            freshIcon.classList.remove('mv-theme-spin');
+            void freshIcon.offsetWidth;
+            freshIcon.classList.add('mv-theme-spin');
+        }
+    }
 }
 
 function toggleGuestMode() {
@@ -380,7 +413,6 @@ function escapeHtml(str) {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
 }
-
 function escapeJsString(str) {
     if (!str) return '';
     return String(str)
@@ -406,8 +438,6 @@ function sanitizeExternalUrl(rawUrl, fallback = '') {
                 parsed.protocol = 'https:';
             }
         }
-        // Route MangaDex cover artwork through the local authenticated proxy so
-        // MangaDex's Referer hotlink protection never blocks cover images.
         if (
             parsed.hostname.toLowerCase() === 'uploads.mangadex.org' &&
             parsed.pathname.startsWith('/covers/')
@@ -533,7 +563,6 @@ function initDB() {
     });
 }
 
-// Called ONLY when the live server explicitly reports HTTP 401 or authenticated:false
 async function handleRealAuthExpired() {
     const prevUserId = currentUser ? currentUser.id : null;
     let pendingForUser = 0;
@@ -567,7 +596,6 @@ async function handleRealAuthExpired() {
     if (typeof showLockOverlay === 'function') showLockOverlay(msg, false);
 }
 
-// Non-destructive flush of queued offline +/- progress updates once Tailscale reconnects
 async function flushOfflineProgressQueue(showFeedback = true) {
     if (!window.MVOffline || !currentUser || !usePythonSQLite || isOfflineMode) {
         return { synced: 0, skipped: true };
@@ -673,6 +701,7 @@ async function flushOfflineProgressQueue(showFeedback = true) {
 
         if (typeof updateCounts === 'function') updateCounts();
         if (typeof updateSharedCounterLabel === 'function') updateSharedCounterLabel();
+        if (typeof refreshUnreadFromVault === 'function') refreshUnreadFromVault();
         if (typeof renderApp === 'function') renderApp();
 
         if (showFeedback && mergedBatch.length > 0) {
@@ -891,7 +920,6 @@ async function getAllItemsFromDB() {
     });
 }
 
-// Progress-specific save used by card & detail +/- buttons (queues cleanly offline)
 async function saveProgressWithOfflineFallback(item, prevProgress) {
     if (isReadOnlyVault() || !item) return { ok: false };
 
@@ -1035,6 +1063,7 @@ async function loadItems() {
     mediaItems = await getAllItemsFromDB();
     if (typeof updateCounts === 'function') updateCounts();
     if (typeof updateSharedCounterLabel === 'function') updateSharedCounterLabel();
+    if (typeof refreshUnreadFromVault === 'function') refreshUnreadFromVault();
 }
 
 async function syncToSQLite() {

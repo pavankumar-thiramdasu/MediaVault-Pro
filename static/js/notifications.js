@@ -1,9 +1,11 @@
 // ============================================================================
-// MediaVault Pro v6.2 — Dual Notifications, Season Alerts & Stalled Nudges (static/js/notifications.js)
+// MediaVault Pro v7.0 — Tri-Panel Notifications: Dedicated Unread Chapters,
+// Season Reminders & App Activity (static/js/notifications.js)
 // ============================================================================
 
 let appSystemNotifications = [];
 let globalReleaseAlerts = [];
+let globalUnreadItems = [];
 let globalCalendarData = {};
 
 // Register the versioned PWA Service Worker (/sw.js)
@@ -13,12 +15,62 @@ if ('serviceWorker' in navigator && (window.location.protocol === 'http:' || win
     });
 }
 
+function computeLocalUnreadItems() {
+    if (!Array.isArray(mediaItems)) return [];
+    const list = [];
+    mediaItems.forEach((it) => {
+        const unreadCnt = (typeof getItemUnreadCount === 'function') ? getItemUnreadCount(it) : 0;
+        if (unreadCnt > 0) {
+            const prog = int(it.progress || 0);
+            list.push({
+                id: it.id,
+                title: it.title || '',
+                type: it.type || 'manga',
+                status: it.status || '',
+                thumbnail: it.thumbnail || '',
+                progress: prog,
+                latest_released: prog + unreadCnt,
+                unread_count: unreadCnt,
+                is_hiatus: (typeof isItemOnHiatus === 'function') ? isItemOnHiatus(it) : false,
+                release_checked_at: it.release_checked_at || '',
+                links: it.links || ''
+            });
+        }
+    });
+    list.sort((a, b) =>
+        ((b.status === 'Caught Up' ? 1 : 0) - (a.status === 'Caught Up' ? 1 : 0)) ||
+        (b.unread_count - a.unread_count) ||
+        a.title.localeCompare(b.title)
+    );
+    return list;
+}
+
+function refreshUnreadFromVault() {
+    globalUnreadItems = computeLocalUnreadItems();
+    refreshSeparateBadgeCounts();
+    const modal = document.getElementById('notifications-modal');
+    if (modal && !modal.classList.contains('hidden')) {
+        renderUnreadNotificationsPanel();
+    }
+}
+
 function refreshSeparateBadgeCounts() {
+    const unreadBadge = document.getElementById('unread-badge-count');
     const remBadge = document.getElementById('reminder-badge-count');
     const sysBadge = document.getElementById('notif-badge-count');
+
+    const unreadCount = Array.isArray(globalUnreadItems) ? globalUnreadItems.length : 0;
     const remCount = Array.isArray(globalReleaseAlerts) ? globalReleaseAlerts.length : 0;
     const sysCount = Array.isArray(appSystemNotifications) ? appSystemNotifications.length : 0;
 
+    if (unreadBadge) {
+        if (unreadCount > 0) {
+            unreadBadge.innerText = unreadCount;
+            unreadBadge.classList.remove('hidden');
+        } else {
+            unreadBadge.classList.add('hidden');
+        }
+    }
     if (remBadge) {
         if (remCount > 0) {
             remBadge.innerText = remCount;
@@ -50,22 +102,27 @@ function openNotificationsModalView(tabMode = 'all') {
 
 function switchNotificationsTab(tabMode) {
     activeNotifTab = tabMode;
+    const unreadSec = document.getElementById('unread-section-wrapper');
     const remSec = document.getElementById('reminders-section-wrapper');
     const sysSec = document.getElementById('system-notifs-section-wrapper');
-    const btnAll = document.getElementById('notif-tab-all');
+
+    const btnUnread = document.getElementById('notif-tab-unread');
     const btnRem = document.getElementById('notif-tab-reminders');
     const btnSys = document.getElementById('notif-tab-system');
+    const btnAll = document.getElementById('notif-tab-all');
 
-    if (remSec && sysSec) {
-        remSec.classList.toggle('hidden', tabMode === 'system');
-        sysSec.classList.toggle('hidden', tabMode === 'reminders');
-    }
+    if (unreadSec) unreadSec.classList.toggle('hidden', tabMode !== 'all' && tabMode !== 'unread');
+    if (remSec) remSec.classList.toggle('hidden', tabMode !== 'all' && tabMode !== 'reminders');
+    if (sysSec) sysSec.classList.toggle('hidden', tabMode !== 'all' && tabMode !== 'system');
 
     const activeCls = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 !text-white shadow';
+    const activeUnreadCls = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-cyan-600 !text-white shadow';
     const inactiveCls = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-slate-400 hover:text-white border border-slate-800';
-    if (btnAll) btnAll.className = tabMode === 'all' ? activeCls : inactiveCls;
+
+    if (btnUnread) btnUnread.className = tabMode === 'unread' ? activeUnreadCls : inactiveCls;
     if (btnRem) btnRem.className = tabMode === 'reminders' ? activeCls : inactiveCls;
     if (btnSys) btnSys.className = tabMode === 'system' ? activeCls : inactiveCls;
+    if (btnAll) btnAll.className = tabMode === 'all' ? activeCls : inactiveCls;
 }
 
 async function fetchCalendarAndNotifications() {
@@ -75,22 +132,152 @@ async function fetchCalendarAndNotifications() {
 
 async function fetchAppNotificationsAndReminders() {
     if (!usePythonSQLite || !currentUser) return;
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        refreshUnreadFromVault();
+        return;
+    }
     try {
-        const notifRes = await apiFetch('/api/notifications', { cache: 'no-store' });
+        const [notifRes, calRes, unreadRes] = await Promise.all([
+            apiFetch('/api/notifications', { cache: 'no-store' }),
+            apiFetch('/api/calendar', { cache: 'no-store' }),
+            apiFetch('/api/items/unread', { cache: 'no-store' })
+        ]);
+
         if (notifRes.ok) {
             const notifData = await notifRes.json();
             appSystemNotifications = notifData.notifications || [];
         }
-
-        const calRes = await apiFetch('/api/calendar', { cache: 'no-store' });
         if (calRes.ok) {
             const calData = await calRes.json();
             globalCalendarData = calData.calendar || {};
             globalReleaseAlerts = calData.alerts || [];
         }
+        if (unreadRes.ok) {
+            const uData = await unreadRes.json();
+            globalUnreadItems = uData.items || [];
+        } else {
+            globalUnreadItems = computeLocalUnreadItems();
+        }
 
         updateTopBarBadgeCounts();
-    } catch (e) {}
+    } catch (e) {
+        globalUnreadItems = computeLocalUnreadItems();
+        updateTopBarBadgeCounts();
+    }
+}
+
+async function triggerReleaseCheck(force = false, mediaTypeFilter = null) {
+    if (!usePythonSQLite || isReadOnlyVault()) return;
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to check for new chapter/episode releases.', 'info');
+        return;
+    }
+    const targetType = mediaTypeFilter || 'all';
+    showToast(
+        force
+            ? 'Force-checking latest chapters & episodes across AniList, MangaBaka, MangaDex & MangaUpdates...'
+            : 'Checking for new chapters & aired episodes (24h cached)...',
+        'info'
+    );
+    try {
+        const res = await apiFetch('/api/items/check-releases', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ media_type: targetType, force: !!force, max_items: 40 })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            showToast(data.error || 'Release check failed', 'error');
+            return;
+        }
+        await loadItems();
+        globalUnreadItems = data.unread_items || computeLocalUnreadItems();
+        refreshSeparateBadgeCounts();
+        if (typeof renderApp === 'function') renderApp();
+        const modal = document.getElementById('notifications-modal');
+        if (modal && !modal.classList.contains('hidden')) {
+            renderUnreadNotificationsPanel();
+        }
+        const hiatusNote = (data.hiatus_detected || 0) > 0 ? `, ${data.hiatus_detected} hiatus detected` : '';
+        const cachedNote = (data.skipped_cached || 0) > 0 && (data.checked || 0) === 0 ? ' (all checked within last 24h — use Force Refresh to re-scan)' : '';
+        showToast(
+            `Checked ${data.checked || 0} title(s): ${globalUnreadItems.length} with unread chapters/episodes${hiatusNote}${cachedNote}.`,
+            globalUnreadItems.length > 0 ? 'success' : 'info'
+        );
+    } catch (e) {
+        showToast('Release check request failed', 'error');
+    }
+}
+
+async function quickCatchUpFromUnread(itemId, targetProgress) {
+    if (isReadOnlyVault()) return;
+    if (typeof setProgressDirect === 'function') {
+        await setProgressDirect(itemId, targetProgress);
+        refreshUnreadFromVault();
+        renderUnreadNotificationsPanel();
+    }
+}
+
+function quickIncrementFromUnread(itemId) {
+    if (isReadOnlyVault()) return;
+    if (typeof adjustProgress === 'function') {
+        adjustProgress(itemId, 1);
+        setTimeout(() => {
+            refreshUnreadFromVault();
+            renderUnreadNotificationsPanel();
+        }, 120);
+    }
+}
+
+function renderUnreadNotificationsPanel() {
+    const unreadBox = document.getElementById('modal-unread-list');
+    if (!unreadBox) return;
+
+    if (!globalUnreadItems || globalUnreadItems.length === 0) {
+        unreadBox.innerHTML = `<p class="text-xs text-slate-500 py-3 text-center italic">All caught up! Click <b>🔄 Check New Releases</b> above to scan MangaBaka, MangaDex, MangaUpdates & AniList for new chapters or aired episodes.</p>`;
+        return;
+    }
+
+    unreadBox.innerHTML = globalUnreadItems.map((u) => {
+        const safeThumb = escapeHtml(sanitizeExternalUrl(u.thumbnail, 'https://placehold.co/100x150'));
+        const safeIdJs = escapeJsString(u.id);
+        const unit = (u.type === 'manga' || u.type === 'novel') ? 'Ch.' : 'Ep.';
+        const fullItem = mediaItems.find((m) => m.id === u.id) || u;
+        const siteStrip = (typeof renderCardSiteLinks === 'function') ? renderCardSiteLinks(fullItem) : '';
+        const statusCls = u.status === 'Caught Up'
+            ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+            : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40';
+
+        return `
+            <div class="bg-slate-950 p-3.5 rounded-xl border border-cyan-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0 flex-1 cursor-pointer" onclick="closeNotificationsModal(); openDetailModal('${safeIdJs}')">
+                    <img src="${safeThumb}" data-notif-thumb="1" class="w-11 h-16 object-cover rounded border border-slate-800 shrink-0">
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-1.5 mb-0.5 flex-wrap">
+                            <span class="mv-unread-pill">+${int(u.unread_count)} New</span>
+                            <span class="px-2 py-0.5 text-[9px] font-bold uppercase rounded ${statusCls}">${escapeHtml(u.status)}</span>
+                            ${u.is_hiatus ? `<span class="mv-status-pill mv-status-hiatus">⏸️ HIATUS</span>` : ''}
+                        </div>
+                        <h4 class="text-xs font-bold text-white truncate">${escapeHtml(u.title)}</h4>
+                        <p class="text-[11px] text-slate-300 mt-0.5">
+                            Your progress: <b>${unit} ${int(u.progress)}</b> → Latest released: <b class="text-cyan-300">${unit} ${int(u.latest_released)}</b>
+                        </p>
+                    </div>
+                </div>
+                <div class="flex items-center justify-end gap-1.5 shrink-0 flex-wrap">
+                    ${siteStrip}
+                    ${!isReadOnlyVault() ? `
+                        <button type="button" onclick="quickIncrementFromUnread('${safeIdJs}')" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-[11px] font-bold shadow" title="Increment progress by +1">+1</button>
+                        <button type="button" onclick="quickCatchUpFromUnread('${safeIdJs}', ${int(u.latest_released)})" class="px-2.5 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-[11px] font-semibold" title="Set progress to latest released (${int(u.latest_released)})">✓ Catch Up</button>
+                    ` : ''}
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    unreadBox.querySelectorAll('img[data-notif-thumb]').forEach(img => {
+        img.addEventListener('error', () => { img.src = 'https://placehold.co/100x150'; }, { once: true });
+    });
 }
 
 async function pushPersistentNotification(title, message, badge = 'SYNC', thumbnail = '') {
@@ -184,6 +371,8 @@ async function moveStalledItemToOnHold(itemId, reminderKey) {
 function openNotificationsModal() {
     const modal = document.getElementById('notifications-modal');
     if (modal) modal.classList.remove('hidden');
+
+    renderUnreadNotificationsPanel();
 
     const remindersBox = document.getElementById('modal-reminders-list');
     const systemBox = document.getElementById('modal-system-notifs-list');

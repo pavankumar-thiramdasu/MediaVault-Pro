@@ -4,7 +4,18 @@ body {
     font-family: 'Inter', sans-serif;
     background-color: #0b0f19;
     color: #f1f5f9;
-    transition: background-color 0.2s ease, color 0.2s ease;
+    transition: background-color 0.28s ease, color 0.28s ease;
+}
+
+/* Smooth Dark <-> Light Theme Cross-Fade (Applied Briefly During Toggle) */
+html.mv-theme-transitioning,
+html.mv-theme-transitioning *,
+html.mv-theme-transitioning *::before,
+html.mv-theme-transitioning *::after {
+    transition: background-color 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+                color 0.22s ease,
+                box-shadow 0.28s ease !important;
 }
 
 /* Guarantee .hidden always overrides .flex / .grid on modal overlays */
@@ -20,7 +31,6 @@ html:not(.dark) body {
     color: #0f172a;
 }
 
-/* Surface Backgrounds */
 html:not(.dark) .bg-slate-900,
 html:not(.dark) .bg-slate-900\/95,
 html:not(.dark) .bg-slate-900\/90,
@@ -35,6 +45,7 @@ html:not(.dark) .bg-slate-950\/95,
 html:not(.dark) .bg-slate-950\/90,
 html:not(.dark) .bg-slate-950\/85,
 html:not(.dark) .bg-slate-950\/80,
+html:not(.dark) .bg-slate-950\/70,
 html:not(.dark) .bg-slate-950\/60 {
     background-color: #f8fafc !important;
 }
@@ -49,7 +60,6 @@ html:not(.dark) .bg-black\/30 {
     background-color: rgba(15, 23, 42, 0.12) !important;
 }
 
-/* Borders */
 html:not(.dark) .border-slate-800,
 html:not(.dark) .border-slate-800\/80,
 html:not(.dark) .border-slate-800\/70,
@@ -58,7 +68,6 @@ html:not(.dark) .border-slate-700\/50 {
     border-color: #cbd5e1 !important;
 }
 
-/* Base Text Colors */
 html:not(.dark) .text-white,
 html:not(.dark) .text-slate-100,
 html:not(.dark) .text-slate-200 {
@@ -77,7 +86,6 @@ html:not(.dark) .text-slate-500 {
     color: #64748b !important;
 }
 
-/* Pastel Accent Text -> Deep High-Contrast Shades in Light Mode */
 html:not(.dark) .text-indigo-300,
 html:not(.dark) .text-indigo-400 {
     color: #4338ca !important;
@@ -128,7 +136,6 @@ html:not(.dark) .text-red-400 {
     color: #be123c !important;
 }
 
-/* Hover States in Light Mode (Prevents white-on-white disappearing text) */
 html:not(.dark) .hover\:text-white:hover {
     color: #0f172a !important;
 }
@@ -141,7 +148,6 @@ html:not(.dark) .hover\:bg-slate-700:hover {
     background-color: #cbd5e1 !important;
 }
 
-/* Inputs, Selects & Textareas in Light Mode */
 html:not(.dark) input:not([type="checkbox"]),
 html:not(.dark) select,
 html:not(.dark) textarea {
@@ -155,7 +161,6 @@ html:not(.dark) textarea::placeholder {
     color: #64748b !important;
 }
 
-/* Detail Header & Spoiler Tags in Light Mode */
 html:not(.dark) #detail-header-bg {
     background: linear-gradient(to right, #e0e7ff, #ede9fe, #e0e7ff) !important;
 }
@@ -205,6 +210,386 @@ html:not(.dark) ::-webkit-scrollbar-track {
 .animate-pulse-subtle {
     animation: pulse-subtle 2.5s infinite ease-in-out;
 }
+
+/* ==========================================================================
+   MediaVault v7.0 — Explicit Cover Corner Overlays & Weekly Trend Grid
+   (Works standalone without rebuilding tailwind-built.css)
+   ========================================================================== */
+.mv-card-cover-sheen {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 2 / 3;
+    overflow: hidden;
+    background-color: #020617;
+}
+
+.mv-cover-top-right {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 15;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    pointer-events: none;
+}
+
+.mv-cover-top-left {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 15;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.mv-cover-bulk-check {
+    width: 20px;
+    height: 20px;
+    justify-content: center;
+}
+
+.mv-cover-bottom-left {
+    position: absolute;
+    bottom: 8px;
+    left: 6px;
+    z-index: 15;
+    pointer-events: none;
+}
+
+.mv-cover-bottom-right {
+    position: absolute;
+    bottom: 8px;
+    right: 6px;
+    z-index: 15;
+    pointer-events: none;
+}
+
+.mv-cover-progress-track {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 4px;
+    background: rgba(2, 6, 23, 0.9);
+    z-index: 15;
+}
+
+.mv-weekly-trend-grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 6px;
+    align-items: end;
+    height: 4rem;
+}
+
+#unread-badge-count {
+    background-color: #06b6d4;
+    color: #020617 !important;
+}
+
+/* ==========================================================================
+   MediaVault v7.0 — Lightweight GPU-Composited 3D Card & Modal Polish
+   ========================================================================== */
+.mv-card-3d {
+    transform: translateZ(0);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+                box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 0.2s ease;
+    will-change: transform;
+}
+
+@media (hover: hover) {
+    .mv-card-3d:hover {
+        transform: perspective(900px) translateY(-4px) rotateX(1.8deg) scale(1.012);
+        box-shadow: 0 18px 34px -12px rgba(79, 70, 229, 0.36),
+                    0 6px 14px -6px rgba(2, 6, 23, 0.65);
+    }
+
+    html:not(.dark) .mv-card-3d:hover {
+        box-shadow: 0 16px 30px -10px rgba(79, 70, 229, 0.22),
+                    0 6px 14px -6px rgba(15, 23, 42, 0.14);
+    }
+}
+
+.mv-card-cover-sheen::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(125deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 45%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+}
+
+@media (hover: hover) {
+    .mv-card-3d:hover .mv-card-cover-sheen::after {
+        opacity: 1;
+    }
+}
+
+@keyframes mvModalSpringIn {
+    0% {
+        opacity: 0;
+        transform: translateY(10px) scale(0.975);
+    }
+    100% {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+.mv-modal-card {
+    animation: mvModalSpringIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mv-theme-spin {
+    animation: mvThemeSpin 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes mvThemeSpin {
+    0% { transform: rotate(-75deg) scale(0.8); opacity: 0.5; }
+    100% { transform: rotate(0deg) scale(1); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mv-card-3d,
+    .mv-card-3d:hover,
+    .mv-modal-card,
+    .mv-theme-spin,
+    .mv-progress-active::after {
+        animation: none !important;
+        transition: none !important;
+        transform: none !important;
+    }
+}
+
+/* ==========================================================================
+   MediaVault v7.0 — Top-Right High-Contrast Cover Status Badges & +N New Pill
+   ========================================================================== */
+.mv-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    line-height: 1.25;
+    box-shadow: 0 3px 10px rgba(2, 6, 23, 0.55);
+    backdrop-filter: blur(6px);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    white-space: nowrap;
+}
+
+.mv-status-hiatus {
+    background: linear-gradient(135deg, #f59e0b, #ea580c) !important;
+    color: #0f172a !important;
+    border-color: rgba(254, 243, 199, 0.7) !important;
+    box-shadow: 0 0 12px rgba(245, 158, 11, 0.55);
+}
+
+.mv-status-reading {
+    background: rgba(79, 70, 229, 0.92) !important;
+    color: #ffffff !important;
+    border-color: rgba(165, 180, 252, 0.5) !important;
+}
+
+.mv-status-caughtup {
+    background: rgba(8, 145, 178, 0.94) !important;
+    color: #ffffff !important;
+    border-color: rgba(165, 243, 252, 0.55) !important;
+}
+
+.mv-status-completed {
+    background: rgba(5, 150, 105, 0.94) !important;
+    color: #ffffff !important;
+    border-color: rgba(167, 243, 208, 0.55) !important;
+}
+
+.mv-status-onhold {
+    background: rgba(71, 85, 105, 0.92) !important;
+    color: #f8fafc !important;
+    border-color: rgba(203, 213, 225, 0.4) !important;
+}
+
+.mv-status-dropped {
+    background: rgba(225, 29, 72, 0.92) !important;
+    color: #ffffff !important;
+    border-color: rgba(254, 205, 211, 0.5) !important;
+}
+
+.mv-status-plan {
+    background: rgba(13, 148, 136, 0.92) !important;
+    color: #ffffff !important;
+    border-color: rgba(153, 246, 228, 0.5) !important;
+}
+
+.mv-status-review {
+    background: rgba(124, 58, 237, 0.92) !important;
+    color: #ffffff !important;
+    border-color: rgba(221, 214, 254, 0.5) !important;
+}
+
+/* +N New Unread Chapters / Episodes Badge */
+.mv-unread-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 9px;
+    font-weight: 800;
+    background: linear-gradient(135deg, #06b6d4, #10b981) !important;
+    color: #022c22 !important;
+    border: 1px solid rgba(207, 250, 254, 0.75);
+    box-shadow: 0 3px 10px rgba(6, 182, 212, 0.45);
+    white-space: nowrap;
+}
+
+/* ==========================================================================
+   MediaVault v7.0 — Linked-ID Pill Strip (Detail Modal)
+   ========================================================================== */
+.mv-id-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.mv-id-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 7px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    text-decoration: none;
+    transition: transform 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.mv-id-pill-linked {
+    background: rgba(79, 70, 229, 0.22);
+    color: #c7d2fe !important;
+    border: 1px solid rgba(99, 102, 241, 0.5);
+}
+
+.mv-id-pill-linked:hover {
+    transform: translateY(-1px);
+    background: rgba(79, 70, 229, 0.36);
+    border-color: #818cf8;
+}
+
+.mv-id-pill-unlinked {
+    background: rgba(15, 23, 42, 0.55);
+    color: #64748b !important;
+    border: 1px dashed #334155;
+    opacity: 0.6;
+    cursor: default;
+}
+
+html:not(.dark) .mv-id-pill-linked {
+    background: #eef2ff;
+    color: #3730a3 !important;
+    border-color: #a5b4fc;
+}
+
+html:not(.dark) .mv-id-pill-unlinked {
+    background: #f1f5f9;
+    color: #94a3b8 !important;
+    border-color: #cbd5e1;
+}
+
+/* ==========================================================================
+   MediaVault v7.0 — Sync Progress Bar & Per-Provider Checklist
+   ========================================================================== */
+.mv-progress-track {
+    position: relative;
+    width: 100%;
+    height: 10px;
+    border-radius: 999px;
+    background: #020617;
+    border: 1px solid #1e293b;
+    overflow: hidden;
+}
+
+html:not(.dark) .mv-progress-track {
+    background: #e2e8f0;
+    border-color: #cbd5e1;
+}
+
+.mv-progress-fill {
+    position: relative;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #4f46e5, #06b6d4, #10b981);
+    transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    overflow: hidden;
+}
+
+.mv-progress-active::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+        90deg,
+        rgba(255, 255, 255, 0) 0%,
+        rgba(255, 255, 255, 0.35) 50%,
+        rgba(255, 255, 255, 0) 100%
+    );
+    animation: mvProgressShimmer 1.3s infinite linear;
+}
+
+@keyframes mvProgressShimmer {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+}
+
+/* ==========================================================================
+   MediaVault v7.0 — GitHub-Style Activity Heatmap & Weekly Trend Bars
+   ========================================================================== */
+.mv-heatmap-scroll {
+    overflow-x: auto;
+    padding-bottom: 4px;
+}
+
+.mv-heatmap-grid {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(7, 11px);
+    grid-auto-columns: 11px;
+    gap: 3px;
+    width: max-content;
+}
+
+.mv-heatmap-cell {
+    width: 11px;
+    height: 11px;
+    border-radius: 2px;
+    transition: transform 0.12s ease;
+}
+
+.mv-heatmap-cell:hover {
+    transform: scale(1.25);
+}
+
+.mv-hm-0 { background: #1e293b; }
+.mv-hm-1 { background: #064e3b; }
+.mv-hm-2 { background: #047857; }
+.mv-hm-3 { background: #10b981; }
+.mv-hm-4 { background: #34d399; box-shadow: 0 0 6px rgba(52, 211, 153, 0.45); }
+
+html:not(.dark) .mv-hm-0 { background: #e2e8f0; }
+html:not(.dark) .mv-hm-1 { background: #a7f3d0; }
+html:not(.dark) .mv-hm-2 { background: #34d399; }
+html:not(.dark) .mv-hm-3 { background: #059669; }
+html:not(.dark) .mv-hm-4 { background: #047857; }
 
 /* === MediaVault v6.0 UI Additions === */
 .mv-toast-container {
@@ -347,7 +732,7 @@ html:not(.dark) .mv-card-footer {
     font-weight: 800;
     letter-spacing: -0.02em;
     line-height: 1;
-    color: #ffffff;
+    color: #ffffff !important;
     background: #475569;
 }
 
@@ -365,7 +750,6 @@ html:not(.dark) .mv-card-footer {
     color: #a5b4fc;
 }
 
-/* Floating Portal Popover (never clipped by card overflow-hidden) */
 .mv-site-popover {
     position: fixed;
     z-index: 120;
@@ -444,7 +828,6 @@ html:not(.dark) .mv-card-footer {
     flex-shrink: 0;
 }
 
-/* Compact Scrollable Detail Modal Header Boxes */
 .mv-detail-alt-scroll {
     max-height: 3.1rem;
     overflow-y: auto;
@@ -468,7 +851,6 @@ html:not(.dark) .mv-detail-desc-scroll {
     border-color: #cbd5e1;
 }
 
-/* Password Visibility Toggle (Login & First-Run Admin Setup) */
 .mv-pw-wrap {
     position: relative;
     display: flex;
@@ -511,7 +893,6 @@ html:not(.dark) .mv-pw-toggle:hover {
     background: rgba(15, 23, 42, 0.08);
 }
 
-/* Light Mode Overrides for Site Pills & Popover */
 html:not(.dark) .mv-site-pill {
     background: #f8fafc;
     border-color: #cbd5e1;
@@ -553,7 +934,6 @@ html:not(.dark) .mv-site-popover-ch {
     border-color: #a5b4fc;
 }
 
-/* Detail Modal Quicksearch, Wiki Badge & Adaptation Banner */
 .mv-wiki-link-pill {
     border-color: rgba(16, 185, 129, 0.45) !important;
     color: #34d399 !important;

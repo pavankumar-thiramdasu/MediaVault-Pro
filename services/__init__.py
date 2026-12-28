@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.2 — Services Layer Package Exports (services/__init__.py)
+# MediaVault Pro v7.0 — Services Layer Package Exports (services/__init__.py)
 # ==============================================================================
 
 from services.auth_service import (
@@ -13,8 +13,19 @@ from services.media_service import (
     bulk_update_items_workflow,
     import_preview_workflow,
     import_apply_workflow,
+    enrich_existing_vault_workflow,
+    enrich_file_only_workflow,
     restore_field_workflow,
     consistency_check_workflow,
+    list_probe_sites_workflow,
+    discover_links_workflow,
+    apply_discovered_links_workflow,
+    quick_link_bookmarklet_workflow,
+    get_unread_items_workflow,
+    check_releases_workflow,
+    domain_migrate_workflow,
+    check_links_health_workflow,
+    activity_stats_workflow,
 )
 from services.sync_service import (
     compute_pull_dry_run,
@@ -42,8 +53,19 @@ __all__ = [
     "bulk_update_items_workflow",
     "import_preview_workflow",
     "import_apply_workflow",
+    "enrich_existing_vault_workflow",
+    "enrich_file_only_workflow",
     "restore_field_workflow",
     "consistency_check_workflow",
+    "list_probe_sites_workflow",
+    "discover_links_workflow",
+    "apply_discovered_links_workflow",
+    "quick_link_bookmarklet_workflow",
+    "get_unread_items_workflow",
+    "check_releases_workflow",
+    "domain_migrate_workflow",
+    "check_links_health_workflow",
+    "activity_stats_workflow",
     "compute_pull_dry_run",
     "preserve_caught_up_status",
     "execute_provider_sync",

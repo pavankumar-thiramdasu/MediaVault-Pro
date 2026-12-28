@@ -1,16 +1,16 @@
 // ============================================================================
-// MediaVault Pro v6.4 — Network-First PWA Shell + Cover Artwork Cache Worker
+// MediaVault Pro v7.0 — Network-First PWA Shell + Cover Artwork Cache Worker
 // (sw.js)
 // ============================================================================
 // - Shell Assets: Network-First with a 3.5s Tailscale timeout fallback so
 //   mobile PWA launches open instantly from cache when your PC is off.
 // - Cover Artwork: Cache-First (supports proxied MangaDex covers at
 //   /cover-proxy and opaque cross-origin AniList/MAL/TMDB images), capped at 450.
-// - Security: NEVER caches /api/*, OAuth callbacks, or non-GET requests.
+// - Security: NEVER caches /api/*, /quick-link, OAuth callbacks, or non-GET requests.
 // ============================================================================
 
-const SHELL_CACHE_VERSION = 'mediavault-shell-v6.4';
-const COVER_CACHE_VERSION = 'mediavault-covers-v6.4';
+const SHELL_CACHE_VERSION = 'mediavault-shell-v7.0';
+const COVER_CACHE_VERSION = 'mediavault-covers-v7.0';
 const MAX_COVER_ENTRIES = 450;
 const SHELL_FETCH_TIMEOUT_MS = 3500;
 const COVER_FETCH_TIMEOUT_MS = 10000;
@@ -74,7 +74,7 @@ function isMangaDexCoverUrl(rawUrl) {
 }
 
 function isCacheableCoverRequest(req, url) {
-    if (url.pathname.startsWith('/api/')) return false;
+    if (url.pathname.startsWith('/api/') || url.pathname === '/quick-link') return false;
     if (url.hostname === 'placehold.co') return false;
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
 
@@ -172,8 +172,11 @@ self.addEventListener('fetch', (event) => {
 
     const url = new URL(req.url);
 
-    // 1. Strictly bypass all /api/* routes (never cache API JSON or auth tokens)
-    if (url.origin === self.location.origin && url.pathname.startsWith('/api/')) {
+    // 1. Strictly bypass all /api/* and /quick-link routes
+    if (
+        url.origin === self.location.origin &&
+        (url.pathname.startsWith('/api/') || url.pathname === '/quick-link')
+    ) {
         return;
     }
 

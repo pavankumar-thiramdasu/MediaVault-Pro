@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.4 (FastAPI) — Shared Pydantic Schemas (schemas.py)
+# MediaVault Pro v7.0 (FastAPI) — Shared Pydantic Schemas (schemas.py)
 # ==============================================================================
 
 from typing import Any, Dict, List, Optional, Union
@@ -62,6 +62,9 @@ class MediaItemSchema(FlexibleModel):
     description: Optional[str] = ""
     is_shared: Optional[bool] = False
     release_status: Optional[str] = ""
+    manual_hiatus: Optional[int] = 0
+    latest_released: Optional[int] = 0
+    release_checked_at: Optional[str] = ""
     next_airing_ep: Optional[int] = 0
     next_airing_at: Optional[int] = 0
     airing_day: Optional[str] = ""
@@ -108,6 +111,11 @@ class EnrichVaultRequest(FlexibleModel):
     only_missing: bool = True
 
 
+class EnrichFileOnlyRequest(FlexibleModel):
+    items: List[Dict[str, Any]] = Field(default_factory=list)
+    only_missing: bool = True
+
+
 class RestoreFieldRequest(FlexibleModel):
     item_id: Optional[str] = None
     field: Optional[str] = None
@@ -115,6 +123,49 @@ class RestoreFieldRequest(FlexibleModel):
 
 class ConsistencyCheckRequest(FlexibleModel):
     auto_repair: bool = True
+
+
+# --- v7.0: Auto-Link Finder, Bookmarklet Quick-Link, Releases & Domain Maintenance ---
+class DiscoverLinksRequest(FlexibleModel):
+    item_id: Optional[str] = None
+    item_ids: Optional[List[str]] = None
+    site_ids: Optional[List[str]] = None
+    include_trackers: bool = True
+    probe_sites: bool = True
+    force_refresh: bool = False
+    auto_apply_high_confidence: bool = False
+
+
+class ApplyDiscoveredLinksRequest(FlexibleModel):
+    updates: List[Dict[str, Any]] = Field(default_factory=list)
+    snapshot_label: str = "Auto-Link Finder"
+
+
+class QuickLinkRequest(FlexibleModel):
+    url: str = ""
+    page_title: str = ""
+    item_id: Optional[str] = None
+    add_to_inbox_if_missing: bool = False
+    media_type: str = "manga"
+
+
+class CheckReleasesRequest(FlexibleModel):
+    item_ids: Optional[List[str]] = None
+    media_type: Optional[str] = None
+    force: bool = False
+    max_items: int = 40
+
+
+class DomainMigrateRequest(FlexibleModel):
+    old_domain: str = ""
+    new_domain: str = ""
+    apply: bool = False
+
+
+class CheckLinksHealthRequest(FlexibleModel):
+    item_ids: Optional[List[str]] = None
+    media_type: Optional[str] = None
+    max_links: int = 60
 
 
 # --- Notifications, Reminders & Undo Schemas ---

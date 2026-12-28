@@ -1,13 +1,9 @@
 # ==============================================================================
-# MediaVault Pro v6.2 (FastAPI) — Request Dependencies & Auth Guards
-# ==============================================================================
-# [STUDY NOTE - FastAPI Dependency Injection]:
-# - In FastAPI, `Depends(get_current_user)` and `Depends(require_admin)` replace
-#   Flask's `@login_required` and `@admin_required` decorators.
-# - This exact `Depends()` pattern is how you inject database sessions, user
-#   contexts, and vector-store clients into RAG and LangGraph endpoints.
+# MediaVault Pro v7.0 (FastAPI) — Request Dependencies & Auth Guards
 # ==============================================================================
 
+import html
+import json
 from typing import Optional
 from fastapi import Request, HTTPException, Depends
 from fastapi.responses import HTMLResponse
@@ -60,28 +56,27 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
 
 def render_oauth_popup_result_html(ok: bool, provider: str, err_msg: str = "") -> HTMLResponse:
     """Renders the self-closing HTML popup page returned after OAuth 2.0 callback completion."""
+    raw_provider = str(provider or "oauth").strip()
+    safe_provider_html = html.escape(raw_provider.upper())
+    safe_provider_js = json.dumps(raw_provider).replace("</", "<\\/")
+
     if ok:
         html_out = f"""<!DOCTYPE html>
         <html>
         <head><meta charset="utf-8"><title>Authentication Successful</title></head>
         <body style="background:#0f172a; color:#f8fafc; font-family:sans-serif; text-align:center; padding-top:50px;">
-            <h2 style="color:#34d399;">✓ Connected {provider.upper()} Successfully!</h2>
+            <h2 style="color:#34d399;">✓ Connected {safe_provider_html} Successfully!</h2>
             <p style="color:#94a3b8; font-size:13px;">Your personal token has been encrypted and saved to SQLite. Closing window...</p>
             <script>
                 if (window.opener) {{
-                    window.opener.postMessage({{ type: 'OAUTH_SUCCESS', provider: '{provider}' }}, window.location.origin);
+                    window.opener.postMessage({{ type: 'OAUTH_SUCCESS', provider: {safe_provider_js} }}, window.location.origin);
                 }}
                 setTimeout(() => window.close(), 900);
             </script>
         </body>
         </html>"""
     else:
-        safe_err = (
-            redact_secrets(err_msg)
-            .replace("&", "&")
-            .replace("<", "<")
-            .replace(">", ">")
-        )
+        safe_err = html.escape(redact_secrets(err_msg or "Authentication failed."))
         html_out = f"""<!DOCTYPE html>
         <html>
         <head><meta charset="utf-8"><title>Authentication Failed</title></head>

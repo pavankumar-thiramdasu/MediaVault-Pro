@@ -1,11 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.2 (FastAPI) — Shared Pytest Fixtures & Test Helpers
-# ==============================================================================
-# [STUDY NOTE]:
-# - In Pytest, `conftest.py` automatically provides shared fixtures (`mv_env`,
-#   `client`, `admin_session`) to every `test_*.py` file in the `tests/` folder.
-# - Uses FastAPI's `TestClient` (powered by `httpx`) and isolates each test in
-#   its own temporary directory so tests never touch your real `mediavault.db`.
+# MediaVault Pro v7.0 (FastAPI) — Shared Pytest Fixtures & Test Helpers
 # ==============================================================================
 
 import gc
@@ -31,9 +25,10 @@ class MediaVaultTestEnv:
         self._orig_key_file = config.KEY_STORAGE_FILE
         self._orig_master_env = os.environ.get("MEDIAVAULT_MASTER_KEY")
         self._orig_prev_env = os.environ.get("MEDIAVAULT_PREVIOUS_KEYS")
+        self._orig_mal_cid = os.environ.get("MAL_CLIENT_ID")
 
         self.temp_dir = tempfile.TemporaryDirectory(
-            prefix="mv_v62_fastapi_test_",
+            prefix="mv_v70_fastapi_test_",
             ignore_cleanup_errors=True,
         )
         self.db_path = os.path.join(self.temp_dir.name, "test_mediavault.db")
@@ -43,6 +38,7 @@ class MediaVaultTestEnv:
 
         os.environ.pop("MEDIAVAULT_MASTER_KEY", None)
         os.environ.pop("MEDIAVAULT_PREVIOUS_KEYS", None)
+        os.environ["MAL_CLIENT_ID"] = "test-mal-client-id"
 
         config.DB_FILE = self.db_path
         config.BACKUP_DIR = self.backup_dir
@@ -81,6 +77,11 @@ class MediaVaultTestEnv:
             os.environ["MEDIAVAULT_PREVIOUS_KEYS"] = self._orig_prev_env
         else:
             os.environ.pop("MEDIAVAULT_PREVIOUS_KEYS", None)
+
+        if self._orig_mal_cid is not None:
+            os.environ["MAL_CLIENT_ID"] = self._orig_mal_cid
+        else:
+            os.environ.pop("MAL_CLIENT_ID", None)
 
         config.DB_FILE = self._orig_db_file
         config.BACKUP_DIR = self._orig_backup_dir

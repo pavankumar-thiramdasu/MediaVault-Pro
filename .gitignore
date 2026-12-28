@@ -21,6 +21,7 @@ logs/
 *.bak
 mediavault.crt
 mediavault.key
+my_master_key.bak
 
 # Node / Tailwind build artifacts
 node_modules/

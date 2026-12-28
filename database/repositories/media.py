@@ -1,12 +1,13 @@
 # ==============================================================================
-# MediaVault Pro v6.4 — Media Vault CRUD, Consistency & Catalog Cache Repository
-# (database/repositories/media.py)
+# MediaVault Pro v7.0 — Media Vault CRUD, Hiatus, Unread Releases, Heatmap,
+# Domain Migrator & Link Discovery Cache Repository (database/repositories/media.py)
 # ==============================================================================
 
 import re
 import json
 import secrets
-from datetime import datetime, timezone
+import urllib.parse
+from datetime import datetime, timedelta, timezone
 
 from database.connection import DB_LOCK, get_db_connection
 from database.repositories.backups import create_rolling_backup
@@ -20,6 +21,7 @@ _MATCH_SUFFIX_RE = re.compile(
     re.IGNORECASE,
 )
 _URL_EXTRACT_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_YMD_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _GENERIC_TITLE_STOPWORDS = {
     "none", "null", "unknown", "untitled", "manga", "manhwa", "manhua", "anime", "novel",
 }
@@ -71,6 +73,28 @@ def _safe_optional_int(val, fallback=None):
         return int(num)
     except (ValueError, TypeError):
         return fallback
+
+
+def _safe_manual_hiatus(val, fallback: int = 0) -> int:
+    """Normalizes manual_hiatus: -1 (forced off), 0 (auto), 1 (forced on)."""
+    if val is None or val == "":
+        return fallback
+    if isinstance(val, bool):
+        return 1 if val else 0
+    num = _safe_int(val, fallback)
+    if num > 0:
+        return 1
+    if num < 0:
+        return -1
+    return 0
+
+
+def _compute_is_hiatus(release_status: str, manual_hiatus: int) -> bool:
+    if manual_hiatus == 1:
+        return True
+    if manual_hiatus == -1:
+        return False
+    return str(release_status or "").strip().upper() == "HIATUS"
 
 
 def _get_ext_id_val(item: dict, id_key: str):
@@ -278,6 +302,11 @@ def get_all_items(user_id: str, shared_only: bool = False, include_archived: boo
         d["notes"] = d.get("notes") or ""
         d["progress_unit"] = str(d.get("progress_unit") or _default_progress_unit(norm_type)).lower().strip()
         d["release_season"] = (d.get("release_season") or "").upper()
+        d["manual_hiatus"] = _safe_manual_hiatus(d.get("manual_hiatus"), 0)
+        d["is_hiatus"] = _compute_is_hiatus(d.get("release_status") or "", d["manual_hiatus"])
+        d["latest_released"] = max(0, _safe_int(d.get("latest_released"), 0))
+        d["release_checked_at"] = d.get("release_checked_at") or ""
+        d["unread_count"] = max(0, d["latest_released"] - d["progress"]) if d["latest_released"] > d["progress"] else 0
         if not include_archived and d["is_archived"]:
             continue
         if not include_trashed and d["is_trashed"]:
@@ -309,6 +338,25 @@ def save_items_batch(user_id: str, items: list, source: str = "api", snapshot_la
     return snap_id
 
 
+def _record_consumption_delta(cur, user_id: str, log_date: str, media_type: str, delta: int):
+    """Records positive daily progress increments in `consumption_log` for the Activity Heatmap."""
+    if not user_id or delta <= 0:
+        return
+    clean_date = str(log_date or "").strip()[:10]
+    if not _YMD_RE.match(clean_date):
+        clean_date = datetime.now().strftime("%Y-%m-%d")
+    clean_type = str(media_type or "anime").lower().strip()
+    cur.execute(
+        """
+        INSERT INTO consumption_log (user_id, log_date, media_type, units_added)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(user_id, log_date, media_type)
+        DO UPDATE SET units_added = units_added + excluded.units_added
+        """,
+        (user_id, clean_date, clean_type, int(delta)),
+    )
+
+
 def _upsert_item_cursor(cur, user_id: str, item: dict, source: str = "manual"):
     item = dict(item or {})
     item_id = str(item.get("id") or f"item-{secrets.token_hex(4)}")
@@ -328,7 +376,7 @@ def _upsert_item_cursor(cur, user_id: str, item: dict, source: str = "manual"):
     if source == "api" and existing and is_locked:
         for protected_key in [
             "title", "type", "status", "progress", "score", "notes",
-            "custom_tags", "progress_unit", "is_archived", "is_trashed"
+            "custom_tags", "progress_unit", "is_archived", "is_trashed", "manual_hiatus",
         ]:
             if existing.get(protected_key) not in (None, ""):
                 item[protected_key] = existing[protected_key]
@@ -355,9 +403,17 @@ def _upsert_item_cursor(cur, user_id: str, item: dict, source: str = "manual"):
     if status == "Completed" and not completed_at:
         completed_at = today_ymd
     if prog > old_prog or (status != old_status and status in ("Watching", "Reading", "Caught Up", "Completed")):
-        last_consumed = today_ymd
+        if not (last_consumed and _YMD_RE.match(str(last_consumed)[:10])):
+            last_consumed = today_ymd
     elif not last_consumed and existing.get("updated_at"):
         last_consumed = str(existing["updated_at"])[:10]
+
+    # Log daily progress increments for Activity Heatmap (manual +/- & flushed offline Tailscale updates)
+    if source == "manual" and existing and prog > old_prog:
+        delta = prog - old_prog
+        if 0 < delta <= 500:
+            log_date = str(item.get("last_consumed_at") or today_ymd)[:10]
+            _record_consumption_delta(cur, user_id, log_date, mtype, delta)
 
     prov = _parse_json_dict(existing.get("provenance_json"))
     for tracked_field in ["title", "status", "progress", "score", "notes", "thumbnail", "description"]:
@@ -390,20 +446,40 @@ def _upsert_item_cursor(cur, user_id: str, item: dict, source: str = "manual"):
         item.get("mu_enriched_at") if item.get("mu_enriched_at") is not None else (existing.get("mu_enriched_at") or "")
     )
 
+    manual_hiatus_val = (
+        _safe_manual_hiatus(item.get("manual_hiatus"), 0)
+        if "manual_hiatus" in item and item.get("manual_hiatus") is not None
+        else _safe_manual_hiatus(existing.get("manual_hiatus"), 0)
+    )
+    latest_released_val = max(
+        0,
+        _safe_int(
+            item.get("latest_released") if item.get("latest_released") is not None else existing.get("latest_released"),
+            0,
+        ),
+    )
+    release_checked_at_val = str(
+        item.get("release_checked_at")
+        if item.get("release_checked_at") is not None
+        else (existing.get("release_checked_at") or "")
+    )
+
     cur.execute(
         """
         INSERT OR REPLACE INTO media (
             user_id, id, type, anilistId, malId, simklId, traktId, tmdbId, imdbId, mangabaka_id, mangaupdates_id,
             title, altTitles, thumbnail, status, progress, total, progress_unit, score, notes,
             genres, custom_tags, links, description, is_shared,
-            release_status, next_airing_ep, next_airing_at, airing_day, release_season, season_year, sequel_alert,
+            release_status, manual_hiatus, latest_released, release_checked_at,
+            next_airing_ep, next_airing_at, airing_day, release_season, season_year, sequel_alert,
             rewatch_count, started_at, completed_at, last_consumed_at, drop_reason, adaptation_note, source_credit,
             sync_locked, local_only, is_archived, is_trashed, provenance_json, mu_enriched_at, updated_at
         ) VALUES (
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?
         )
@@ -435,6 +511,9 @@ def _upsert_item_cursor(cur, user_id: str, item: dict, source: str = "manual"):
             str(item.get("description") if item.get("description") is not None else existing.get("description", ""))[:5000],
             is_shared_val,
             item.get("release_status") or existing.get("release_status") or "",
+            manual_hiatus_val,
+            latest_released_val,
+            release_checked_at_val,
             next_ep,
             next_at,
             airing_day,
@@ -479,7 +558,10 @@ def atomic_bulk_update(user_id: str, item_ids: list, updates_dict: dict):
                     tag_str = str(updates_dict["add_tag"]).strip()
                     if tag_str and tag_str not in merged["custom_tags"]:
                         merged["custom_tags"].append(tag_str)
-                for k in ["status", "type", "is_shared", "is_archived", "is_trashed", "sync_locked", "local_only", "progress_unit"]:
+                for k in [
+                    "status", "type", "is_shared", "is_archived", "is_trashed",
+                    "sync_locked", "local_only", "progress_unit", "manual_hiatus",
+                ]:
                     if k in updates_dict:
                         merged[k] = updates_dict[k]
                 _upsert_item_cursor(cur, user_id, merged, source="manual")
@@ -637,11 +719,9 @@ def apply_import_batch(user_id: str, incoming_items: list, conflict_mode: str = 
 
             merged = dict(pending_by_id.get(str(match["id"]), match))
 
-            # 1. Always merge & append reading links across sites without disturbing existing links
             if inc.get("links"):
                 merged["links"] = _merge_links(merged.get("links", ""), inc.get("links", ""))
 
-            # 2. Keep the higher chapter/episode count so existing progress is never rolled back
             loc_prog = _safe_int(merged.get("progress"), 0)
             inc_prog = _safe_int(inc.get("progress"), 0)
             if conflict_mode == "overwrite" and inc_prog > 0:
@@ -649,10 +729,11 @@ def apply_import_batch(user_id: str, incoming_items: list, conflict_mode: str = 
             else:
                 merged["progress"] = max(loc_prog, inc_prog)
 
-            # 3. Keep the higher total chapter/episode count
             merged["total"] = max(_safe_int(merged.get("total"), 0), _safe_int(inc.get("total"), 0))
+            merged["latest_released"] = max(
+                _safe_int(merged.get("latest_released"), 0), _safe_int(inc.get("latest_released"), 0)
+            )
 
-            # 4. Merge alternate titles, genres & custom_tags as unions
             merged["altTitles"] = _merge_alt_titles(
                 merged.get("title", ""),
                 merged.get("altTitles", ""),
@@ -664,7 +745,6 @@ def apply_import_batch(user_id: str, incoming_items: list, conflict_mode: str = 
                 set((merged.get("custom_tags") or []) + _parse_json_list(inc.get("custom_tags")))
             )
 
-            # 5. Fill only missing metadata fields in preserve_local mode (never wipe existing covers/info)
             fill_only_if_empty = [
                 "anilistId", "malId", "simklId", "traktId", "tmdbId", "imdbId",
                 "mangabakaId", "mangaupdatesId", "mu_enriched_at",
@@ -678,7 +758,6 @@ def apply_import_batch(user_id: str, incoming_items: list, conflict_mode: str = 
                 if conflict_mode == "overwrite" or merged.get(k) in (None, "", 0, []):
                     merged[k] = inc_val
 
-            # 6. Preserve local status, score, and notes unless explicitly overwriting
             if conflict_mode == "overwrite" and not merged.get("sync_locked"):
                 if inc.get("status"):
                     merged["status"] = inc["status"]
@@ -686,6 +765,8 @@ def apply_import_batch(user_id: str, incoming_items: list, conflict_mode: str = 
                     merged["score"] = _safe_int(inc.get("score"), 0)
                 if inc.get("notes"):
                     merged["notes"] = inc["notes"]
+                if inc.get("manual_hiatus") is not None:
+                    merged["manual_hiatus"] = _safe_manual_hiatus(inc.get("manual_hiatus"), 0)
             else:
                 if not merged.get("status") and inc.get("status"):
                     merged["status"] = inc["status"]
@@ -693,6 +774,8 @@ def apply_import_batch(user_id: str, incoming_items: list, conflict_mode: str = 
                     merged["score"] = _safe_int(inc.get("score"), 0)
                 if not merged.get("notes") and inc.get("notes"):
                     merged["notes"] = inc["notes"]
+                if _safe_manual_hiatus(merged.get("manual_hiatus"), 0) == 0 and inc.get("manual_hiatus") not in (None, 0):
+                    merged["manual_hiatus"] = _safe_manual_hiatus(inc.get("manual_hiatus"), 0)
 
             merged["id"] = match["id"]
             pending_by_id[str(merged["id"])] = merged
@@ -745,7 +828,6 @@ def run_library_consistency_check(user_id: str, auto_repair: bool = True):
                 item["progress"] = tot
             fixed_progress += 1
 
-    # Prioritize active cards with personal ratings, higher progress, notes, or API IDs as the survivor
     items.sort(
         key=lambda x: (
             0 if x.get("is_trashed") else 1,
@@ -814,13 +896,19 @@ def run_library_consistency_check(user_id: str, auto_repair: bool = True):
                 "anilistId", "malId", "mangabakaId", "mangaupdatesId", "mu_enriched_at",
                 "simklId", "traktId", "tmdbId", "imdbId",
                 "thumbnail", "description", "release_status", "airing_day",
-                "release_season", "sequel_alert", "notes", "adaptation_note", "source_credit", "drop_reason"
+                "release_season", "sequel_alert", "notes", "adaptation_note",
+                "source_credit", "drop_reason", "release_checked_at",
             ]:
                 if not match.get(k) and item.get(k):
                     match[k] = item[k]
             match["links"] = _merge_links(match.get("links", ""), item.get("links", ""))
             match["progress"] = max(_safe_int(match.get("progress"), 0), _safe_int(item.get("progress"), 0))
             match["total"] = max(_safe_int(match.get("total"), 0), _safe_int(item.get("total"), 0))
+            match["latest_released"] = max(
+                _safe_int(match.get("latest_released"), 0), _safe_int(item.get("latest_released"), 0)
+            )
+            if _safe_manual_hiatus(match.get("manual_hiatus"), 0) == 0:
+                match["manual_hiatus"] = _safe_manual_hiatus(item.get("manual_hiatus"), 0)
             match["score"] = max(_safe_int(match.get("score"), 0), _safe_int(item.get("score"), 0))
             match["rewatch_count"] = max(_safe_int(match.get("rewatch_count"), 0), _safe_int(item.get("rewatch_count"), 0))
             match["next_airing_ep"] = item.get("next_airing_ep") or match.get("next_airing_ep") or 0
@@ -866,6 +954,358 @@ def run_library_consistency_check(user_id: str, auto_repair: bool = True):
         "fixed_progress": fixed_progress,
         "missing_covers": missing_covers,
         "snapshot_id": snap_id,
+    }
+
+
+# ==============================================================================
+# v7.0: NON-DESTRUCTIVE LINK APPEND, DOMAIN MIGRATOR, LINK CACHE & ACTIVITY LOG
+# ==============================================================================
+
+def append_links_to_items(user_id: str, updates: list, snapshot_label: str = "Auto-Link Finder") -> dict:
+    """
+    Non-destructively merges new links onto one or more items via `_merge_links()`,
+    creating an Undo snapshot first.
+    `updates`: list of {"item_id": str, "links": str}
+    """
+    if not user_id or not updates:
+        return {"updated": 0, "snapshot_id": None}
+
+    item_ids = [str(u.get("item_id")) for u in updates if u.get("item_id") and u.get("links")]
+    if not item_ids:
+        return {"updated": 0, "snapshot_id": None}
+
+    snap_id = create_undo_snapshot(user_id, label=snapshot_label, item_ids=item_ids)
+    updated_count = 0
+    with DB_LOCK:
+        with get_db_connection() as conn:
+            cur = conn.cursor()
+            for u in updates:
+                iid = str(u.get("item_id") or "")
+                new_links = str(u.get("links") or "").strip()
+                if not iid or not new_links:
+                    continue
+                cur.execute("SELECT links FROM media WHERE user_id = ? AND id = ?", (user_id, iid))
+                row = cur.fetchone()
+                if not row:
+                    continue
+                existing_links = row["links"] or ""
+                merged = _merge_links(existing_links, new_links)
+                if merged != existing_links.strip():
+                    cur.execute(
+                        "UPDATE media SET links = ?, updated_at = ? WHERE user_id = ? AND id = ?",
+                        (merged[:2000], datetime.now(timezone.utc).isoformat(), user_id, iid),
+                    )
+                    updated_count += 1
+            conn.commit()
+
+    if updated_count > 0:
+        log_activity_change(
+            user_id,
+            "AUTO_LINKS_ADDED",
+            "",
+            f"{updated_count} item(s)",
+            f"Snapshot: {snap_id}",
+        )
+    return {"updated": updated_count, "snapshot_id": snap_id}
+
+
+def _normalize_domain_input(domain_str: str) -> str:
+    raw = str(domain_str or "").strip().lower()
+    if not raw:
+        return ""
+    if "://" in raw:
+        try:
+            raw = urllib.parse.urlparse(raw).hostname or raw
+        except Exception:
+            pass
+    raw = raw.split("/", 1)[0].split(":", 1)[0].strip()
+    if raw.startswith("www."):
+        raw = raw[4:]
+    return raw
+
+
+def _replace_domain_in_links(raw_links: str, old_domain: str, new_domain: str) -> tuple:
+    """Rewrites matching hostnames in a multi-line links block without altering paths or labels."""
+    if not raw_links or not old_domain or not new_domain:
+        return raw_links or "", 0
+
+    changed_urls = 0
+    out_lines = []
+
+    def _swap_url(match_obj):
+        nonlocal changed_urls
+        url = match_obj.group(0)
+        try:
+            parsed = urllib.parse.urlparse(url)
+            host = (parsed.hostname or "").lower()
+            bare = host[4:] if host.startswith("www.") else host
+            if bare == old_domain:
+                prefix = "www." if host.startswith("www.") and not new_domain.startswith("www.") else ""
+                port_part = f":{parsed.port}" if parsed.port else ""
+                new_netloc = f"{prefix}{new_domain}{port_part}"
+                changed_urls += 1
+                return urllib.parse.urlunparse((
+                    parsed.scheme,
+                    new_netloc,
+                    parsed.path,
+                    parsed.params,
+                    parsed.query,
+                    parsed.fragment,
+                ))
+        except Exception:
+            pass
+        return url
+
+    for line in str(raw_links).splitlines():
+        out_lines.append(_URL_EXTRACT_RE.sub(_swap_url, line))
+
+    return "\n".join(out_lines), changed_urls
+
+
+def preview_domain_migration(user_id: str, old_domain: str, new_domain: str) -> dict:
+    old_d = _normalize_domain_input(old_domain)
+    new_d = _normalize_domain_input(new_domain)
+    if not old_d or not new_d:
+        return {"old_domain": old_d, "new_domain": new_d, "affected_items": 0, "replaced_urls": 0, "samples": []}
+
+    items = get_all_items(user_id, include_archived=True, include_trashed=False)
+    affected = []
+    total_urls = 0
+    for it in items:
+        raw_links = it.get("links") or ""
+        if not raw_links:
+            continue
+        new_links, cnt = _replace_domain_in_links(raw_links, old_d, new_d)
+        if cnt > 0:
+            total_urls += cnt
+            affected.append({
+                "id": it["id"],
+                "title": it.get("title", ""),
+                "replaced_urls": cnt,
+                "preview_links": new_links.splitlines()[:3],
+            })
+
+    return {
+        "old_domain": old_d,
+        "new_domain": new_d,
+        "affected_items": len(affected),
+        "replaced_urls": total_urls,
+        "samples": affected[:15],
+    }
+
+
+def apply_domain_migration(user_id: str, old_domain: str, new_domain: str) -> dict:
+    old_d = _normalize_domain_input(old_domain)
+    new_d = _normalize_domain_input(new_domain)
+    if not old_d or not new_d or old_d == new_d:
+        return {"old_domain": old_d, "new_domain": new_d, "updated_items": 0, "replaced_urls": 0, "snapshot_id": None}
+
+    items = get_all_items(user_id, include_archived=True, include_trashed=False)
+    to_update = []
+    total_urls = 0
+    for it in items:
+        raw_links = it.get("links") or ""
+        if not raw_links:
+            continue
+        new_links, cnt = _replace_domain_in_links(raw_links, old_d, new_d)
+        if cnt > 0:
+            to_update.append((str(it["id"]), _merge_links("", new_links)))
+            total_urls += cnt
+
+    if not to_update:
+        return {"old_domain": old_d, "new_domain": new_d, "updated_items": 0, "replaced_urls": 0, "snapshot_id": None}
+
+    snap_id = create_undo_snapshot(
+        user_id,
+        label=f"Domain Swap: {old_d} -> {new_d}",
+        item_ids=[iid for iid, _ in to_update],
+    )
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with DB_LOCK:
+        with get_db_connection() as conn:
+            cur = conn.cursor()
+            for iid, new_links in to_update:
+                cur.execute(
+                    "UPDATE media SET links = ?, updated_at = ? WHERE user_id = ? AND id = ?",
+                    (new_links[:2000], now_iso, user_id, iid),
+                )
+            conn.commit()
+
+    log_activity_change(
+        user_id,
+        "DOMAIN_MIGRATION",
+        "",
+        f"{old_d} -> {new_d}",
+        f"Updated {len(to_update)} items ({total_urls} URLs) | Snapshot: {snap_id}",
+    )
+    return {
+        "old_domain": old_d,
+        "new_domain": new_d,
+        "updated_items": len(to_update),
+        "replaced_urls": total_urls,
+        "snapshot_id": snap_id,
+    }
+
+
+def get_link_discovery_cache(user_id: str, item_id: str, ttl_hours: int = 24) -> dict:
+    """Returns fresh cached site probe outcomes for an item keyed by site_id."""
+    if not user_id or not item_id:
+        return {}
+    cutoff_iso = (datetime.now(timezone.utc) - timedelta(hours=ttl_hours)).isoformat()
+    with DB_LOCK:
+        with get_db_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT site_id, status, found_url, checked_at
+                FROM link_discovery_cache
+                WHERE user_id = ? AND item_id = ? AND checked_at >= ?
+                """,
+                (user_id, str(item_id), cutoff_iso),
+            )
+            rows = cur.fetchall()
+    return {r["site_id"]: dict(r) for r in rows}
+
+
+def set_link_discovery_cache(user_id: str, item_id: str, entries: list) -> None:
+    if not user_id or not item_id or not entries:
+        return
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with DB_LOCK:
+        with get_db_connection() as conn:
+            cur = conn.cursor()
+            for e in entries:
+                site_id = str(e.get("site_id") or "").strip()
+                status = str(e.get("status") or "").strip()
+                if not site_id or not status:
+                    continue
+                cur.execute(
+                    """
+                    INSERT OR REPLACE INTO link_discovery_cache
+                        (user_id, item_id, site_id, status, found_url, checked_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (user_id, str(item_id), site_id, status, str(e.get("found_url") or "")[:600], now_iso),
+                )
+            conn.commit()
+
+
+def get_consumption_activity(user_id: str, days: int = 365) -> dict:
+    """
+    Aggregates `consumption_log` into a GitHub-style daily activity heatmap,
+    current/longest daily streaks, and 12-week chapter/episode trends.
+    """
+    days = max(30, min(int(days or 365), 730))
+    today = datetime.now().date()
+    start_date = today - timedelta(days=days - 1)
+    start_iso = start_date.strftime("%Y-%m-%d")
+
+    with DB_LOCK:
+        with get_db_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT log_date, media_type, units_added
+                FROM consumption_log
+                WHERE user_id = ? AND log_date >= ?
+                ORDER BY log_date ASC
+                """,
+                (user_id, start_iso),
+            )
+            rows = cur.fetchall()
+
+    daily_totals = {}
+    daily_breakdown = {}
+    total_units = 0
+    chapters_total = 0
+    episodes_total = 0
+
+    for r in rows:
+        d_str = str(r["log_date"])[:10]
+        mtype = str(r["media_type"] or "anime").lower()
+        units = max(0, _safe_int(r["units_added"], 0))
+        if units <= 0:
+            continue
+        daily_totals[d_str] = daily_totals.get(d_str, 0) + units
+        b = daily_breakdown.setdefault(d_str, {"chapters": 0, "episodes": 0})
+        if mtype in ("manga", "novel"):
+            b["chapters"] += units
+            chapters_total += units
+        else:
+            b["episodes"] += units
+            episodes_total += units
+        total_units += units
+
+    # Compute current & longest daily streaks across all logged days
+    active_dates = sorted(daily_totals.keys())
+    longest_streak = 0
+    run_streak = 0
+    prev_date = None
+    for d_str in active_dates:
+        try:
+            cur_d = datetime.strptime(d_str, "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if prev_date is not None and (cur_d - prev_date).days == 1:
+            run_streak += 1
+        else:
+            run_streak = 1
+        if run_streak > longest_streak:
+            longest_streak = run_streak
+        prev_date = cur_d
+
+    current_streak = 0
+    check_d = today
+    if check_d.strftime("%Y-%m-%d") not in daily_totals:
+        check_d = today - timedelta(days=1)
+    while check_d.strftime("%Y-%m-%d") in daily_totals:
+        current_streak += 1
+        check_d -= timedelta(days=1)
+
+    # 12-week trend (Monday-aligned buckets)
+    weekly_trend = []
+    for w_idx in range(11, -1, -1):
+        w_end = today - timedelta(days=w_idx * 7)
+        w_start = w_end - timedelta(days=6)
+        w_ch = 0
+        w_ep = 0
+        cursor_d = w_start
+        while cursor_d <= w_end:
+            ds = cursor_d.strftime("%Y-%m-%d")
+            bd = daily_breakdown.get(ds)
+            if bd:
+                w_ch += bd["chapters"]
+                w_ep += bd["episodes"]
+            cursor_d += timedelta(days=1)
+        weekly_trend.append({
+            "label": w_start.strftime("%b %d"),
+            "start": w_start.strftime("%Y-%m-%d"),
+            "end": w_end.strftime("%Y-%m-%d"),
+            "chapters": w_ch,
+            "episodes": w_ep,
+            "total": w_ch + w_ep,
+        })
+
+    return {
+        "days": days,
+        "start_date": start_iso,
+        "end_date": today.strftime("%Y-%m-%d"),
+        "daily": [
+            {
+                "date": d,
+                "total": daily_totals[d],
+                "chapters": daily_breakdown[d]["chapters"],
+                "episodes": daily_breakdown[d]["episodes"],
+            }
+            for d in active_dates
+        ],
+        "active_days": len(active_dates),
+        "total_units": total_units,
+        "chapters_total": chapters_total,
+        "episodes_total": episodes_total,
+        "current_streak": current_streak,
+        "longest_streak": longest_streak,
+        "weekly_trend": weekly_trend,
     }
 
 

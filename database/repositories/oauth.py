@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.4 — OAuth State, User Settings & Server OAuth Config Repo
+# MediaVault Pro v7.0 — OAuth State, User Settings & Server OAuth Config Repo
 # ==============================================================================
 
 import os
@@ -10,7 +10,8 @@ from datetime import datetime, timedelta, timezone
 from database.connection import DB_LOCK, get_db_connection
 from security.encryption import is_sensitive_key, encrypt_secret, decrypt_secret
 
-DEFAULT_MAL_CLIENT_ID = "REDACTED_MAL_CLIENT_ID"
+# Keep empty in source control; set MAL_CLIENT_ID in `.env` or Admin OAuth Setup UI.
+DEFAULT_MAL_CLIENT_ID = ""
 
 DEFAULT_SERVER_OAUTH = {
     "mal_client_id": os.getenv("MAL_CLIENT_ID", DEFAULT_MAL_CLIENT_ID),
@@ -117,9 +118,11 @@ def get_server_oauth_config(include_secrets: bool = True):
     for k, v in raw_rows:
         res[k] = decrypt_secret(v) if is_sensitive_key(k) else (v or "")
 
-    for k, v in DEFAULT_SERVER_OAUTH.items():
-        if not res.get(k) and v:
-            res[k] = v
+    for k, default_v in DEFAULT_SERVER_OAUTH.items():
+        env_v = os.getenv(k.upper(), "").strip()
+        fallback = env_v or default_v
+        if not res.get(k) and fallback:
+            res[k] = fallback
 
     if not include_secrets:
         return {

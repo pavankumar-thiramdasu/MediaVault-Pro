@@ -1,9 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.2 — Unified Database Package Exports (database/__init__.py)
-# ==============================================================================
-# [STUDY NOTE]:
-# - Re-exports all connection, migration, security, and repository functions so
-#   services, routers, and automated tests can import cleanly from `database`.
+# MediaVault Pro v7.0 — Unified Database Package Exports (database/__init__.py)
 # ==============================================================================
 
 from database.connection import (
@@ -72,6 +68,8 @@ from database.repositories.notifications import (
 )
 from database.repositories.media import (
     _normalize_title,
+    _clean_match_title,
+    _merge_links,
     _parse_json_list,
     _parse_json_dict,
     _default_progress_unit,
@@ -87,6 +85,12 @@ from database.repositories.media import (
     apply_import_batch,
     deduplicate_user_vault,
     run_library_consistency_check,
+    append_links_to_items,
+    preview_domain_migration,
+    apply_domain_migration,
+    get_link_discovery_cache,
+    set_link_discovery_cache,
+    get_consumption_activity,
     upsert_catalog_items,
     search_local_catalog,
     get_catalog_stats,
@@ -153,6 +157,8 @@ __all__ = [
     "mark_reminder_action",
     "get_user_reminder_states",
     "_normalize_title",
+    "_clean_match_title",
+    "_merge_links",
     "_parse_json_list",
     "_parse_json_dict",
     "_default_progress_unit",
@@ -168,6 +174,12 @@ __all__ = [
     "apply_import_batch",
     "deduplicate_user_vault",
     "run_library_consistency_check",
+    "append_links_to_items",
+    "preview_domain_migration",
+    "apply_domain_migration",
+    "get_link_discovery_cache",
+    "set_link_discovery_cache",
+    "get_consumption_activity",
     "upsert_catalog_items",
     "search_local_catalog",
     "get_catalog_stats",

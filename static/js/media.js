@@ -1,11 +1,36 @@
 // ============================================================================
-// MediaVault Pro v6.4 — Library Rendering, Filters, Website Source Filter & Cards
+// MediaVault Pro v7.0 — Library Rendering, Top-Right Status & Unread Badges,
+// Hiatus Filters, Website Filter, 3D Hover Cards & Declarative Events
 // (static/js/media.js)
-// Modals & Import/Export live in media-modals.js and media-data.js.
 // ============================================================================
 
 const progressBaselineMap = {};
 let currentSiteFilter = 'ALL';
+
+// --- HIGH-CONTRAST STATUS BADGE META ---
+function getCardStatusBadgeMeta(item) {
+    if (typeof isItemOnHiatus === 'function' && isItemOnHiatus(item)) {
+        return {
+            label: '⏸️ HIATUS',
+            cls: 'mv-status-hiatus',
+            tooltip: `On Hiatus (${item.status || 'Active'})`
+        };
+    }
+    const st = String((item && item.status) || '').trim();
+    const map = {
+        'Reading': { label: 'READING', cls: 'mv-status-reading' },
+        'Watching': { label: 'WATCHING', cls: 'mv-status-reading' },
+        'Caught Up': { label: 'CAUGHT UP', cls: 'mv-status-caughtup' },
+        'Completed': { label: 'COMPLETED', cls: 'mv-status-completed' },
+        'On Hold': { label: 'ON HOLD', cls: 'mv-status-onhold' },
+        'Dropped': { label: 'DROPPED', cls: 'mv-status-dropped' },
+        'Plan to Read': { label: 'PLAN TO READ', cls: 'mv-status-plan' },
+        'Plan to Watch': { label: 'PLAN TO WATCH', cls: 'mv-status-plan' },
+        'To Review': { label: 'INBOX', cls: 'mv-status-review' }
+    };
+    const hit = map[st] || { label: st.toUpperCase() || 'ACTIVE', cls: 'mv-status-onhold' };
+    return { ...hit, tooltip: st };
+}
 
 // --- WEBSITE / SOURCE HELPERS (REUSES site-registry.js) ---
 function getItemNonWikiSiteEntries(item) {
@@ -40,10 +65,9 @@ function renderSiteFilterDropdown() {
     if (!sel) return;
 
     const tabItems = mediaItems.filter((i) => i.type === currentType && !i.is_trashed && !i.is_archived);
-    const siteCounts = new Map(); // siteKey -> { key, name, count }
+    const siteCounts = new Map();
     let noLinkCount = 0;
 
-    // Seed with registered sites scoped to the active media tab
     const scopedRegistry = (typeof getRegistrySitesForMediaType === 'function')
         ? getRegistrySitesForMediaType(currentType)
         : [];
@@ -51,7 +75,6 @@ function renderSiteFilterDropdown() {
         siteCounts.set(s.id, { key: s.id, name: s.name, count: 0, registered: true });
     });
 
-    // Tally live counts across active items in the current tab
     tabItems.forEach((item) => {
         const entries = getItemNonWikiSiteEntries(item);
         if (entries.length === 0) {
@@ -111,7 +134,19 @@ function changeSiteFilter(val) {
     renderApp();
 }
 
-// --- CARD PROGRESS FORMATTER (OPTION B: Ch. / Ep. WHEN ONGOING, prog/total WHEN KNOWN) ---
+function toggleHideHiatusMode() {
+    hideHiatusMode = !hideHiatusMode;
+    const btn = document.getElementById('hide-hiatus-btn');
+    if (btn) {
+        btn.className = hideHiatusMode
+            ? 'px-2.5 py-2 bg-amber-600 !text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow'
+            : 'px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5';
+    }
+    renderApp();
+    showToast(hideHiatusMode ? '⏸️ Hiding Hiatus titles from view' : 'Showing Hiatus titles again', 'info');
+}
+
+// --- CARD PROGRESS FORMATTER ---
 function getProgressPrefix(item) {
     const u = String((item && item.progress_unit) || '').toLowerCase().trim();
     if (u === 'chapters') return 'Ch.';
@@ -148,6 +183,7 @@ function syncProgressUIForItem(item) {
     if (!item) return;
     const idStr = String(item.id);
     const pct = computeProgressPercent(item);
+    const unreadCnt = (typeof getItemUnreadCount === 'function') ? getItemUnreadCount(item) : 0;
 
     document.querySelectorAll('[data-progress-id]').forEach(el => {
         if (el.getAttribute('data-progress-id') === idStr) {
@@ -162,14 +198,37 @@ function syncProgressUIForItem(item) {
         }
     });
 
+    document.querySelectorAll('[data-unread-pill-id]').forEach(pill => {
+        if (pill.getAttribute('data-unread-pill-id') === idStr) {
+            if (unreadCnt > 0) {
+                pill.textContent = `+${unreadCnt} New`;
+                pill.classList.remove('hidden');
+            } else {
+                pill.classList.add('hidden');
+            }
+        }
+    });
+
     if (activeDetailItem && String(activeDetailItem.id) === idStr) {
         const dp = document.getElementById('detail-progress');
         if (dp) dp.innerText = item.progress || 0;
+        const dub = document.getElementById('detail-unread-badge');
+        if (dub) {
+            if (unreadCnt > 0) {
+                dub.innerText = `+${unreadCnt} New`;
+                dub.classList.remove('hidden');
+            } else {
+                dub.classList.add('hidden');
+            }
+        }
         if (typeof renderDetailLinks === 'function') renderDetailLinks(item);
     }
 
     if (typeof refreshCardSiteLinksForItem === 'function') {
         refreshCardSiteLinksForItem(item);
+    }
+    if (typeof refreshUnreadFromVault === 'function') {
+        refreshUnreadFromVault();
     }
 }
 
@@ -218,6 +277,7 @@ function spinTheWheel() {
         i.type === currentType &&
         !i.is_archived &&
         !i.is_trashed &&
+        !(hideHiatusMode && isItemOnHiatus(i)) &&
         ['Plan to Watch', 'Plan to Read', 'Watching', 'Reading', 'To Review'].includes(i.status)
     );
     if (eligible.length === 0) {
@@ -425,6 +485,7 @@ function isItemUpNextOrBehind(item) {
     const tot = int(item.total || 0);
     const nextEp = int(item.next_airing_ep || 0);
     if (!['Watching', 'Reading', 'Caught Up'].includes(item.status)) return false;
+    if (getItemUnreadCount(item) > 0) return true;
     if (nextEp > 1 && prog < (nextEp - 1)) return true;
     if (tot > 0 && prog > 0 && prog < tot && item.status !== 'Caught Up') return true;
     return false;
@@ -442,18 +503,44 @@ function isItemSuperhero(item) {
 function renderTagFilterPills() {
     const container = document.getElementById('tag-filters-container');
     if (!container) return;
-    const baseTags = ['ALL', '▶️ Up Next', '🔥 Airing', '⏳ Almost Done', '🔒 Sync-Locked', '🦸 Superhero', '🍿 Binge', '⭐ Favorite'];
+    const activeTabItems = mediaItems.filter(i => i.type === currentType && !i.is_trashed && !i.is_archived);
+    const unreadTabCount = activeTabItems.filter(i => getItemUnreadCount(i) > 0).length;
+    const hiatusTabCount = activeTabItems.filter(i => isItemOnHiatus(i)).length;
+
+    const baseTags = [
+        { key: 'ALL', label: 'ALL' },
+        { key: '🆕 Unread / New Chapters', label: `🆕 Unread / New Chapters${unreadTabCount > 0 ? ` (${unreadTabCount})` : ''}` },
+        { key: '⏸️ Hiatus', label: `⏸️ Hiatus${hiatusTabCount > 0 ? ` (${hiatusTabCount})` : ''}` },
+        { key: '▶️ Up Next', label: '▶️ Up Next' },
+        { key: '🔥 Airing', label: '🔥 Airing' },
+        { key: '⏳ Almost Done', label: '⏳ Almost Done' },
+        { key: '🔒 Sync-Locked', label: '🔒 Sync-Locked' },
+        { key: '🦸 Superhero', label: '🦸 Superhero' },
+        { key: '🍿 Binge', label: '🍿 Binge' },
+        { key: '⭐ Favorite', label: '⭐ Favorite' }
+    ];
+
     const extraTags = new Set();
     mediaItems.filter(i => i.type === currentType && !i.is_trashed).forEach(i => {
         (i.custom_tags || []).forEach(t => {
             if (t && !['Binge', 'Favorite', 'Superhero'].includes(t)) extraTags.add(`🏷️ ${t}`);
         });
     });
-    const allPills = [...baseTags, ...Array.from(extraTags)];
-    container.innerHTML = allPills.map(tag => {
-        const isActive = currentTagFilter === tag;
-        const cls = isActive ? 'bg-purple-600 !text-white font-bold' : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white';
-        return `<button type="button" data-tag-filter="${escapeHtml(tag)}" onclick="setTagFilter('${escapeJsString(tag)}')" class="px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap ${cls}">${escapeHtml(tag)}</button>`;
+
+    const allPills = [
+        ...baseTags,
+        ...Array.from(extraTags).map(t => ({ key: t, label: t }))
+    ];
+
+    container.innerHTML = allPills.map(pill => {
+        const isActive = currentTagFilter === pill.key;
+        let cls = 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white';
+        if (isActive) {
+            if (pill.key === '⏸️ Hiatus') cls = 'bg-amber-500 !text-slate-950 font-bold shadow';
+            else if (pill.key === '🆕 Unread / New Chapters') cls = 'bg-cyan-500 !text-slate-950 font-bold shadow';
+            else cls = 'bg-purple-600 !text-white font-bold shadow';
+        }
+        return `<button type="button" data-tag-filter="${escapeHtml(pill.key)}" onclick="setTagFilter('${escapeJsString(pill.key)}')" class="px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap transition-all ${cls}">${escapeHtml(pill.label)}</button>`;
     }).join('');
 }
 
@@ -576,7 +663,7 @@ function updateCounts() {
     renderTagFilterPills();
 }
 
-// --- SEASONAL SORT WEIGHT HELPER (WINTER -> SPRING -> SUMMER -> FALL) ---
+// --- SEASONAL SORT WEIGHT HELPER ---
 function getSeasonSortScore(item) {
     const yr = int(item.season_year || 0);
     if (!yr) return 0;
@@ -606,6 +693,10 @@ function getFilteredAndSortedItems() {
             if (currentStatusFilter !== 'ALL' && i.status !== currentStatusFilter) return false;
         }
 
+        if (hideHiatusMode && currentTagFilter !== '⏸️ Hiatus' && isItemOnHiatus(i)) {
+            return false;
+        }
+
         if (currentSiteFilter && currentSiteFilter !== 'ALL') {
             const siteEntries = getItemNonWikiSiteEntries(i);
             if (currentSiteFilter === '__NO_SITE__') {
@@ -620,7 +711,9 @@ function getFilteredAndSortedItems() {
             const tags = i.custom_tags || [];
             const prog = int(i.progress || 0);
             const tot = int(i.total || 0);
-            if (currentTagFilter === '▶️ Up Next' && !isItemUpNextOrBehind(i)) return false;
+            if (currentTagFilter === '🆕 Unread / New Chapters' && getItemUnreadCount(i) <= 0) return false;
+            else if (currentTagFilter === '⏸️ Hiatus' && !isItemOnHiatus(i)) return false;
+            else if (currentTagFilter === '▶️ Up Next' && !isItemUpNextOrBehind(i)) return false;
             else if (currentTagFilter === '🔥 Airing' && i.release_status !== 'RELEASING') return false;
             else if (currentTagFilter === '⏳ Almost Done' && !(tot > 0 && prog >= tot - 2 && prog < tot)) return false;
             else if (currentTagFilter === '🔒 Sync-Locked' && !(i.sync_locked || i.local_only)) return false;
@@ -654,7 +747,18 @@ function getFilteredAndSortedItems() {
         return true;
     });
 
-    if (currentSortBy === 'season_desc') {
+    if (currentSortBy === 'unread_desc') {
+        filtered.sort((a, b) =>
+            (getItemUnreadCount(b) - getItemUnreadCount(a)) ||
+            ((b.status === 'Caught Up' ? 1 : 0) - (a.status === 'Caught Up' ? 1 : 0)) ||
+            (a.title || '').localeCompare(b.title || '')
+        );
+    } else if (currentSortBy === 'hiatus_first') {
+        filtered.sort((a, b) =>
+            ((isItemOnHiatus(b) ? 1 : 0) - (isItemOnHiatus(a) ? 1 : 0)) ||
+            (a.title || '').localeCompare(b.title || '')
+        );
+    } else if (currentSortBy === 'season_desc') {
         filtered.sort((a, b) => getSeasonSortScore(b) - getSeasonSortScore(a) || (a.title || '').localeCompare(b.title || ''));
     } else if (currentSortBy === 'season_asc') {
         filtered.sort((a, b) => (getSeasonSortScore(a) || 999999) - (getSeasonSortScore(b) || 999999) || (a.title || '').localeCompare(b.title || ''));
@@ -713,6 +817,11 @@ function renderApp() {
         renderGroupBlock(container, '💤 Snoozed / Archived Titles', items);
     } else if (currentGroupBy === 'none') {
         renderGroupBlock(container, 'All', items);
+    } else if (currentGroupBy === 'hiatus') {
+        const onHiatus = items.filter((i) => isItemOnHiatus(i));
+        const activeList = items.filter((i) => !isItemOnHiatus(i));
+        if (onHiatus.length > 0) renderGroupBlock(container, '⏸️ On Hiatus', onHiatus);
+        if (activeList.length > 0) renderGroupBlock(container, '▶️ Active / Publishing', activeList);
     } else if (currentGroupBy === 'status') {
         getStatusesForType(currentType).forEach(st => {
             const grp = items.filter(i => i.status === st);
@@ -806,7 +915,10 @@ function createGridCard(item) {
     const progressDisplay = formatCardProgressText(item, false);
     const cardSiteLinksHtml = (typeof renderCardSiteLinks === 'function') ? renderCardSiteLinks(item) : '';
 
-    card.className = `group bg-slate-900 border ${isBulkChecked ? 'border-amber-400 ring-2 ring-amber-400/40' : 'border-slate-800 hover:border-indigo-500'} rounded-xl sm:rounded-2xl overflow-hidden shadow flex flex-col cursor-pointer transition-all relative`;
+    const badgeMeta = getCardStatusBadgeMeta(item);
+    const unreadCnt = getItemUnreadCount(item);
+
+    card.className = `mv-card-3d group bg-slate-900 border ${isBulkChecked ? 'border-amber-400 ring-2 ring-amber-400/40' : 'border-slate-800 hover:border-indigo-500'} rounded-xl sm:rounded-2xl overflow-hidden shadow flex flex-col cursor-pointer relative`;
     card.onclick = (e) => {
         if (isBulkSelectMode) {
             toggleBulkItemSelection(item.id);
@@ -818,17 +930,21 @@ function createGridCard(item) {
     };
 
     card.innerHTML = `
-        <div class="relative aspect-[2/3] w-full bg-slate-950 overflow-hidden">
-            <img src="${safeThumb}" loading="lazy" class="w-full h-full object-cover group-hover:scale-105 transition-transform">
-            <span class="absolute top-1.5 right-1.5 px-1.5 py-0.5 text-[9px] font-bold uppercase rounded bg-slate-950/85 text-slate-200 border border-slate-800">${escapeHtml(item.status)}</span>
-            ${seasonLbl ? `<span class="absolute bottom-2 left-1.5 px-1.5 py-0.5 text-[9px] font-semibold rounded bg-slate-950/85 text-indigo-300 border border-slate-800">${escapeHtml(seasonLbl)}</span>` : ''}
-            ${(!isGuestMode && score > 0) ? `<span class="absolute bottom-2 right-1.5 px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-500/90 !text-slate-950 shadow">★ ${score}</span>` : ''}
+        <div class="mv-card-cover-sheen">
+            <img src="${safeThumb}" loading="lazy" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300">
+            <!-- Top-Right High-Contrast Status Highlight & +N New Unread Stack -->
+            <div class="mv-cover-top-right">
+                <span title="${escapeHtml(badgeMeta.tooltip)}" class="mv-status-pill ${badgeMeta.cls}">${escapeHtml(badgeMeta.label)}</span>
+                <span data-unread-pill-id="${safeIdAttr}" class="mv-unread-pill ${unreadCnt > 0 ? '' : 'hidden'}">+${unreadCnt} New</span>
+            </div>
+            ${seasonLbl ? `<span class="mv-cover-bottom-left px-1.5 py-0.5 text-[9px] font-semibold rounded bg-slate-950/85 text-indigo-300 border border-slate-800">${escapeHtml(seasonLbl)}</span>` : ''}
+            ${(!isGuestMode && score > 0) ? `<span class="mv-cover-bottom-right px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-500/90 !text-slate-950 shadow">★ ${score}</span>` : ''}
             ${isBulkSelectMode ? `
-                <div class="absolute top-1.5 left-1.5 w-5 h-5 rounded bg-slate-950/90 border ${isBulkChecked ? 'border-amber-400 bg-amber-500 !text-slate-950' : 'border-slate-600'} flex items-center justify-center text-xs font-bold">
+                <div class="mv-cover-top-left mv-cover-bulk-check rounded bg-slate-950/90 border ${isBulkChecked ? 'border-amber-400 bg-amber-500 !text-slate-950' : 'border-slate-600'} text-xs font-bold">
                     ${isBulkChecked ? '✓' : ''}
                 </div>
             ` : (!readOnly ? `
-                <div class="no-click absolute top-1.5 left-1.5 flex items-center gap-1">
+                <div class="no-click mv-cover-top-left">
                     <button type="button" onclick="toggleItemShare('${safeIdJs}')" title="${isShared ? 'Shared' : 'Private'}"
                             class="p-1 rounded-md border ${isShared ? 'bg-purple-600/90 !text-white border-purple-400' : 'bg-slate-950/80 text-slate-400 border-slate-800 hover:text-white'}">
                         <i data-lucide="share-2" class="w-3 h-3"></i>
@@ -836,7 +952,7 @@ function createGridCard(item) {
                     ${isLocked ? `<span class="p-1 rounded-md bg-amber-500/90 !text-slate-950 text-[9px] font-bold" title="Sync-Locked / Local-Only">🔒</span>` : ''}
                 </div>
             ` : '')}
-            <div class="absolute bottom-0 left-0 right-0 h-1 bg-slate-950/90">
+            <div class="mv-cover-progress-track">
                 <div data-progress-bar-id="${safeIdAttr}" class="h-full bg-indigo-500 transition-all" style="width: ${pct}%"></div>
             </div>
         </div>
@@ -885,11 +1001,13 @@ function createListItem(item) {
     const score = int(item.score);
     const seasonLbl = formatSeasonBadge(item);
     const progressDisplay = formatCardProgressText(item, true);
+    const badgeMeta = getCardStatusBadgeMeta(item);
+    const unreadCnt = getItemUnreadCount(item);
     const cardSiteLinksHtml = (!item.is_trashed && typeof renderCardSiteLinks === 'function')
         ? renderCardSiteLinks(item)
         : '';
 
-    row.className = 'group bg-slate-900 border border-slate-800 hover:border-indigo-500 rounded-xl p-3 flex items-center justify-between gap-4 cursor-pointer';
+    row.className = 'mv-card-3d group bg-slate-900 border border-slate-800 hover:border-indigo-500 rounded-xl p-3 flex items-center justify-between gap-4 cursor-pointer';
     row.onclick = (e) => {
         if (isBulkSelectMode) {
             toggleBulkItemSelection(item.id);
@@ -905,6 +1023,7 @@ function createListItem(item) {
             <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 flex-wrap">
                     <h3 title="${escapeHtml(item.title)}" class="font-bold text-sm text-slate-200 truncate">${escapeHtml(item.title)}</h3>
+                    <span data-unread-pill-id="${safeIdAttr}" class="mv-unread-pill ${unreadCnt > 0 ? '' : 'hidden'}">+${unreadCnt} New</span>
                     ${seasonLbl ? `<span class="px-1.5 py-0.5 text-[10px] bg-slate-950 text-indigo-300 border border-slate-800 rounded">${escapeHtml(seasonLbl)}</span>` : ''}
                     ${(!isGuestMode && score > 0) ? `<span class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">★ ${score}</span>` : ''}
                 </div>
@@ -918,7 +1037,7 @@ function createListItem(item) {
                     <i data-lucide="share-2" class="w-3.5 h-3.5"></i>
                 </button>
             ` : ''}
-            <span class="text-xs px-2 py-1 rounded bg-slate-950 text-slate-300 border border-slate-800">${escapeHtml(item.status)}</span>
+            <span title="${escapeHtml(badgeMeta.tooltip)}" class="mv-status-pill ${badgeMeta.cls}">${escapeHtml(badgeMeta.label)}</span>
             ${readOnly ? `
                 <span class="text-xs font-bold text-indigo-400 px-2 whitespace-nowrap">${escapeHtml(progressDisplay)}</span>
             ` : `
@@ -940,7 +1059,7 @@ function createListItem(item) {
     return row;
 }
 
-// --- CLICK-TO-TYPE INLINE CHAPTER / EPISODE EDITOR (CARDS & DETAIL MODAL) ---
+// --- CLICK-TO-TYPE INLINE CHAPTER / EPISODE EDITOR ---
 function openInlineProgressEditor(triggerEl, id, isDetailModal = false) {
     if (!triggerEl || isReadOnlyVault()) return;
     if (triggerEl.dataset.editing === '1') return;
@@ -1303,6 +1422,14 @@ function bindDeclarativeIndexEvents() {
             return;
         }
 
+        const bulkHiatusBtn = e.target.closest('[data-bulk-hiatus]');
+        if (bulkHiatusBtn) {
+            const hv = parseInt(bulkHiatusBtn.getAttribute('data-bulk-hiatus'), 10);
+            const lbl = bulkHiatusBtn.getAttribute('data-bulk-label') || 'Updated Hiatus';
+            if (!Number.isNaN(hv)) executeBulkAction({ manual_hiatus: hv }, lbl);
+            return;
+        }
+
         const bulkFlagBtn = e.target.closest('[data-bulk-flag]');
         if (bulkFlagBtn) {
             const flag = bulkFlagBtn.getAttribute('data-bulk-flag');
@@ -1321,6 +1448,16 @@ function bindDeclarativeIndexEvents() {
                 break;
             case 'retry-offline-sync':
                 if (typeof attemptReconnectSync === 'function') attemptReconnectSync(true);
+                break;
+            case 'check-releases':
+                closeSidebarOnMobile();
+                if (typeof triggerReleaseCheck === 'function') triggerReleaseCheck(false);
+                break;
+            case 'toggle-hide-hiatus':
+                toggleHideHiatusMode();
+                break;
+            case 'bulk-auto-find-links':
+                if (typeof runBulkAutoLinkFinderFromSelection === 'function') runBulkAutoLinkFinderFromSelection();
                 break;
             case 'open-calendar':
                 closeSidebarOnMobile();

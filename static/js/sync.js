@@ -1,7 +1,18 @@
 // ============================================================================
-// MediaVault Pro v6.4 — 1-Click OAuth Popup, Dry-Run Preview & Provider Sync
-// (static/js/sync.js) — Supports AniList, MAL, Comick, MangaBaka, Simkl & Trakt
+// MediaVault Pro v7.0 — 1-Click OAuth Popup, Unified Sync All + Live Progress
+// Bar, Dry-Run Preview & Provider Sync (static/js/sync.js)
 // ============================================================================
+
+const ALL_SYNC_PROVIDERS = [
+    { id: 'anilist', name: 'AniList', check: () => isAniListConnected(), filter: (i) => ['anime', 'manga', 'novel'].includes(i.type) },
+    { id: 'mal', name: 'MyAnimeList', check: () => isMalConnected(), filter: (i) => ['anime', 'manga', 'novel'].includes(i.type) },
+    { id: 'comick', name: 'Comick.dev', check: () => isComickConnected(), filter: (i) => ['anime', 'manga', 'novel'].includes(i.type) },
+    { id: 'mangabaka', name: 'MangaBaka', check: () => isMangaBakaConnected(), filter: (i) => ['manga', 'novel'].includes(i.type) },
+    { id: 'simkl', name: 'Simkl', check: () => isSimklConnected(), filter: (i) => !['manga', 'novel'].includes(i.type) },
+    { id: 'trakt', name: 'Trakt.tv', check: () => isTraktConnected(), filter: (i) => !['manga', 'novel'].includes(i.type) },
+];
+
+let unifiedSyncRunning = false;
 
 function isAniListConnected() { return Boolean(userSettingsCache.anilist_connected); }
 function isMalConnected() { return Boolean(userSettingsCache.mal_connected); }
@@ -17,6 +28,248 @@ function isAutoSyncOnProgressEnabled() {
 function toggleAutoSyncOnProgress(checked) {
     localStorage.setItem('mediavault_auto_sync_progress', checked ? 'true' : 'false');
     showToast(checked ? 'Auto-Push on + / - Progress enabled!' : 'Auto-Push on Progress disabled', 'info');
+}
+
+function getConnectedProvidersList() {
+    return ALL_SYNC_PROVIDERS.filter((p) => p.check());
+}
+
+function updateConnectedSyncSummary() {
+    const summaryEl = document.getElementById('sync-connected-summary');
+    const pushBtn = document.getElementById('sync-all-push-btn');
+    const pullBtn = document.getElementById('sync-all-pull-btn');
+    const connected = getConnectedProvidersList();
+
+    if (summaryEl) {
+        if (connected.length === 0) {
+            summaryEl.innerText = 'Connect at least 1 tracker below to enable 1-Click Sync All.';
+        } else {
+            summaryEl.innerText = `Connected (${connected.length}): ${connected.map((p) => p.name).join(' • ')}`;
+        }
+    }
+    if (pushBtn) pushBtn.disabled = unifiedSyncRunning || connected.length === 0;
+    if (pullBtn) pullBtn.disabled = unifiedSyncRunning || connected.length === 0;
+}
+
+function renderSyncProgressUI(label, pct, checklist = [], isActive = true) {
+    const wrap = document.getElementById('sync-progress-wrapper');
+    const lblEl = document.getElementById('sync-progress-label');
+    const pctEl = document.getElementById('sync-progress-pct');
+    const barEl = document.getElementById('sync-progress-bar');
+    const listEl = document.getElementById('sync-provider-checklist');
+
+    if (!wrap) return;
+    wrap.classList.remove('hidden');
+
+    const safePct = Math.max(0, Math.min(100, Math.round(pct)));
+    if (lblEl) lblEl.innerText = label;
+    if (pctEl) pctEl.innerText = `${safePct}%`;
+    if (barEl) {
+        barEl.style.width = `${safePct}%`;
+        barEl.classList.toggle('mv-progress-active', isActive && safePct < 100);
+    }
+
+    if (listEl && Array.isArray(checklist)) {
+        listEl.innerHTML = checklist.map((row) => {
+            const cls = row.state === 'done'
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                : (row.state === 'error'
+                    ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                    : (row.state === 'running'
+                        ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200 animate-pulse-subtle'
+                        : 'border-slate-800 bg-slate-900 text-slate-400'));
+            const icon = row.state === 'done'
+                ? '✓'
+                : (row.state === 'error' ? '✕' : (row.state === 'running' ? '⏳' : '○'));
+            return `
+                <div class="px-2.5 py-1.5 rounded-lg border text-[11px] flex items-center justify-between gap-2 ${cls}">
+                    <span class="font-bold truncate">${icon} ${escapeHtml(row.name)}</span>
+                    <span class="text-[10px] font-mono shrink-0">${escapeHtml(row.detail || row.state)}</span>
+                </div>
+            `;
+        }).join('');
+    }
+}
+
+async function runSingleProviderWithProgress(providerId, providerName, direction, itemsPayload = []) {
+    if (isReadOnlyVault() || !usePythonSQLite) return null;
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to sync with external trackers.', 'info');
+        return null;
+    }
+
+    const checklist = [{ id: providerId, name: providerName, state: 'running', detail: direction === 'push' ? `${itemsPayload.length} items` : 'Fetching...' }];
+    renderSyncProgressUI(`${direction === 'push' ? 'Pushing to' : 'Pulling from'} ${providerName}...`, 22, checklist, true);
+
+    try {
+        const body = direction === 'push' ? { items: itemsPayload } : {};
+        const res = await apiFetch(`/api/${encodeURIComponent(providerId)}/${encodeURIComponent(direction)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            checklist[0].state = 'done';
+            checklist[0].detail = direction === 'push'
+                ? `${data.synced || 0} pushed`
+                : `${data.count || 0} synced`;
+            renderSyncProgressUI(`${providerName} ${direction} complete!`, 100, checklist, false);
+            return { ok: true, data };
+        }
+        checklist[0].state = 'error';
+        checklist[0].detail = 'Failed';
+        renderSyncProgressUI(`${providerName} error: ${data.error || 'Sync failed'}`, 100, checklist, false);
+        return { ok: false, data };
+    } catch (e) {
+        checklist[0].state = 'error';
+        checklist[0].detail = 'Network err';
+        renderSyncProgressUI(`${providerName} request failed`, 100, checklist, false);
+        return { ok: false, data: { error: `${providerName} sync request failed` } };
+    }
+}
+
+// --- UNIFIED "SYNC ALL CONNECTED TRACKERS" RUNNER (PUSH ALL & PULL ALL) ---
+async function pushAllConnectedProviders() {
+    if (unifiedSyncRunning || isReadOnlyVault() || !usePythonSQLite) return;
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to push to trackers.', 'info');
+        return;
+    }
+    const connected = getConnectedProvidersList();
+    if (connected.length === 0) {
+        showToast('No connected trackers found. Connect a provider first.', 'info');
+        return;
+    }
+
+    unifiedSyncRunning = true;
+    updateConnectedSyncSummary();
+
+    const checklist = connected.map((p) => ({ id: p.id, name: p.name, state: 'pending', detail: 'Queued' }));
+    renderSyncProgressUI(`Starting Smart Delta Push across ${connected.length} connected tracker(s)...`, 6, checklist, true);
+
+    let totalSynced = 0;
+    let totalFailed = 0;
+
+    for (let idx = 0; idx < connected.length; idx++) {
+        const prov = connected[idx];
+        const items = mediaItems.filter((i) => !i.is_trashed && prov.filter(i));
+        checklist[idx].state = 'running';
+        checklist[idx].detail = `${items.length} titles...`;
+        const startPct = Math.max(10, Math.round((idx / connected.length) * 100));
+        renderSyncProgressUI(`Pushing (${idx + 1}/${connected.length}): ${prov.name}...`, startPct, checklist, true);
+
+        try {
+            const res = await apiFetch(`/api/${encodeURIComponent(prov.id)}/push`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ items })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                const syncedCnt = int(data.synced || 0);
+                totalSynced += syncedCnt;
+                checklist[idx].state = 'done';
+                checklist[idx].detail = `${syncedCnt} pushed, ${int(data.skipped || 0)} skip`;
+            } else {
+                totalFailed += 1;
+                checklist[idx].state = 'error';
+                checklist[idx].detail = (data.error || 'Error').slice(0, 26);
+            }
+        } catch (err) {
+            totalFailed += 1;
+            checklist[idx].state = 'error';
+            checklist[idx].detail = 'Request error';
+        }
+
+        const donePct = Math.round(((idx + 1) / connected.length) * 100);
+        renderSyncProgressUI(
+            idx + 1 < connected.length ? `Finished ${prov.name} — moving to next...` : `Unified Push Complete (${totalSynced} synced, ${totalFailed} provider error(s))`,
+            donePct,
+            checklist,
+            idx + 1 < connected.length
+        );
+    }
+
+    unifiedSyncRunning = false;
+    updateConnectedSyncSummary();
+    if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
+    showToast(
+        `⚡ Push All Connected finished: ${totalSynced} title update(s) pushed across ${connected.length} tracker(s)${totalFailed ? ` (${totalFailed} error)` : ''}.`,
+        totalFailed === 0 ? 'success' : 'info'
+    );
+}
+
+async function pullAllConnectedProviders() {
+    if (unifiedSyncRunning || isReadOnlyVault() || !usePythonSQLite) return;
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to pull from trackers.', 'info');
+        return;
+    }
+    const connected = getConnectedProvidersList();
+    if (connected.length === 0) {
+        showToast('No connected trackers found. Connect a provider first.', 'info');
+        return;
+    }
+
+    unifiedSyncRunning = true;
+    updateConnectedSyncSummary();
+
+    const checklist = connected.map((p) => ({ id: p.id, name: p.name, state: 'pending', detail: 'Queued' }));
+    renderSyncProgressUI(`Pulling from ${connected.length} connected tracker(s)...`, 6, checklist, true);
+
+    let totalPulled = 0;
+    let totalFailed = 0;
+
+    for (let idx = 0; idx < connected.length; idx++) {
+        const prov = connected[idx];
+        checklist[idx].state = 'running';
+        checklist[idx].detail = 'Pulling...';
+        const startPct = Math.max(10, Math.round((idx / connected.length) * 100));
+        renderSyncProgressUI(`Pulling (${idx + 1}/${connected.length}): ${prov.name}...`, startPct, checklist, true);
+
+        try {
+            const res = await apiFetch(`/api/${encodeURIComponent(prov.id)}/pull`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({})
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                const cnt = int(data.count || 0);
+                totalPulled += cnt;
+                checklist[idx].state = 'done';
+                checklist[idx].detail = `${cnt} titles`;
+            } else {
+                totalFailed += 1;
+                checklist[idx].state = 'error';
+                checklist[idx].detail = (data.error || 'Error').slice(0, 26);
+            }
+        } catch (err) {
+            totalFailed += 1;
+            checklist[idx].state = 'error';
+            checklist[idx].detail = 'Request error';
+        }
+
+        const donePct = Math.round(((idx + 1) / connected.length) * 100);
+        renderSyncProgressUI(
+            idx + 1 < connected.length ? `Finished ${prov.name} — moving to next...` : `Unified Pull Complete (${totalPulled} synced entries)`,
+            donePct,
+            checklist,
+            idx + 1 < connected.length
+        );
+    }
+
+    unifiedSyncRunning = false;
+    updateConnectedSyncSummary();
+    await loadItems();
+    if (typeof renderApp === 'function') renderApp();
+    if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
+    await loadUndoSnapshotsInSyncModal();
+    showToast(
+        `⬇️ Pull All Connected complete (${totalPulled} synced entries${totalFailed ? `, ${totalFailed} error` : ''}).`,
+        totalFailed === 0 ? 'success' : 'info'
+    );
 }
 
 async function openSyncSettingsModal() {
@@ -324,6 +577,7 @@ async function refreshOAuthStatusBadges() {
     setBadge('mangabaka-status-badge', isMangaBakaConnected(), mbUser);
     setBadge('simkl-status-badge', isSimklConnected());
     setBadge('trakt-status-badge', isTraktConnected());
+    updateConnectedSyncSummary();
 }
 
 async function saveSettingsToBackend(settingsObj) {
@@ -453,26 +707,16 @@ async function autoPushSingleItemIfConnected(item) {
 
 // --- ANILIST PULL & PUSH ---
 async function pullFromAniList() {
-    if (isReadOnlyVault()) return;
     showToast('Pulling Anime, Manga & Light Novels from AniList...', 'info');
-    try {
-        const res = await apiFetch('/api/anilist/pull', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({})
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-            await loadItems();
-            if (typeof renderApp === 'function') renderApp();
-            if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
-            await loadUndoSnapshotsInSyncModal();
-            showToast(`AniList Pull Complete! Synced ${data.count} titles.`, 'success', data.snapshot_id || null);
-        } else {
-            showToast(data.error || 'AniList pull failed', 'error');
-        }
-    } catch (e) {
-        showToast('AniList pull request failed', 'error');
+    const res = await runSingleProviderWithProgress('anilist', 'AniList', 'pull');
+    if (res && res.ok) {
+        await loadItems();
+        if (typeof renderApp === 'function') renderApp();
+        if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
+        await loadUndoSnapshotsInSyncModal();
+        showToast(`AniList Pull Complete! Synced ${res.data.count} titles.`, 'success', res.data.snapshot_id || null);
+    } else if (res) {
+        showToast(res.data.error || 'AniList pull failed', 'error');
     }
 }
 
@@ -498,42 +742,28 @@ async function syncSingleToAniList(item) {
 async function pushAllToAniList() {
     const items = mediaItems.filter(i => ['anime', 'manga', 'novel'].includes(i.type) && !i.is_trashed);
     showToast(`Smart Delta Pushing ${items.length} titles to AniList...`, 'info');
-    try {
-        const res = await apiFetch('/api/anilist/push', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ items })
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-            if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
-            showToast(`AniList Push: ${data.synced || 0} synced, ${data.skipped || 0} unchanged (${data.local_only_excluded || 0} local-only), ${data.failed || 0} failed.`, 'success');
-        } else {
-            showToast(data.error || 'AniList Push Error', 'error');
-        }
-    } catch (e) {
-        showToast('AniList Push running in background on server...', 'info');
+    const res = await runSingleProviderWithProgress('anilist', 'AniList', 'push', items);
+    if (res && res.ok) {
+        if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
+        const d = res.data;
+        showToast(`AniList Push: ${d.synced || 0} synced, ${d.skipped || 0} unchanged (${d.local_only_excluded || 0} local-only), ${d.failed || 0} failed.`, 'success');
+    } else if (res) {
+        showToast(res.data.error || 'AniList Push Error', 'error');
     }
 }
 
 // --- MYANIMELIST PULL & PUSH ---
 async function pullFromMAL() {
-    if (isReadOnlyVault()) return;
     showToast('Pulling Anime, Manga & Light Novels from MyAnimeList...', 'info');
-    const res = await apiFetch('/api/mal/pull', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
-    });
-    const data = await res.json();
-    if (res.ok && data.success) {
+    const res = await runSingleProviderWithProgress('mal', 'MyAnimeList', 'pull');
+    if (res && res.ok) {
         await loadItems();
         if (typeof renderApp === 'function') renderApp();
         if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
         await loadUndoSnapshotsInSyncModal();
-        showToast(`MAL Pull Complete! Imported ${data.count} titles.`, 'success', data.snapshot_id || null);
-    } else {
-        showToast(data.error || 'MAL Pull failed', 'error');
+        showToast(`MAL Pull Complete! Imported ${res.data.count} titles.`, 'success', res.data.snapshot_id || null);
+    } else if (res) {
+        showToast(res.data.error || 'MAL Pull failed', 'error');
     }
 }
 
@@ -555,46 +785,28 @@ async function syncSingleToMAL(item) {
 async function pushAllToMAL() {
     const items = mediaItems.filter(i => ['anime', 'manga', 'novel'].includes(i.type) && !i.is_trashed);
     showToast(`Smart Delta Pushing ${items.length} titles to MAL...`, 'info');
-    try {
-        const res = await apiFetch('/api/mal/push', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ items })
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-            if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
-            showToast(`MAL Push: ${data.synced || 0} synced, ${data.skipped || 0} unchanged (${data.local_only_excluded || 0} local-only), ${data.failed || 0} failed.`, 'success');
-        } else {
-            showToast(data.error || 'MAL Push Error', 'error');
-        }
-    } catch (e) {
-        showToast('MAL Push continuing in background on server...', 'info');
+    const res = await runSingleProviderWithProgress('mal', 'MyAnimeList', 'push', items);
+    if (res && res.ok) {
+        if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
+        const d = res.data;
+        showToast(`MAL Push: ${d.synced || 0} synced, ${d.skipped || 0} unchanged (${d.local_only_excluded || 0} local-only), ${d.failed || 0} failed.`, 'success');
+    } else if (res) {
+        showToast(res.data.error || 'MAL Push Error', 'error');
     }
 }
 
 // --- COMICK.DEV PULL & PUSH ---
 async function pullFromComick() {
-    if (isReadOnlyVault()) return;
     showToast('Pulling Manhwa, Manga & Anime from Comick.dev...', 'info');
-    try {
-        const res = await apiFetch('/api/comick/pull', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({})
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-            await loadItems();
-            if (typeof renderApp === 'function') renderApp();
-            if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
-            await loadUndoSnapshotsInSyncModal();
-            showToast(`Comick Pull Complete! Synced ${data.count} titles.`, 'success', data.snapshot_id || null);
-        } else {
-            showToast(data.error || 'Comick pull failed', 'error');
-        }
-    } catch (e) {
-        showToast('Comick pull request failed', 'error');
+    const res = await runSingleProviderWithProgress('comick', 'Comick.dev', 'pull');
+    if (res && res.ok) {
+        await loadItems();
+        if (typeof renderApp === 'function') renderApp();
+        if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
+        await loadUndoSnapshotsInSyncModal();
+        showToast(`Comick Pull Complete! Synced ${res.data.count} titles.`, 'success', res.data.snapshot_id || null);
+    } else if (res) {
+        showToast(res.data.error || 'Comick pull failed', 'error');
     }
 }
 
@@ -624,46 +836,28 @@ async function syncSingleToComick(item) {
 async function pushAllToComick() {
     const items = mediaItems.filter(i => ['anime', 'manga', 'novel'].includes(i.type) && !i.is_trashed);
     showToast(`Smart Delta Pushing ${items.length} titles to Comick.dev...`, 'info');
-    try {
-        const res = await apiFetch('/api/comick/push', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ items })
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-            if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
-            showToast(`Comick Push: ${data.synced || 0} synced, ${data.skipped || 0} unchanged/unmatched (${data.local_only_excluded || 0} local-only), ${data.failed || 0} failed.`, 'success');
-        } else {
-            showToast(data.error || 'Comick Push Error', 'error');
-        }
-    } catch (e) {
-        showToast('Comick Push continuing in background on server...', 'info');
+    const res = await runSingleProviderWithProgress('comick', 'Comick.dev', 'push', items);
+    if (res && res.ok) {
+        if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
+        const d = res.data;
+        showToast(`Comick Push: ${d.synced || 0} synced, ${d.skipped || 0} unchanged/unmatched (${d.local_only_excluded || 0} local-only), ${d.failed || 0} failed.`, 'success');
+    } else if (res) {
+        showToast(res.data.error || 'Comick Push Error', 'error');
     }
 }
 
 // --- MANGABAKA PULL & PUSH (MANGA, MANHWA, MANHUA & NOVELS ONLY) ---
 async function pullFromMangaBaka() {
-    if (isReadOnlyVault()) return;
     showToast('Pulling Manga, Manhwa, Manhua & Novels from MangaBaka...', 'info');
-    try {
-        const res = await apiFetch('/api/mangabaka/pull', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({})
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-            await loadItems();
-            if (typeof renderApp === 'function') renderApp();
-            if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
-            await loadUndoSnapshotsInSyncModal();
-            showToast(`MangaBaka Pull Complete! Synced ${data.count} titles.`, 'success', data.snapshot_id || null);
-        } else {
-            showToast(data.error || 'MangaBaka pull failed', 'error');
-        }
-    } catch (e) {
-        showToast('MangaBaka pull request failed', 'error');
+    const res = await runSingleProviderWithProgress('mangabaka', 'MangaBaka', 'pull');
+    if (res && res.ok) {
+        await loadItems();
+        if (typeof renderApp === 'function') renderApp();
+        if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
+        await loadUndoSnapshotsInSyncModal();
+        showToast(`MangaBaka Pull Complete! Synced ${res.data.count} titles.`, 'success', res.data.snapshot_id || null);
+    } else if (res) {
+        showToast(res.data.error || 'MangaBaka pull failed', 'error');
     }
 }
 
@@ -698,43 +892,29 @@ async function syncSingleToMangaBaka(item) {
 async function pushAllToMangaBaka() {
     const items = mediaItems.filter(i => ['manga', 'novel'].includes(i.type) && !i.is_trashed);
     showToast(`Smart Delta Pushing ${items.length} manga/novel titles to MangaBaka...`, 'info');
-    try {
-        const res = await apiFetch('/api/mangabaka/push', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ items })
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-            if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
-            const sgPart = (data.completion_safeguarded || 0) > 0 ? `, ${data.completion_safeguarded} ongoing safeguarded` : '';
-            showToast(`MangaBaka Push: ${data.synced || 0} synced, ${data.skipped || 0} unchanged/unmatched (${data.local_only_excluded || 0} local-only${sgPart}), ${data.failed || 0} failed.`, 'success');
-        } else {
-            showToast(data.error || 'MangaBaka Push Error', 'error');
-        }
-    } catch (e) {
-        showToast('MangaBaka Push continuing in background on server...', 'info');
+    const res = await runSingleProviderWithProgress('mangabaka', 'MangaBaka', 'push', items);
+    if (res && res.ok) {
+        if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
+        const d = res.data;
+        const sgPart = (d.completion_safeguarded || 0) > 0 ? `, ${d.completion_safeguarded} ongoing safeguarded` : '';
+        showToast(`MangaBaka Push: ${d.synced || 0} synced, ${d.skipped || 0} unchanged/unmatched (${d.local_only_excluded || 0} local-only${sgPart}), ${d.failed || 0} failed.`, 'success');
+    } else if (res) {
+        showToast(res.data.error || 'MangaBaka Push Error', 'error');
     }
 }
 
 // --- SIMKL PULL & PUSH ---
 async function pullFromSimkl() {
-    if (isReadOnlyVault()) return;
     showToast('Pulling Anime, Movies & TV Shows from Simkl...', 'info');
-    const res = await apiFetch('/api/simkl/pull', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
-    });
-    const data = await res.json();
-    if (res.ok && data.success) {
+    const res = await runSingleProviderWithProgress('simkl', 'Simkl', 'pull');
+    if (res && res.ok) {
         await loadItems();
         if (typeof renderApp === 'function') renderApp();
         if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
         await loadUndoSnapshotsInSyncModal();
-        showToast(`Simkl Pull Complete! Synced ${data.count} titles.`, 'success', data.snapshot_id || null);
-    } else {
-        showToast(data.error || 'Simkl Pull failed', 'error');
+        showToast(`Simkl Pull Complete! Synced ${res.data.count} titles.`, 'success', res.data.snapshot_id || null);
+    } else if (res) {
+        showToast(res.data.error || 'Simkl Pull failed', 'error');
     }
 }
 
@@ -756,42 +936,28 @@ async function syncSingleToSimkl(item) {
 async function pushAllToSimkl() {
     const items = mediaItems.filter(i => !['manga', 'novel'].includes(i.type) && !i.is_trashed);
     showToast(`Pushing ${items.length} titles to Simkl...`, 'info');
-    try {
-        const res = await apiFetch('/api/simkl/push', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ items })
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-            if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
-            showToast(`Simkl Push: ${data.synced || 0} synced, ${data.skipped || 0} skipped (${data.local_only_excluded || 0} local-only).`, 'success');
-        } else {
-            showToast(data.error || 'Simkl Push Error', 'error');
-        }
-    } catch (err) {
-        showToast('Simkl Push continuing in background on server...', 'info');
+    const res = await runSingleProviderWithProgress('simkl', 'Simkl', 'push', items);
+    if (res && res.ok) {
+        if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
+        const d = res.data;
+        showToast(`Simkl Push: ${d.synced || 0} synced, ${d.skipped || 0} skipped (${d.local_only_excluded || 0} local-only).`, 'success');
+    } else if (res) {
+        showToast(res.data.error || 'Simkl Push Error', 'error');
     }
 }
 
 // --- TRAKT.TV PULL & PUSH ---
 async function pullFromTrakt() {
-    if (isReadOnlyVault()) return;
     showToast('Pulling Movies & TV Shows from Trakt.tv...', 'info');
-    const res = await apiFetch('/api/trakt/pull', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
-    });
-    const data = await res.json();
-    if (res.ok && data.success) {
+    const res = await runSingleProviderWithProgress('trakt', 'Trakt.tv', 'pull');
+    if (res && res.ok) {
         await loadItems();
         if (typeof renderApp === 'function') renderApp();
         if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
         await loadUndoSnapshotsInSyncModal();
-        showToast(`Trakt Pull Complete! Synced ${data.count} titles.`, 'success', data.snapshot_id || null);
-    } else {
-        showToast(data.error || 'Trakt Pull failed', 'error');
+        showToast(`Trakt Pull Complete! Synced ${res.data.count} titles.`, 'success', res.data.snapshot_id || null);
+    } else if (res) {
+        showToast(res.data.error || 'Trakt Pull failed', 'error');
     }
 }
 
@@ -813,20 +979,12 @@ async function syncSingleToTrakt(item) {
 async function pushAllToTrakt() {
     const items = mediaItems.filter(i => !['manga', 'novel'].includes(i.type) && !i.is_trashed);
     showToast(`Pushing ${items.length} titles to Trakt.tv...`, 'info');
-    try {
-        const res = await apiFetch('/api/trakt/push', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ items })
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-            if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
-            showToast(`Trakt Push: ${data.synced || 0} synced, ${data.skipped || 0} skipped (${data.local_only_excluded || 0} local-only).`, 'success');
-        } else {
-            showToast(data.error || 'Trakt Push Error', 'error');
-        }
-    } catch (e) {
-        showToast('Trakt Push continuing in background on server...', 'info');
+    const res = await runSingleProviderWithProgress('trakt', 'Trakt.tv', 'push', items);
+    if (res && res.ok) {
+        if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
+        const d = res.data;
+        showToast(`Trakt Push: ${d.synced || 0} synced, ${d.skipped || 0} skipped (${d.local_only_excluded || 0} local-only).`, 'success');
+    } else if (res) {
+        showToast(res.data.error || 'Trakt Push Error', 'error');
     }
 }

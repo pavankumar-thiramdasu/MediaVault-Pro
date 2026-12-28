@@ -1,32 +1,55 @@
-# MediaVault Pro v6.3 (FastAPI Modular Edition)
+# MediaVault Pro v7.0 (FastAPI Modular Edition)
 
-A local-first, self-hosted personal tracker for **Anime**, **Manga / Manhwa / Manhua**, **Light & Web Novels**, **Movies**, and **TV Shows (including K-Dramas)** built with **FastAPI**, **SQLite WAL**, **Argon2id**, **MultiFernet Encryption at Rest**, **1-Click OAuth 2.0 PKCE Sync** (AniList, MyAnimeList, Simkl, Trakt.tv), and **Mobile Offline PWA Retention with Tailscale Auto-Sync**.
-
----
-
-## 1. What's New in v6.3
-
-* **Unified 22-Site Registry & Embedded Base64 Icons (`static/js/site-registry.js`, `site-icons.js`):** Supports 18 Manhwa/Manga sites and 4 Anime sites out of the box with zero external icon requests, plus color-coded monogram badges for unlisted domains.
-* **Card Tile Direct Links & Smart Chapter Jump:** Right-aligned site icon strip beside `- 0/? +` on grid and list cards (`1–3` links shown directly; `4+` links show `2` icons + a scrollable `+N` hover/tap popover). `progress = 0` always opens the saved main series page; `progress >= 1` jumps directly to `progress + 1` on the 12 predictable Manhwa/Manga sites (and any explicit `{next}` / `{progress}` template).
-* **Detail Modal Quicksearch & 1-Click Paste-and-Save:** MAL-Sync-style daily site strip with a **Main / Alternate Title switcher** to launch searches in a new tab and append main series URLs non-destructively into `links` without opening `#edit-modal`.
-* **Fan Wiki Quicksearch & `📖 Wiki` Badge:** Search fan wikis by Main/Alt title and save Fandom, wiki.gg, or Wikipedia links directly from the Detail Modal.
-* **Info-Only `📺 Anime Adaptation` Banner:** Checks AniList GraphQL `relations` for Manga/Manhwa/Novel entries and displays airing/finished/upcoming adaptation info, cached locally in IndexedDB for offline viewing.
-* **Mobile Offline Retention & Non-Destructive Tailscale Auto-Sync (`static/js/offline-store.js`, `sw.js` v6.3.1):** Persists a full vault snapshot in IndexedDB with `navigator.storage.persist()` and caches cover artwork in the Service Worker. When your PC or Tailscale is off, MediaVault opens directly in **Offline Mode** (`Offline • Last synced ...`), queues `+`/`-` chapter changes locally, merges them non-destructively into SQLite on reconnect without wiping local cache, and wipes all offline data immediately on Logout.
-* **UI Polish & Auth Hardening:** Compact scrollable description and alternate-title boxes in the Detail Modal, plus CSP-safe show/hide password eye toggles on Login and First-Run Admin setup.
+A local-first, self-hosted personal media tracker for **Anime**, **Manga / Manhwa / Manhua**, **Light & Web Novels**, **Movies**, and **TV Shows (including K-Dramas)** built with **FastAPI**, **SQLite WAL**, **Argon2id**, **MultiFernet Encryption at Rest**, **6-Provider OAuth 2.0 PKCE Sync** (AniList, MyAnimeList, Comick.dev, MangaBaka, Simkl, Trakt.tv), and **Mobile Offline PWA Retention with Tailscale Auto-Sync**.
 
 ---
 
-## 2. Quick Start (Windows & Linux)
+## 1. What's New in v7.0
+
+* **Opt-In Two-Pass Auto-Link Finder (`POST /api/items/discover-links`):**
+  * **Pass 1 (Zero Scraping):** Auto-builds missing AniList, MAL, MangaBaka, MangaUpdates, MangaDex (with cross-links), and Comick URLs from stored IDs.
+  * **Pass 2 (Polite Site Probe):** Rate-limited per-domain probing (concurrency 1, ~1.5s spacing) against selectable sites, verifying matches strictly against `title` + `altTitles` and caching recent misses in SQLite (`link_discovery_cache`).
+  * Includes a Detail Modal review drawer (**High Confidence**, **Possible Match**, and **Cloudflare/Blocked** `Open Manually ↗` fallbacks) plus a chunked **Batch Auto-Link Runner** (10 titles at a time) with automatic Undo snapshots.
+* **Hiatus Status & High-Contrast Top-Right Card Status Badges:**
+  * Every card cover now displays a compact, color-coded status badge in the top-right corner (`HIATUS`, `READING`/`WATCHING`, `CAUGHT UP`, `COMPLETED`, `ON HOLD`, `DROPPED`, `PLAN TO READ`/`WATCH`, `INBOX`).
+  * Auto-detects `HIATUS` from **MangaBaka**, **MangaUpdates**, **MangaDex**, **Comick**, and **AniList**, while supporting local manual Hiatus overrides (`manual_hiatus`) in Edit, Detail, and Bulk Edit without corrupting external tracker list statuses.
+  * Includes a **`⏸️ Hiatus`** quick filter pill, a **`Hide Hiatus`** toolbar toggle, and Hiatus sort/group modes.
+* **Unread / New Chapter Checker & Dedicated `🆕 Unread` Notification Panel:**
+  * On-demand (24h cached) release checker (`POST /api/items/check-releases`) querying MangaBaka, MangaDex, MangaUpdates, and AniList to populate `latest_released`.
+  * Renders `+N New` badges on cards, adds a **`🆕 Unread / New Chapters`** filter and **`Most Unread Chapters`** sort, and introduces a dedicated **`Unread`** top-bar pill and notification tab completely separate from **Reminders** and **Activity**.
+* **1-Click Browser Bookmarklet & Tampermonkey Snippet (`/quick-link`):**
+  * Drag-to-bookmark-bar button (plus optional Tampermonkey userscript) that opens a same-origin CSRF-protected popup bridge for Cloudflare-heavy sites (**Qimanga, AsuraScans, MangaFire, Anime Nexus**), fuzzy-matching your entry via Main + Alt titles or adding it to Inbox in 1 click.
+* **Bulk Domain Migrator & Broken-Link Health Scanner:**
+  * Preview and swap changed site domains across your entire vault in 1 click (with automatic Undo snapshot), and scan saved links to separate dead `404` URLs from `403` Cloudflare-protected sites (never auto-deleting protected links).
+* **Unified "Sync All Connected Trackers" + Live Progress Bar & Linked-ID Pill Strip:**
+  * Run **"⚡ Smart Delta Push All Connected"** or **"⬇️ Pull All Connected"** sequentially across all connected providers with an animated progress bar and live per-provider checklist.
+  * Detail modal displays a clickable **Linked-ID Pill Strip** (`AL`, `MAL`, `MB`, `MU`, `CK`, `SK`, `TK`).
+* **Local "For You (8+ Rated)" Discovery Tab:**
+  * Zero-auth recommendations inside Central Catalog powered by AniList & MangaBaka public endpoints seeded from your `score >= 8` titles, excluding everything already in your vault and collapsing spin-offs.
+* **Reading / Watching Activity Heatmap & Consumption Log:**
+  * Logs daily `+1` chapter/episode deltas (including flushed offline Tailscale updates) into `consumption_log` to render a GitHub-style **Activity Heatmap**, current/longest streaks, and 12-week trend inside **Vault Statistics**.
+* **Side Tool — Enrich Excel/JSON File Only (Web + CLI):**
+  * Enrich external scraped spreadsheets/JSON files via the 7-stage enricher and download the enriched `.xlsx`/`.json` without modifying your live SQLite vault (`POST /api/items/enrich-file` and `python cli.py enrich-file`).
+* **Modern Lightweight 3D CSS & Theme Transitions:**
+  * Pure GPU-composited card hover lift/sheen, modal spring animations, and smooth Dark/Light mode cross-fades (`prefers-reduced-motion` safe, zero load-time overhead).
+
+---
+
+## 2. Quick Start (Windows Python 3.14+ & Linux)
 
 ### Step 1: Install Dependencies
-Use `--only-binary=:all:` so `pip` installs pre-built binary wheels (recommended on Windows with Python 3.14+ to avoid compiling Rust):
+Use `--only-binary=:all:` on Windows with Python 3.14+ so `pip` installs pre-built binary wheels and avoids Rust compilation:
 
 ```bash
 pip install --only-binary=:all: -r requirements.txt
 
-
+# Optional: enables automatic 32x32 resizing in scripts/build_site_icons.py
 pip install --only-binary=:all: pillow>=11.0.0
+```
 
+### Step 2: Run the Server
+
+```bash
 # Local-only mode (127.0.0.1:8080, auto-opens browser)
 python app.py
 
@@ -36,63 +59,61 @@ python app.py --lan
 # LAN mode + automatic `tailscale serve --bg 8080`
 python app.py --lan --tailscale
 
-
 # Headless / custom port
 python app.py --port 8080 --no-browser
+```
 
+Interactive OpenAPI docs are available at `http://localhost:8080/docs` (or `https://localhost:8080/docs` in `--lan` mode).
 
+### Step 3: Production Deployment (Ubuntu VM + Tailscale Serve)
 
-Interactive OpenAPI docs are available at http://localhost:8080/docs (or https://localhost:8080/docs in --lan mode).
-
-Step 3: Production Deployment (Ubuntu VM + Tailscale Serve)
-
-
+```bash
 uvicorn asgi:app --host 127.0.0.1 --port 8080 --workers 1
 tailscale serve --bg 8080
+```
 
-3. Developer & Maintenance Commands
-Rebuild Site Icon Dictionary (static/js/site-icons.js)
+---
 
+## 3. Developer & Maintenance Commands
 
-# Convert all PNG/WebP/ICO/SVG files in ./icons/ into static/js/site-icons.js
-python scripts/build_site_icons.py
+### Run Automated Pytest Suite (24 Tests)
 
-# Optional: fetch a site's apple-touch-icon / manifest icon / favicon first
-python scripts/build_site_icons.py --fetch anix=[https://anix.com.pl](https://anix.com.pl)
+```bash
+python -m pytest tests/ -v
+```
 
+### Database, Encryption & File Enricher CLI (`cli.py`)
 
-Rebuild Local Tailwind CSS (Optional — Only When Adding New Utility Classes)
-Bash
-
-npm install
-npm run build:css
-
-Database & Encryption CLI (cli.py)
-
+```bash
 python cli.py init-db
 python cli.py backup --label manual_cli
 python cli.py list-backups
 python cli.py rotate-keys
 python cli.py export-key --output ./my_master_key.bak
 python cli.py restore-key --input ./my_master_key.bak
+python cli.py enrich-file --input scraped_list.json --out enriched_list.json
+```
 
-Run Automated Test Suite
+### Rebuild Embedded Base64 Site Icons (`static/js/site-icons.js`)
 
-python -m pytest tests/ -v
+```bash
+python scripts/build_site_icons.py
+python scripts/build_site_icons.py --fetch anix=https://anix.com.pl
+```
 
+### Rebuild Local Tailwind CSS (Optional)
 
-4. Security Summary
-Passwords: Argon2id hashing (9–128 characters) with transparent upgrade from legacy PBKDF2 hashes.
+```bash
+npm install
+npm run build:css
+```
 
-Encryption at Rest: MultiFernet (AES-128-CBC + HMAC-SHA256) for OAuth tokens and verified .db.enc backups; master key stored outside SQLite in .mediavault.key (or MEDIAVAULT_MASTER_KEY).
+---
 
-Sessions & CSRF: HttpOnly mv_session cookie + per-session X-CSRF-Token + X-Requested-With: MediaVault + strict Origin/Host validation.
+## 4. Security Summary
 
-Content Security Policy: Strict connect-src on HTML documents; dedicated worker-only CSP on /sw.js to allow offline caching of external cover artwork.
-
-
-
-Replace `package.json`, `requirements.txt`, `ProjectStucture.md`, and `README.md`, then reply **"Start Batch 4B"** for the version-string sync across `app.py`, `cli.py`, `config.py`, and `routers/core.py` (after which we'll generate the downloadable `MediaVault_v6.3_FastAPI_Architecture_and_Study_Guide.docx` in Batch 5).
-
-That .docx (MediaVault_v6.3_Setup_and_Operations_Instructions.docx) captures all of the v6.3 setup, server run modes, Ubuntu VM + Tailscale deployment, build_site_icons.py / Tailwind / cli.py maintenance commands, the offline PWA verification checklist, and the security/CSP summary. (Quick heads-up: in my previous message, the nested bash code fence inside README.md closed the markdown block early, which is why sections 2–4 rendered outside the box—everything in this .docx is also the remainder of your README.md.)Batch 4B — Backend Version Sync (v6.2 → v6.3, 4 Complete Files)All four files below are synced to v6.3 (6.3.0) while keeping every runtime behavior, security check, and your /sw.js cover-cache CSP fix intact:app.py: Updates FastAPI title / version (6.3.0), CLI description, and startup banner while keeping the /sw.js worker-only CSP branch.   cli.py: Updates header and CLI description to v6.3.   config.py: Updates header comment to v6.3.   routers/core.py: Updates header comment to v6.3 and adds "scope": "/" + "MediaVault Pro v6.3" to PWA_MANIFEST_JSON.   
-
+* **Passwords:** Argon2id hashing (9–128 characters) with transparent upgrade from legacy PBKDF2 hashes.
+* **Encryption at Rest:** MultiFernet (AES-128-CBC + HMAC-SHA256) for OAuth tokens and verified `.db.enc` backups; master key stored outside SQLite in `.mediavault.key` or `MEDIAVAULT_MASTER_KEY`.
+* **Sessions & CSRF:** HttpOnly `mv_session` cookie + per-session `X-CSRF-Token` + `X-Requested-With: MediaVault` + strict Origin/Host validation.
+* **Bookmarklet Security:** Uses a same-origin `/quick-link` popup bridge so HttpOnly cookies and CSRF protection remain 100% enforced even when triggered from third-party Cloudflare sites.
+* **Content Security Policy:** Strict `connect-src` on HTML documents; dedicated worker-only CSP on `/sw.js` to allow offline caching of external cover artwork.

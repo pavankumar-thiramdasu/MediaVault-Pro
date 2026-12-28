@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.2 (FastAPI) — Media CRUD, Bulk Edit, Import & Undo Tests
+# MediaVault Pro v7.0 (FastAPI) — Media CRUD, Bulk Edit, Import & Undo Tests
 # ==============================================================================
 
 
@@ -80,7 +80,7 @@ def test_media_crud_bulk_edit_import_conflict_and_undo(mv_env):
     # 5. Apply import with preserve_local -> updates progress to 200 but preserves score=9 & local notes
     r_app = mv_env.client.post(
         "/api/items/import-apply",
-        json={"items": incoming, "conflict_mode": "preserve_local"},
+        json={"items": incoming, "conflict_mode": "preserve_local", "auto_enrich": False},
         headers=auth_hdrs,
     )
     assert r_app.status_code == 200

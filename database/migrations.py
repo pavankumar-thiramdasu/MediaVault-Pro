@@ -1,12 +1,14 @@
 # ==============================================================================
-# MediaVault Pro v6.4 — Schema Initialization, Safe Migrations & Indexes
+# MediaVault Pro v7.0 — Schema Initialization, Safe Migrations & Indexes
 # (database/migrations.py)
 # ==============================================================================
-# - Creates a verified encrypted backup (.db.enc) before running legacy v5->v6
-#   schema rebuilds on an existing database.
-# - Automatically adds v6.4 columns (`mangabaka_id`, `mangaupdates_id`,
-#   `mu_enriched_at`) via safe idempotent ALTER TABLE statements on startup.
-# - Creates composite B-Tree indexes for fast vault filtering and cross-site sync.
+# - Creates a verified encrypted backup (.db.enc) before running schema upgrades
+#   on an existing database.
+# - Automatically adds v7.0 columns (`manual_hiatus`, `latest_released`,
+#   `release_checked_at`) via safe idempotent ALTER TABLE statements on startup.
+# - Creates `consumption_log` (Activity Heatmap) and `link_discovery_cache`
+#   (Auto-Link Finder miss/hit cache) with ON DELETE CASCADE foreign keys.
+# - Creates composite B-Tree indexes for fast vault filtering and analytics.
 # ==============================================================================
 
 import os
@@ -86,6 +88,9 @@ _V6_USER_FK_TABLE_SCHEMAS = {
             description TEXT,
             is_shared INTEGER DEFAULT 0,
             release_status TEXT DEFAULT '',
+            manual_hiatus INTEGER DEFAULT 0,
+            latest_released INTEGER DEFAULT 0,
+            release_checked_at TEXT DEFAULT '',
             next_airing_ep INTEGER DEFAULT 0,
             next_airing_at INTEGER DEFAULT 0,
             airing_day TEXT DEFAULT '',
@@ -154,6 +159,28 @@ _V6_USER_FK_TABLE_SCHEMAS = {
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         )
     """,
+    "consumption_log": """
+        CREATE TABLE consumption_log__v6_new (
+            user_id TEXT NOT NULL,
+            log_date TEXT NOT NULL,
+            media_type TEXT NOT NULL,
+            units_added INTEGER DEFAULT 0,
+            PRIMARY KEY (user_id, log_date, media_type),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """,
+    "link_discovery_cache": """
+        CREATE TABLE link_discovery_cache__v6_new (
+            user_id TEXT NOT NULL,
+            item_id TEXT NOT NULL,
+            site_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            found_url TEXT DEFAULT '',
+            checked_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, item_id, site_id),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """,
 }
 
 
@@ -200,9 +227,11 @@ def _database_needs_v6_migration(target_db: str) -> bool:
         if "schema_migrations" not in existing_tables:
             return True
 
-        cur.execute("SELECT version FROM schema_migrations WHERE version IN ('6.0', '6.1', '6.2', '6.3', '6.4')")
+        cur.execute(
+            "SELECT version FROM schema_migrations WHERE version IN ('6.0', '6.1', '6.2', '6.3', '6.4', '7.0')"
+        )
         versions = {r[0] for r in cur.fetchall()}
-        if "6.1" not in versions:
+        if "7.0" not in versions:
             return True
 
         for tbl_name in _V6_USER_FK_TABLE_SCHEMAS:
@@ -292,7 +321,7 @@ def _rebuild_v5_tables_without_foreign_keys(conn: sqlite3.Connection) -> list:
 def init_sqlite_db():
     """
     Initializes SQLite tables, enforces a verified encrypted backup before
-    migrating legacy databases, safely adds v6.4 columns via ALTER TABLE,
+    migrating legacy databases, safely adds v7.0 columns and tables,
     encrypts plaintext OAuth secrets at rest, and creates B-tree indexes.
     """
     with DB_LOCK:
@@ -301,7 +330,7 @@ def init_sqlite_db():
 
         if db_existed and _database_needs_v6_migration(target_db):
             backup_path = create_rolling_backup(
-                max_backups=10, label="pre_v6_upgrade", encrypt=True
+                max_backups=10, label="pre_v7_upgrade", encrypt=True
             )
             if not backup_path:
                 raise RuntimeError(
@@ -453,6 +482,9 @@ def init_sqlite_db():
                     description TEXT,
                     is_shared INTEGER DEFAULT 0,
                     release_status TEXT DEFAULT '',
+                    manual_hiatus INTEGER DEFAULT 0,
+                    latest_released INTEGER DEFAULT 0,
+                    release_checked_at TEXT DEFAULT '',
                     next_airing_ep INTEGER DEFAULT 0,
                     next_airing_at INTEGER DEFAULT 0,
                     airing_day TEXT DEFAULT '',
@@ -493,6 +525,9 @@ def init_sqlite_db():
                 ("notes", "TEXT DEFAULT ''"),
                 ("custom_tags", "TEXT DEFAULT '[]'"),
                 ("release_status", "TEXT DEFAULT ''"),
+                ("manual_hiatus", "INTEGER DEFAULT 0"),
+                ("latest_released", "INTEGER DEFAULT 0"),
+                ("release_checked_at", "TEXT DEFAULT ''"),
                 ("next_airing_ep", "INTEGER DEFAULT 0"),
                 ("next_airing_at", "INTEGER DEFAULT 0"),
                 ("airing_day", "TEXT DEFAULT ''"),
@@ -622,6 +657,28 @@ def init_sqlite_db():
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 )
             """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS consumption_log (
+                    user_id TEXT NOT NULL,
+                    log_date TEXT NOT NULL,
+                    media_type TEXT NOT NULL,
+                    units_added INTEGER DEFAULT 0,
+                    PRIMARY KEY (user_id, log_date, media_type),
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS link_discovery_cache (
+                    user_id TEXT NOT NULL,
+                    item_id TEXT NOT NULL,
+                    site_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    found_url TEXT DEFAULT '',
+                    checked_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, item_id, site_id),
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            """)
 
             _rebuild_v5_tables_without_foreign_keys(conn)
             cur = conn.cursor()
@@ -640,6 +697,8 @@ def init_sqlite_db():
                 "CREATE INDEX IF NOT EXISTS idx_undo_user_created ON undo_snapshots (user_id, created_at DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_catalog_type_score ON catalog_cache (type, next_airing_at DESC, mean_score DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_oauth_states_expires ON oauth_states (expires_at)",
+                "CREATE INDEX IF NOT EXISTS idx_consumption_user_date ON consumption_log (user_id, log_date DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_link_cache_user_item ON link_discovery_cache (user_id, item_id, checked_at)",
             ]
             for idx_sql in indexes:
                 cur.execute(idx_sql)
@@ -682,7 +741,7 @@ def init_sqlite_db():
                 )
 
             now_iso = datetime.now(timezone.utc).isoformat()
-            for ver in ("6.0", "6.1", "6.2", "6.3", "6.4"):
+            for ver in ("6.0", "6.1", "6.2", "6.3", "6.4", "7.0"):
                 cur.execute(
                     "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
                     (ver, now_iso),

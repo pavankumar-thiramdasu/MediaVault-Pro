@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.4 — External Integrations Package Exports (integrations/__init__.py)
+# MediaVault Pro v7.0 — External Integrations Package Exports (integrations/__init__.py)
 # ==============================================================================
 
 from integrations.http_client import (
@@ -56,6 +56,18 @@ from integrations.catalog_search import (
     _build_external_urls,
     get_release_calendar_and_alerts,
 )
+from integrations.link_finder import (
+    PROBE_SITE_REGISTRY,
+    get_probeable_sites_for_type,
+    discover_links_for_item,
+    scan_links_health,
+)
+from integrations.release_checker import (
+    check_latest_releases,
+)
+from integrations.recommendations import (
+    get_personalized_recommendations,
+)
 from services.sync_service import (
     compute_pull_dry_run as _compute_pull_dry_run,
     preserve_caught_up_status as _preserve_caught_up_status,
@@ -96,6 +108,12 @@ __all__ = [
     "search_metadata",
     "_build_external_urls",
     "get_release_calendar_and_alerts",
+    "PROBE_SITE_REGISTRY",
+    "get_probeable_sites_for_type",
+    "discover_links_for_item",
+    "scan_links_health",
+    "check_latest_releases",
+    "get_personalized_recommendations",
     "_compute_pull_dry_run",
     "_preserve_caught_up_status",
 ]
