@@ -1,117 +1,147 @@
-# MediaVault Pro v6.1: Project Structure
+# MediaVault Pro v6.2: Project Structure
 
-MediaVault Pro v6.1 builds on the Flask-based v6.0 release with safer database migrations, tighter OAuth session binding, stronger deployment configuration, local-only frontend assets, and an additional defense-in-depth hardening pass.
+**Edition:** FastAPI Modular Edition  
+**Stack:** FastAPI + Uvicorn (ASGI), Pydantic v2, SQLite WAL, modular vanilla JavaScript, Argon2id, MultiFernet.
 
-> **Scope:** Compiled from the supplied v6.1 change notes and architecture guide. These documents describe changes across multiple batches, including planned final regression tests. The actual application source and test results were not supplied for independent verification.
+MediaVault Pro v6.2 migrates the v6.1 Flask application into a layered FastAPI project. The frontend remains a lightweight HTML/CSS/JavaScript app, while backend responsibilities are divided into routers, services, repositories, integrations and security modules.
 
-## Project tree
+> Based on the supplied FastAPI architecture/study guide and project checklist. The documentation describes the intended structure; the application source and test output were not supplied for independent verification.
+
+## Directory tree
 
 ```text
-MediaVault_V6.1/
-├── app.py                       # Flask factory, Blueprints, CSRF, CSP, routes
-├── wsgi.py                      # Optional Gunicorn WSGI entry point
-├── config.py                    # Runtime config, data paths, key lifecycle
-├── db_security.py               # Passwords, sessions, OAuth state, backups
-├── db_migrations.py             # Schema migration and FK rebuilds (new split)
-├── db.py                        # Vault CRUD, catalog, imports, history, undo
-├── oauth_sync.py                # Provider OAuth and sync, strict callback checks
-├── network.py                   # Windows/LAN/Tailscale WSGI transport
-├── index.html                   # Five-category shell, first-run setup
-├── sw.js                        # Scoped static-shell service worker
-├── requirements.txt            # Pinned Python dependencies
-├── .env.example                 # Configuration template
-├── .gitignore                   # Exclude secrets, runtime data and backups
-├── package.json                # Optional local Tailwind build tooling
-├── tailwind.config.js          # Optional Tailwind build configuration
-├── tests/
-│   └── test_mediavault.py       # Regression/security test suite
-└── static/
-    ├── styles.css               # Dark/light themes and modal visibility
-    ├── tailwind-built.css       # Locally compiled utility CSS
-    ├── app-core.js              # Cookie/CSRF client, UI, delegated events
-    ├── app-sync.js              # OAuth, sync and catalog UI
-    ├── app-notifications.js     # Activity and reminders, delegated actions
-    ├── modals-account.html      # Account, OAuth, network and backup modals
-    ├── modals-vault.html        # Media, calendar, stats and catalog modals
-    └── vendor/
-        ├── lucide.min.js
-        ├── xlsx.full.min.js
-        └── qrcode.min.js
+MediaVault/
+├── app.py                        # FastAPI factory and local server launcher
+├── asgi.py                       # ASGI entry for Uvicorn / deployment
+├── cli.py                        # Database and encryption maintenance CLI
+├── config.py                     # Environment and runtime path configuration
+├── dependencies.py               # FastAPI Depends() auth/admin helpers
+├── schemas.py                    # Pydantic v2 request/response models
+├── network.py                    # LAN, Tailscale and TLS helpers
+├── requirements.txt             # Python dependencies
+├── .env.example                  # Safe configuration template
+├── .gitignore                    # Runtime files, secrets and backups
+├── index.html                    # Main application shell
+├── sw.js                         # PWA service worker
+├── security/
+│   ├── __init__.py
+│   ├── passwords.py              # Argon2id and legacy PBKDF2 migration
+│   ├── encryption.py             # Fernet/MultiFernet and key lifecycle
+│   ├── rate_limit.py             # Login throttling
+│   ├── sessions.py               # HttpOnly cookie sessions
+│   └── csrf.py                   # CSRF and Origin/Host checks
+├── database/
+│   ├── __init__.py
+│   ├── connection.py             # Auto-closing SQLite WAL connections
+│   ├── migrations.py             # Schema and foreign-key migrations
+│   └── repositories/
+│       ├── __init__.py
+│       ├── users.py              # Accounts and preferences
+│       ├── media.py              # Media CRUD, imports and bulk operations
+│       ├── oauth.py              # OAuth states and encrypted credentials
+│       ├── backups.py            # Verified backups, logs and restore
+│       ├── sharing.py            # Shared-vault access
+│       └── notifications.py      # Activity, reminders and undo
+├── services/
+│   ├── __init__.py
+│   ├── auth_service.py
+│   ├── media_service.py
+│   ├── sync_service.py
+│   ├── backup_service.py
+│   └── sharing_service.py
+├── integrations/
+│   ├── __init__.py
+│   ├── http_client.py            # HTTP 429/timeout retry handling
+│   ├── oauth.py                  # OAuth authorization and callbacks
+│   ├── anilist.py
+│   ├── mal.py
+│   ├── simkl.py
+│   ├── trakt.py
+│   └── catalog_search.py
+├── routers/
+│   ├── __init__.py
+│   ├── core.py
+│   ├── auth.py
+│   ├── media.py
+│   ├── catalog.py
+│   ├── sync.py
+│   ├── sharing.py
+│   └── admin.py
+├── static/
+│   ├── js/
+│   │   ├── api.js
+│   │   ├── account.js
+│   │   ├── media.js
+│   │   ├── catalog.js
+│   │   ├── sync.js
+│   │   └── notifications.js
+│   ├── styles.css
+│   ├── tailwind-built.css
+│   ├── modals-account.html
+│   ├── modals-vault.html
+│   └── vendor/                  # Local Lucide, SheetJS and QRCode assets
+└── tests/
+    ├── __init__.py
+    ├── conftest.py
+    ├── test_auth.py
+    ├── test_security.py
+    ├── test_media.py
+    ├── test_sync.py
+    ├── test_oauth.py
+    ├── test_backups.py
+    ├── test_migrations.py
+    └── test_sharing.py
 ```
 
-Some build files are mentioned as proposed deliverables rather than verified repository contents. Runtime files such as `mediavault.db`, `-wal`, `-shm`, `.mediavault.key`, `.setup_token`, `.env`, `backups/` and `logs/` must not be committed.
+The architecture notes refer to a modular test suite as **nine modules**, while the supplied folder tree names eight `test_*.py` modules plus `conftest.py`. Use the actual repository contents as authoritative.
 
-## Key v6.1 changes
+## How the layers work
 
-### Database, configuration and backup safety
+1. **Frontend (`static/js/`)** sends JSON requests with the `mv_session` cookie and CSRF header.
+2. **Router (`routers/`)** receives the request, validates Pydantic schemas and enforces dependencies such as `get_current_user`.
+3. **Service (`services/`)** applies business rules, such as sync-lock behavior, undo snapshots or import conflict resolution.
+4. **Repository (`database/repositories/`)** reads/writes SQLite; **integration (`integrations/`)** calls provider APIs.
+5. **Response** returns structured JSON to update the UI.
 
-- Extracted migration and foreign-key rebuild logic into `db_migrations.py`, keeping `db.py` focused on vault operations.
-- Fail-closed master-key inspection: unreadable/locked encrypted databases must not trigger generation of a replacement key.
-- Pre-migration encrypted backup is mandatory and verified before schema modifications; migration aborts on failure.
-- Foreign-key checks validate `ON DELETE CASCADE` and preserve legacy/custom columns during table rebuilds.
-- Database connections are closed in `finally` blocks, including on exceptions.
-- Runtime paths can resolve under `MEDIAVAULT_DATA_DIR`, with explicit overrides respected.
-- Configuration is intended to be app-context-aware rather than shared mutable globals.
-- Restrictive file/directory permissions are applied to SQLite, WAL/SHM, keys, backups, logs and temporary decrypted verification files.
-- Backup-key rotation is intended to re-encrypt and verify historical `.db.enc` archives.
+## Main improvements over Flask v6.1
 
-### Sessions, first-run setup and account protection
+- Flask Blueprints become FastAPI `APIRouter` modules.
+- Request validation moves to Pydantic v2 models in `schemas.py`.
+- Authentication/admin guards use `Depends()` in `dependencies.py`.
+- Uvicorn serves the ASGI application; `asgi.py` provides a deployment entry point.
+- Provider integrations and database repositories are split into focused modules.
+- The frontend is divided into six JavaScript modules.
+- FastAPI generates interactive OpenAPI documentation at `/docs` when enabled.
 
-- Default session limits described in the v6.1 notes: **30-minute idle** and **7-day absolute** expiration.
-- First-admin creation requires a local, single-use `.setup_token` rather than only checking that the user table is empty.
-- Sensitive actions use step-up password reauthentication with a **five-minute** window; password change explicitly requires the current password.
-- Per-account throttling remains strict (noted as **5 attempts**) while the shared-IP threshold is higher (**25 attempts**) to reduce accidental household-wide lockouts.
-- Sensitive network information and physical database paths are removed from ordinary status responses or restricted to administrators.
+## Features retained
 
-### OAuth, proxy and browser security
+- Five categories: Anime, Manga/Manhwa/Manhua, Light/Web Novels, Movies and TV Shows (including K-Dramas).
+- One-click OAuth for AniList, MAL, Simkl and Trakt.
+- SQLite WAL, Argon2id, HttpOnly sessions, CSRF and encrypted OAuth secrets/backups.
+- Central Catalog, release reminders, progress tracking, import previews, undo, sharing and sync protection.
+- Local/LAN/Tailscale hosting and PWA static asset support.
+- Direct episode/chapter link templates using `{progress}` and `{next}` where supported.
 
-- OAuth callbacks require an active session whose user ID exactly matches the user bound to the consumed single-use OAuth state.
-- OAuth initiation validates the user and base URL; Host and reverse-proxy headers are validated against configured trust settings.
-- Optional `wsgi.py` supports a future Gunicorn deployment while retaining the Windows launcher.
-- CSP is tightened to `script-src 'self'`; inline event handlers must be removed throughout HTML and dynamically rendered JS, not just `index.html`.
-- OAuth popup completion moves to an external `/oauth-popup.js` endpoint.
-- URL sanitization and same-origin checks are applied to external links and popup messages.
-- QR codes use a local library rather than an external QR-generation service.
-- Service-worker cache cleanup is scoped to `mediavault-shell-` cache names only.
+## Run and verify
 
-### Frontend and usability
+```powershell
+python -m pip install --only-binary=:all: -r requirements.txt
+python app.py
+# Or for LAN/Tailscale IP mode
+python app.py --lan
+```
 
-- Uses local compiled Tailwind CSS and pinned local vendor scripts rather than development CDN fallbacks.
-- Retains five media categories, full-width search, and independent status/filter rows from v6.0.
-- Declarative `data-action` event delegation replaces inline `onclick`, `onsubmit` and related attributes.
-- Modal close buttons and backdrop clicks are intended to work consistently; `.hidden` visibility and light-theme contrast receive fixes.
+- App: `http://localhost:8080/index.html`
+- FastAPI interactive docs: `http://localhost:8080/docs`
+- Tests: `python -m pytest tests/ -v`
 
-## Module responsibilities
+For an Ubuntu deployment, the supplied guide describes Uvicorn bound to `127.0.0.1:8080`, a systemd service, and Tailscale Serve as the HTTPS entry point. Do not expose the API docs or administration endpoints to untrusted users without reviewing access controls.
 
-| Module | Responsibility |
-|---|---|
-| `config.py` | Data-dir paths, current-app config, encryption key checks, permissions, proxy settings |
-| `db_security.py` | First-run token, reauthentication, sessions, throttling, encryption and backups |
-| `db_migrations.py` | Pre-migration backups, foreign-key rebuilds and integrity checks |
-| `db.py` | Media CRUD, imports, snapshots, notifications, catalog and compatibility exports |
-| `app.py` | Flask routes, step-up checks, CSRF/CSP, host validation and admin permissions |
-| `oauth_sync.py` | OAuth state/session validation, provider requests and sync |
-| `wsgi.py` | Optional production WSGI application entry point |
-| `network.py` | Local/LAN/Tailscale server transport |
-| `sw.js` | Versioned static-shell cache with scoped cleanup |
-| `static/app-core.js` | Main UI, local QR generation, sanitization and delegated events |
-| `static/app-sync.js` | Provider OAuth, catalog and sync UI |
-| `static/app-notifications.js` | Reminders, notifications and delegated card actions |
-| `static/styles.css` | Dark/light themes, contrast and modal display rules |
+## Runtime and secret files
 
-## Verification checklist
+Keep `mediavault.db`, WAL/SHM files, `.env`, `.mediavault.key`, `.setup_token`, backups, logs and private TLS keys out of Git. Back up the master encryption key separately from encrypted `.db.enc` archives.
 
-- [ ] Fresh admin setup requires a valid single-use setup token.
-- [ ] Password changes and destructive admin operations enforce reauthentication.
-- [ ] Sessions expire at configured idle/absolute limits.
-- [ ] Existing encrypted databases never silently receive a replacement master key.
-- [ ] Backup failure aborts migration; foreign-key checks pass.
-- [ ] OAuth callbacks reject missing, mismatched or expired sessions.
-- [ ] Untrusted Host and proxy headers cannot change OAuth redirect origins.
-- [ ] No inline event handlers remain under strict CSP; all modal actions work.
-- [ ] No QR request reaches an external QR service.
-- [ ] Service-worker cleanup leaves unrelated caches untouched.
-- [ ] Light theme and modal close/backdrop behavior work on desktop/mobile.
-- [ ] Automated tests run on an isolated database and results are recorded.
+## Related documentation
 
-See [`DOCS_ARCHITECTURE.md`](DOCS_ARCHITECTURE.md) for the technical walkthrough and [`CHANGELOG.md`](CHANGELOG.md) for release notes. The existing `README.md` remains the primary setup guide.
+- [`README.md`](README.md): Setup, CLI maintenance and deployment.
+- [`MediaVault_v6.2_FastAPI_Architecture_and_Study_Guide.md`](MediaVault_v6.2_FastAPI_Architecture_and_Study_Guide.md): Developer study guide for the Flask-to-FastAPI migration.

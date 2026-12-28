@@ -2,9 +2,11 @@
 module.exports = {
   darkMode: 'class',
   content: [
-    './index.html',
-    './static/**/*.html',
-    './static/**/*.js'
+    "./index.html",
+    "./static/**/*.html",
+    "./static/js/**/*.js",
+    "./routers/**/*.py",
+    "./dependencies.py"
   ],
   theme: {
     extend: {}

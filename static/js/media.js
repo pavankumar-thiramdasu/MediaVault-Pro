@@ -1,590 +1,6 @@
 // ============================================================================
-// MediaVault Pro v6.1 — Core UI, Cookie Sessions, CSRF & First-Run Setup (app-core.js)
+// MediaVault Pro v6.2 — Library Rendering, Filters, Modals & Events (static/js/media.js)
 // ============================================================================
-// [DEV NOTE - Security & Privacy Upgrades in v6.1]:
-// - Session tokens are never stored in localStorage (HttpOnly cookie sessions).
-// - All API requests automatically attach the X-CSRF-Token header against CSRF.
-// - External api.qrserver.com fallback removed; QR codes render 100% locally.
-// - Built-in sanitizeExternalUrl() blocks javascript:/data: URIs across all views.
-// - Declarative event delegation binds index.html controls without inline JS.
-// ============================================================================
-
-let isSidebarExpanded = false;
-
-// --- MODULAR HTML PARTIAL LOADER (SPLITS INDEX.HTML INTO 3 CLEAN FILES) ---
-async function loadHtmlPartials() {
-    const container = document.getElementById('modals-root');
-    if (!container || document.getElementById('users-modal')) return;
-    const partials = ['/static/modals-account.html', '/static/modals-vault.html'];
-    for (const url of partials) {
-        try {
-            const res = await fetch(url, { cache: 'no-cache' });
-            if (res.ok) {
-                const html = await res.text();
-                container.insertAdjacentHTML('beforeend', html);
-            }
-        } catch (e) {}
-    }
-    if (typeof lucide !== 'undefined') lucide.createIcons();
-}
-
-function toggleSidebar() {
-    isSidebarExpanded = !isSidebarExpanded;
-    applySidebarState();
-}
-
-function closeSidebarOnMobile() {
-    if (window.innerWidth < 768 && isSidebarExpanded) {
-        isSidebarExpanded = false;
-        applySidebarState();
-    }
-}
-
-function applySidebarState() {
-    const sidebar = document.getElementById('app-sidebar');
-    const backdrop = document.getElementById('sidebar-backdrop');
-    const labels = document.querySelectorAll('.sidebar-label');
-    const tooltips = document.querySelectorAll('.sidebar-tooltip');
-    const buttons = document.querySelectorAll('.sidebar-btn, .type-nav-btn');
-
-    if (!sidebar) return;
-
-    if (isSidebarExpanded) {
-        sidebar.classList.remove('-translate-x-full', 'md:w-16');
-        sidebar.classList.add('translate-x-0', 'w-64', 'md:w-64');
-        if (backdrop) backdrop.classList.remove('hidden');
-
-        labels.forEach(el => el.classList.remove('hidden'));
-        tooltips.forEach(el => el.classList.add('!hidden'));
-        buttons.forEach(btn => {
-            btn.classList.remove('justify-center', 'md:justify-center');
-            btn.classList.add('justify-start', 'px-3');
-        });
-    } else {
-        sidebar.classList.add('-translate-x-full', 'md:w-16');
-        sidebar.classList.remove('translate-x-0', 'md:w-64');
-        if (backdrop) backdrop.classList.add('hidden');
-
-        labels.forEach(el => el.classList.add('hidden'));
-        tooltips.forEach(el => el.classList.remove('!hidden'));
-        buttons.forEach(btn => {
-            btn.classList.add('justify-center', 'md:justify-center');
-            btn.classList.remove('justify-start', 'px-3');
-        });
-    }
-}
-
-const READING_STATUSES = ['Reading', 'Caught Up', 'Completed', 'On Hold', 'Dropped', 'Plan to Read', 'To Review'];
-const WATCH_STATUSES = ['Watching', 'Caught Up', 'Completed', 'On Hold', 'Dropped', 'Plan to Watch', 'To Review'];
-const ALL_LIBRARY_TYPES = ['anime', 'manga', 'novel', 'movie', 'tv'];
-const PROGRESS_UNIT_LABELS = {
-    episodes: 'eps',
-    chapters: 'ch',
-    volumes: 'vols',
-    pages: 'pgs',
-    minutes: 'mins',
-    percent: '%'
-};
-
-function getStatusesForType(type) {
-    return (type === 'manga' || type === 'novel') ? READING_STATUSES : WATCH_STATUSES;
-}
-
-function getShortUnitLabel(item) {
-    const u = (item.progress_unit || '').toLowerCase();
-    if (PROGRESS_UNIT_LABELS[u]) return PROGRESS_UNIT_LABELS[u];
-    return (item.type === 'manga' || item.type === 'novel') ? 'ch' : 'eps';
-}
-
-// Application State
-let currentType = 'anime';
-let currentViewMode = 'grid';
-let currentGroupBy = 'status'; // 'status' | 'season' | 'franchise' | 'genre' | 'none'
-let currentSortBy = 'default'; // 'default' | 'season_desc' | 'season_asc' | 'score_desc' | 'progress_desc' | 'updated_desc' | 'title_asc'
-let currentStatusFilter = 'ALL'; // Also supports '__ARCHIVED__' and '__TRASH__'
-let currentTagFilter = 'ALL';
-let selectedGenres = new Set();
-let genreMatchMode = 'ALL'; // 'ALL' (AND) or 'ANY' (OR)
-let searchQuery = '';
-let searchDebounceTimer = null;
-const progressSaveTimers = {};
-const autoSyncTimers = {};
-let mediaItems = [];
-let db = null;
-let usePythonSQLite = false;
-let activeDetailItem = null;
-let activeNotifTab = 'all';
-
-// Guest / Presentation Mode & Multi-Select Bulk State
-let isGuestMode = false;
-let isBulkSelectMode = false;
-let selectedBulkIds = new Set();
-
-// Multi-User & Auth State
-let currentUser = null;
-let currentVaultOwner = 'me';
-let sharedUsersCache = [];
-let userSettingsCache = {};
-let serverOAuthConfigCache = {};
-
-function getSessionToken() {
-    // Transitional helper; cookie 'mv_session' is sent automatically by the browser.
-    return '';
-}
-
-function setSessionToken(token) {
-    // No-op in v6.1 HttpOnly cookie architecture.
-}
-
-async function apiFetch(url, options = {}) {
-    if (url === '/api/reminders/action' && options.body) {
-        try {
-            const parsed = JSON.parse(options.body);
-            if (parsed.action === 'dismiss') {
-                parsed.action = 'dismissed';
-                options.body = JSON.stringify(parsed);
-            }
-        } catch (e) {}
-    }
-    const headers = {
-        'X-Requested-With': 'MediaVault',
-        ...(currentUser && currentUser.csrf_token ? { 'X-CSRF-Token': currentUser.csrf_token } : {}),
-        ...(options.headers || {})
-    };
-    return fetch(url, { ...options, headers, credentials: 'same-origin' });
-}
-
-function isReadOnlyVault() {
-    return usePythonSQLite && currentVaultOwner !== 'me' && currentUser && currentVaultOwner !== currentUser.id;
-}
-
-// --- DARK / LIGHT THEME & GUEST PRESENTATION MODE (👁️) ---
-function initTheme() {
-    const savedTheme = localStorage.getItem('mediavault_theme') || 'dark';
-    if (savedTheme === 'light') document.documentElement.classList.remove('dark');
-    else document.documentElement.classList.add('dark');
-    updateThemeIcon();
-}
-
-function toggleTheme() {
-    const isDark = document.documentElement.classList.toggle('dark');
-    localStorage.setItem('mediavault_theme', isDark ? 'dark' : 'light');
-    updateThemeIcon();
-    showToast(`Switched to ${isDark ? 'Dark' : 'Light'} Mode`, 'info');
-}
-
-function updateThemeIcon() {
-    const icon = document.getElementById('theme-icon');
-    if (!icon) return;
-    const isDark = document.documentElement.classList.contains('dark');
-    icon.setAttribute('data-lucide', isDark ? 'sun' : 'moon');
-    if (typeof lucide !== 'undefined') lucide.createIcons();
-}
-
-function toggleGuestMode() {
-    isGuestMode = !isGuestMode;
-    const btn = document.getElementById('guest-mode-btn');
-    if (btn) {
-        btn.className = isGuestMode
-            ? 'px-2.5 py-2 bg-emerald-600 !text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow'
-            : 'px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5';
-    }
-    renderApp();
-    showToast(isGuestMode ? '👁️ Guest Mode ON (Personal notes & scores hidden)' : '👁️ Guest Mode OFF', 'info');
-}
-
-// --- HTML, JS & URL SANITIZATION HELPERS ---
-function escapeHtml(str) {
-    if (!str) return '';
-    return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-}
-
-function escapeJsString(str) {
-    if (!str) return '';
-    return String(str)
-        .replace(/\\/g, '\\\\')
-        .replace(/'/g, "\\'")
-        .replace(/"/g, '\\"')
-        .replace(/\r/g, '\\r')
-        .replace(/\n/g, '\\n');
-}
-
-function sanitizeExternalUrl(rawUrl, fallback = '') {
-    if (!rawUrl || typeof rawUrl !== 'string') return fallback;
-    const trimmed = rawUrl.trim();
-    if (!trimmed) return fallback;
-    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
-    try {
-        const parsed = new URL(trimmed, window.location.origin);
-        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-            return parsed.href;
-        }
-    } catch (e) {}
-    return fallback;
-}
-
-function formatNotesWithSpoilers(rawText) {
-    if (!rawText) return '';
-    const safe = escapeHtml(rawText);
-    return safe.replace(
-        /\|\|(.+?)\|\|/g,
-        `<span data-spoiler-toggle="true" class="blur-sm bg-slate-800 px-1.5 py-0.5 rounded cursor-pointer select-none transition-all" title="Click to reveal spoiler">$1</span>`
-    );
-}
-
-// --- ALWAYS-VISIBLE TOASTS WITH INTERACTIVE "UNDO" BUTTON ---
-function showToast(message, type = 'info', undoOption = null) {
-    const container = document.getElementById('toast-container');
-    if (container) {
-        const toast = document.createElement('div');
-        const bg = type === 'success'
-            ? 'bg-emerald-600 border-emerald-400/50'
-            : (type === 'error' ? 'bg-red-600 border-red-400/50' : 'bg-indigo-600 border-indigo-400/50');
-        toast.className = `px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold !text-white transition-all transform translate-y-2 opacity-0 flex items-center justify-between gap-3 pointer-events-auto ${bg}`;
-
-        const msgSpan = document.createElement('span');
-        msgSpan.textContent = String(message || '');
-        toast.appendChild(msgSpan);
-
-        if (undoOption) {
-            const undoBtn = document.createElement('button');
-            undoBtn.type = 'button';
-            undoBtn.className = 'px-2.5 py-1 bg-black/30 hover:bg-black/50 !text-white rounded-lg text-[11px] font-bold uppercase tracking-wider shrink-0 border border-white/25 transition-all';
-            undoBtn.innerText = '↩ Undo';
-            undoBtn.onclick = async () => {
-                toast.remove();
-                if (typeof undoOption === 'function') {
-                    await undoOption();
-                } else if (typeof undoOption === 'string') {
-                    await triggerUndoSnapshot(undoOption);
-                }
-            };
-            toast.appendChild(undoBtn);
-        }
-
-        container.appendChild(toast);
-        requestAnimationFrame(() => toast.classList.remove('translate-y-2', 'opacity-0'));
-        const duration = undoOption ? 6500 : 4000;
-        setTimeout(() => {
-            if (toast.parentNode) {
-                toast.classList.add('opacity-0', 'translate-y-2');
-                setTimeout(() => toast.remove(), 300);
-            }
-        }, duration);
-    }
-}
-
-async function triggerUndoSnapshot(snapshotId = null) {
-    if (!usePythonSQLite || isReadOnlyVault()) return;
-    try {
-        const res = await apiFetch('/api/undo/restore', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ snapshot_id: snapshotId })
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-            await loadItems();
-            renderApp();
-            showToast(data.message || 'Rolled back change!', 'success');
-        } else {
-            showToast(data.message || 'Nothing to undo', 'error');
-        }
-    } catch (e) {
-        showToast('Failed to restore undo snapshot', 'error');
-    }
-}
-
-function copyToClipboard(text) {
-    if (!text) return;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(() => {
-            showToast('Copied to clipboard!', 'success');
-        }).catch(() => {
-            fallbackCopyToClipboard(text);
-        });
-        return;
-    }
-    fallbackCopyToClipboard(text);
-}
-
-function fallbackCopyToClipboard(text) {
-    const el = document.createElement('textarea');
-    el.value = text;
-    document.body.appendChild(el);
-    el.select();
-    document.execCommand('copy');
-    document.body.removeChild(el);
-    showToast('Copied to clipboard!', 'success');
-}
-
-// --- SEPARATE TOP-BAR NOTIFICATION BADGES & TAB SWITCHER ---
-function refreshSeparateBadgeCounts() {
-    const remBadge = document.getElementById('reminder-badge-count');
-    const sysBadge = document.getElementById('notif-badge-count');
-    const remCount = (typeof globalReleaseAlerts !== 'undefined' && Array.isArray(globalReleaseAlerts)) ? globalReleaseAlerts.length : 0;
-    const sysCount = (typeof appSystemNotifications !== 'undefined' && Array.isArray(appSystemNotifications)) ? appSystemNotifications.length : 0;
-
-    if (remBadge) {
-        if (remCount > 0) {
-            remBadge.innerText = remCount;
-            remBadge.classList.remove('hidden');
-        } else {
-            remBadge.classList.add('hidden');
-        }
-    }
-    if (sysBadge) {
-        if (sysCount > 0) {
-            sysBadge.innerText = sysCount;
-            sysBadge.classList.remove('hidden');
-        } else {
-            sysBadge.classList.add('hidden');
-        }
-    }
-}
-
-function openNotificationsModalView(tabMode = 'all') {
-    activeNotifTab = tabMode;
-    if (typeof openNotificationsModal === 'function') {
-        openNotificationsModal();
-    }
-    switchNotificationsTab(tabMode);
-    refreshSeparateBadgeCounts();
-}
-
-function switchNotificationsTab(tabMode) {
-    activeNotifTab = tabMode;
-    const remSec = document.getElementById('reminders-section-wrapper');
-    const sysSec = document.getElementById('system-notifs-section-wrapper');
-    const btnAll = document.getElementById('notif-tab-all');
-    const btnRem = document.getElementById('notif-tab-reminders');
-    const btnSys = document.getElementById('notif-tab-system');
-
-    if (remSec && sysSec) {
-        remSec.classList.toggle('hidden', tabMode === 'system');
-        sysSec.classList.toggle('hidden', tabMode === 'reminders');
-    }
-
-    const activeCls = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 !text-white shadow';
-    const inactiveCls = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-slate-400 hover:text-white border border-slate-800';
-    if (btnAll) btnAll.className = tabMode === 'all' ? activeCls : inactiveCls;
-    if (btnRem) btnRem.className = tabMode === 'reminders' ? activeCls : inactiveCls;
-    if (btnSys) btnSys.className = tabMode === 'system' ? activeCls : inactiveCls;
-}
-
-async function fetchCalendarAndNotifications() {
-    if (typeof fetchAppNotificationsAndReminders === 'function') {
-        await fetchAppNotificationsAndReminders();
-        refreshSeparateBadgeCounts();
-    }
-}
-
-// --- MULTI-USER AUTHENTICATION, LOCKING & FIRST-RUN SETUP ---
-function showLockOverlay(errorText = '', isFirstRunSetup = false) {
-    const overlay = document.getElementById('auth-lock-overlay');
-    const loginForm = document.getElementById('login-form');
-    const setupForm = document.getElementById('first-run-setup-form');
-    const titleEl = document.getElementById('auth-overlay-title');
-    const subEl = document.getElementById('auth-overlay-subtitle');
-
-    if (isFirstRunSetup) {
-        if (titleEl) titleEl.innerText = 'Welcome to MediaVault';
-        if (subEl) subEl.innerText = 'Create your initial administrator account (min 9 characters)';
-        if (loginForm) loginForm.classList.add('hidden');
-        if (setupForm) setupForm.classList.remove('hidden');
-    } else {
-        if (titleEl) titleEl.innerText = 'MediaVault Locked';
-        if (subEl) subEl.innerText = 'Sign in to unlock your personal vault & 1-Click OAuth sync';
-        if (setupForm) setupForm.classList.add('hidden');
-        if (loginForm) loginForm.classList.remove('hidden');
-    }
-
-    const errEl = document.getElementById(isFirstRunSetup ? 'setup-error-msg' : 'login-error-msg');
-    if (errEl) {
-        if (errorText) {
-            errEl.innerText = errorText;
-            errEl.classList.remove('hidden');
-        } else {
-            errEl.classList.add('hidden');
-        }
-    }
-    if (overlay) overlay.classList.remove('hidden');
-    if (typeof lucide !== 'undefined') lucide.createIcons();
-}
-
-function hideLockOverlay() {
-    const overlay = document.getElementById('auth-lock-overlay');
-    if (overlay) overlay.classList.add('hidden');
-}
-
-async function handleLoginSubmit(e) {
-    e.preventDefault();
-    const username = document.getElementById('login-username').value.trim();
-    const password = document.getElementById('login-password').value;
-    const errEl = document.getElementById('login-error-msg');
-    errEl.classList.add('hidden');
-
-    try {
-        const res = await apiFetch('/api/auth/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
-            errEl.innerText = data.error || 'Login failed';
-            errEl.classList.remove('hidden');
-            return;
-        }
-        currentUser = data.user;
-        userSettingsCache = data.settings || {};
-        sharedUsersCache = data.shared_users || [];
-        serverOAuthConfigCache = data.server_oauth_config || {};
-        if (typeof appSystemNotifications !== 'undefined') {
-            appSystemNotifications = data.notifications || [];
-        }
-        currentVaultOwner = 'me';
-        document.getElementById('login-password').value = '';
-        hideLockOverlay();
-        updateUserUIHeader();
-        await loadItems();
-        renderApp();
-        if (typeof refreshOAuthStatusBadges === 'function') refreshOAuthStatusBadges();
-        await fetchCalendarAndNotifications();
-        showToast(`Unlocked ${currentUser.username}'s Vault!`, 'success');
-    } catch (err) {
-        errEl.innerText = 'Network error connecting to server';
-        errEl.classList.remove('hidden');
-    }
-}
-
-async function handleFirstRunSetupSubmit(e) {
-    e.preventDefault();
-    const username = document.getElementById('setup-username').value.trim();
-    const password = document.getElementById('setup-password').value;
-    const confirmPw = document.getElementById('setup-password-confirm').value;
-    const errEl = document.getElementById('setup-error-msg');
-    errEl.classList.add('hidden');
-
-    if (password !== confirmPw) {
-        errEl.innerText = 'Passwords do not match.';
-        errEl.classList.remove('hidden');
-        return;
-    }
-    if (password.length < 9) {
-        errEl.innerText = 'Password must be at least 9 characters long.';
-        errEl.classList.remove('hidden');
-        return;
-    }
-
-    try {
-        const res = await apiFetch('/api/auth/setup', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
-            errEl.innerText = data.error || 'Setup failed';
-            errEl.classList.remove('hidden');
-            return;
-        }
-        currentUser = data.user;
-        userSettingsCache = data.settings || {};
-        sharedUsersCache = data.shared_users || [];
-        serverOAuthConfigCache = data.server_oauth_config || {};
-        currentVaultOwner = 'me';
-        hideLockOverlay();
-        updateUserUIHeader();
-        await loadItems();
-        renderApp();
-        showToast(`🎉 Initial Administrator Account Created! Welcome, ${currentUser.username}.`, 'success');
-    } catch (err) {
-        errEl.innerText = 'Network error connecting to server';
-        errEl.classList.remove('hidden');
-    }
-}
-
-async function lockVaultSession() {
-    if (usePythonSQLite) {
-        try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
-    }
-    currentUser = null;
-    userSettingsCache = {};
-    mediaItems = [];
-    if (typeof appSystemNotifications !== 'undefined') appSystemNotifications = [];
-    if (typeof globalReleaseAlerts !== 'undefined') globalReleaseAlerts = [];
-    refreshSeparateBadgeCounts();
-    closeUsersModal();
-    closeSidebarOnMobile();
-    renderApp();
-    showLockOverlay();
-    showToast('Signed out of vault', 'info');
-}
-
-async function logoutAllDevices() {
-    if (!confirm('Sign out of all active sessions across every browser and device?')) return;
-    try {
-        const res = await apiFetch('/api/auth/logout-all', { method: 'POST' });
-        if (res.ok) {
-            currentUser = null;
-            mediaItems = [];
-            closeUsersModal();
-            renderApp();
-            showLockOverlay();
-            showToast('Signed out of all devices successfully.', 'success');
-        }
-    } catch (e) {
-        showToast('Failed to revoke sessions', 'error');
-    }
-}
-
-function updateUserUIHeader() {
-    const isAdmin = currentUser && currentUser.role === 'admin';
-    const sub = document.getElementById('sidebar-user-subtitle');
-    if (sub && currentUser) {
-        sub.innerText = isAdmin ? `${currentUser.username} (Admin)` : `${currentUser.username}'s Vault`;
-    }
-
-    const usersBtnLabel = document.getElementById('sidebar-users-btn-label');
-    const usersBtnTooltip = document.getElementById('sidebar-users-btn-tooltip');
-    const usersModalHeading = document.getElementById('users-modal-heading');
-    const labelText = isAdmin ? 'Account, Sharing & Admin' : 'Account & List Sharing';
-    if (usersBtnLabel) usersBtnLabel.innerText = labelText;
-    if (usersBtnTooltip) usersBtnTooltip.innerText = labelText;
-    if (usersModalHeading) usersModalHeading.innerText = labelText;
-
-    const sel = document.getElementById('vault-owner-select');
-    if (sel && currentUser) {
-        const prevVal = currentVaultOwner;
-        sel.innerHTML = `<option value="me">My Vault (${escapeHtml(currentUser.username)})</option>` +
-            sharedUsersCache.map(u => `<option value="${escapeHtml(u.id)}">Shared: ${escapeHtml(u.username)} (${u.item_count || 0} shared)</option>`).join('');
-        sel.value = (prevVal === 'me' || sharedUsersCache.some(u => u.id === prevVal)) ? prevVal : 'me';
-    }
-    const banner = document.getElementById('shared-vault-banner');
-    const bannerTxt = document.getElementById('shared-vault-banner-text');
-    if (banner) {
-        if (isReadOnlyVault()) {
-            const ownerObj = sharedUsersCache.find(u => u.id === currentVaultOwner);
-            bannerTxt.innerText = `Viewing ${ownerObj ? ownerObj.username : 'User'}'s Shared List (Read-Only)`;
-            banner.classList.remove('hidden');
-        } else {
-            banner.classList.add('hidden');
-        }
-    }
-}
-
-async function switchVaultOwner(ownerId) {
-    currentVaultOwner = ownerId || 'me';
-    updateUserUIHeader();
-    await loadItems();
-    renderApp();
-}
 
 // --- WEEKLY RELEASE CALENDAR MODAL ---
 function openCalendarModal() {
@@ -622,13 +38,17 @@ function openCalendarModal() {
 }
 
 function closeCalendarModal() {
-    const modal = document.getElementById('calendar-modal');
-    if (modal) modal.classList.add('hidden');
+    closeModalById('calendar-modal');
 }
 
 // --- PICK FOR ME / SPIN THE WHEEL ---
 function spinTheWheel() {
-    const eligible = mediaItems.filter(i => i.type === currentType && !i.is_archived && !i.is_trashed && ['Plan to Watch', 'Plan to Read', 'Watching', 'Reading', 'To Review'].includes(i.status));
+    const eligible = mediaItems.filter(i =>
+        i.type === currentType &&
+        !i.is_archived &&
+        !i.is_trashed &&
+        ['Plan to Watch', 'Plan to Read', 'Watching', 'Reading', 'To Review'].includes(i.status)
+    );
     if (eligible.length === 0) {
         showToast('No unwatched/unread items found in this category!', 'error');
         return;
@@ -663,62 +83,7 @@ async function quickCaptureToInbox() {
     showToast(`📥 Captured "${item.title}" to your "To Review" Inbox!`, 'success');
 }
 
-// --- SELECTIVE LIST SHARING & LIBRARY CONSISTENCY CHECKER ---
-function updateSharedCounterLabel() {
-    const counterEl = document.getElementById('shared-items-counter');
-    if (!counterEl) return;
-    const activeList = mediaItems.filter(i => !i.is_trashed);
-    if (isReadOnlyVault()) {
-        counterEl.innerText = `${activeList.length} shared`;
-        return;
-    }
-    const sharedCount = activeList.filter(i => i.is_shared).length;
-    counterEl.innerText = `${sharedCount} / ${activeList.length}`;
-}
-
-async function toggleItemShare(id) {
-    if (isReadOnlyVault()) return;
-    const item = mediaItems.find(i => i.id === id);
-    if (!item) return;
-    item.is_shared = !item.is_shared;
-
-    if (usePythonSQLite) {
-        await apiFetch('/api/items/share', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mode: 'single', item_id: id, is_shared: item.is_shared })
-        });
-    } else {
-        await saveItemToDB(item);
-    }
-    updateSharedCounterLabel();
-    renderApp();
-    if (activeDetailItem && activeDetailItem.id === id) refreshDetailShareBadge(item);
-    showToast(item.is_shared ? `"${item.title}" added to Shared List` : `"${item.title}" set to Private`, 'info');
-}
-
-async function bulkShareItems(mode, statusFilter = null) {
-    if (isReadOnlyVault()) {
-        showToast('Switch back to My Vault first!', 'error');
-        return;
-    }
-    try {
-        const res = await apiFetch('/api/items/share', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mode, status: statusFilter })
-        });
-        if (res.ok) {
-            await loadItems();
-            renderApp();
-            await refreshUsersModalData();
-            showToast('Updated shared titles!', 'success');
-        }
-    } catch (e) {
-        showToast('Failed to update shared items', 'error');
-    }
-}
-
+// --- LIBRARY CONSISTENCY CHECKER ---
 async function runVaultDeduplication() {
     if (isReadOnlyVault()) return;
     try {
@@ -731,7 +96,7 @@ async function runVaultDeduplication() {
         if (res.ok && data.success) {
             await loadItems();
             renderApp();
-            await fetchCalendarAndNotifications();
+            if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
             const msg = `Consistency Check: ${data.merged_duplicates || 0} duplicates merged, ${data.repaired_types || 0} types fixed, ${data.fixed_progress || 0} progress fixed.`;
             showToast(msg, 'success', data.snapshot_id || null);
         }
@@ -806,491 +171,7 @@ async function executeBulkAction(updatesObj, label = 'Bulk update') {
     }
 }
 
-// --- ACCOUNT, SHARING, VERIFIED BACKUPS & ADMIN MODAL ---
-async function openUsersModal() {
-    if (!usePythonSQLite) {
-        showToast('Run python app.py to use Multi-User & List Sharing!', 'error');
-        return;
-    }
-    const m = document.getElementById('users-modal');
-    if (m) m.classList.remove('hidden');
-    await refreshUsersModalData();
-}
-
-function closeUsersModal() {
-    const m = document.getElementById('users-modal');
-    if (m) m.classList.add('hidden');
-}
-
-async function clearAdminErrorLogs() {
-    const res = await apiFetch('/api/admin/error-logs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'clear' })
-    });
-    if (res.ok) {
-        await refreshUsersModalData();
-        showToast('Cleared redacted error logs!', 'success');
-    }
-}
-
-async function restoreAdminBackupSnapshot(filename) {
-    if (!confirm(`Restore database snapshot "${filename}"?\n(A pre-restore safety backup of your current vault will be saved automatically first.)`)) return;
-    const res = await apiFetch('/api/admin/restore-backup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename })
-    });
-    const data = await res.json();
-    if (res.ok && data.success) {
-        await loadItems();
-        renderApp();
-        await refreshUsersModalData();
-        showToast(data.message, 'success');
-    } else {
-        showToast(data.message || 'Restore failed', 'error');
-    }
-}
-
-async function downloadAdminBackupSnapshot(filename, decryptForDownload = false) {
-    try {
-        let query = `/api/admin/download-backup?file=${encodeURIComponent(filename)}`;
-        let outName = filename;
-        if (decryptForDownload) {
-            if (!confirm(`Download a DECRYPTED plaintext SQLite (.db) copy of "${filename}"?\n\nClick Cancel to keep backups encrypted at rest.`)) {
-                return;
-            }
-            query += '&decrypt=true&confirm_plaintext=true';
-            if (outName.endsWith('.enc')) {
-                outName = outName.slice(0, -4);
-            }
-        }
-        const res = await apiFetch(query);
-        if (!res.ok) {
-            let errMsg = 'Failed to download backup file';
-            try {
-                const errData = await res.json();
-                if (errData && errData.error) errMsg = errData.error;
-            } catch (_) {}
-            showToast(errMsg, 'error');
-            return;
-        }
-        const blob = await res.blob();
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = outName;
-        a.click();
-        showToast(`Downloaded ${outName}`, 'success');
-    } catch (e) {
-        showToast('Download error', 'error');
-    }
-}
-
-async function refreshUsersModalData() {
-    try {
-        const res = await apiFetch('/api/users', { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = await res.json();
-        currentUser = data.me;
-        sharedUsersCache = data.shared_users || [];
-        updateUserUIHeader();
-        updateSharedCounterLabel();
-
-        const isAdmin = currentUser.role === 'admin';
-        document.getElementById('profile-username-label').innerText = isAdmin
-            ? `${currentUser.username} (ADMIN)`
-            : currentUser.username;
-        document.getElementById('share-my-list-checkbox').checked = !!currentUser.share_list;
-        const unameInput = document.getElementById('self-new-username');
-        if (unameInput) unameInput.value = currentUser.username;
-
-        const sharedBox = document.getElementById('shared-users-list');
-        if (sharedUsersCache.length === 0) {
-            sharedBox.innerHTML = `<p class="text-xs text-slate-500 col-span-2">No other users have enabled vault sharing right now.</p>`;
-        } else {
-            sharedBox.innerHTML = sharedUsersCache.map(u => `
-                <div class="bg-slate-900 p-3 rounded-xl border border-slate-800 flex items-center justify-between gap-2">
-                    <div>
-                        <p class="text-xs font-bold text-white">${escapeHtml(u.username)}</p>
-                        <p class="text-[11px] text-slate-400">${u.item_count || 0} shared title(s)</p>
-                    </div>
-                    <button type="button" onclick="closeUsersModal(); switchVaultOwner('${escapeJsString(u.id)}');" class="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 !text-white rounded-lg text-xs font-semibold">
-                        View Shared List
-                    </button>
-                </div>
-            `).join('');
-        }
-
-        const adminSec = document.getElementById('admin-management-section');
-        const adminList = document.getElementById('admin-users-list');
-        const secLogsBox = document.getElementById('admin-security-logs-list');
-        const errLogsBox = document.getElementById('admin-error-logs-list');
-        const backupsBox = document.getElementById('admin-verified-backups-list');
-
-        if (isAdmin && data.all_users) {
-            adminSec.classList.remove('hidden');
-            adminList.innerHTML = data.all_users.map(u => {
-                const isSelf = u.id === currentUser.id;
-                const lockBadge = u.is_locked
-                    ? `<span class="px-2 py-0.5 text-[10px] font-bold uppercase bg-red-500/20 text-red-400 border border-red-500/30 rounded">Locked</span>`
-                    : `<span class="px-2 py-0.5 text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded">Active</span>`;
-                return `
-                    <div class="bg-slate-900 p-3 rounded-xl border border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                        <div class="flex items-center gap-2.5">
-                            ${lockBadge}
-                            <div>
-                                <p class="text-xs font-bold text-white">${escapeHtml(u.username)} <span class="text-[10px] text-indigo-400 uppercase ml-1">(${escapeHtml(u.role)})</span></p>
-                                <p class="text-[10px] text-slate-400">${u.item_count || 0} total (${u.shared_item_count || 0} shared) • ${u.share_list ? 'Sharing Enabled' : 'Private'}</p>
-                            </div>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-1.5">
-                            <button type="button" onclick="adminResetUserPassword('${escapeJsString(u.id)}', '${escapeJsString(u.username)}')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-medium">Reset Password</button>
-                            ${!isSelf ? `
-                                <button type="button" onclick="adminToggleUserLock('${escapeJsString(u.id)}', ${!u.is_locked})" class="px-2.5 py-1 ${u.is_locked ? 'bg-emerald-600/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'} rounded-lg text-[11px] font-semibold">
-                                    ${u.is_locked ? 'Unlock' : 'Lock'}
-                                </button>
-                                <button type="button" onclick="adminDeleteUser('${escapeJsString(u.id)}', '${escapeJsString(u.username)}')" class="px-2.5 py-1 bg-red-500/20 text-red-300 rounded-lg text-[11px] font-semibold">Delete</button>
-                            ` : `<span class="text-[10px] text-slate-500 px-2">Current Admin</span>`}
-                        </div>
-                    </div>
-                `;
-            }).join('');
-
-            if (backupsBox && data.verified_backups) {
-                backupsBox.innerHTML = data.verified_backups.slice(0, 8).map(b => `
-                    <div class="bg-slate-900 px-3 py-2 rounded-lg border border-slate-800 text-[11px] flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                            <span class="font-mono font-bold text-slate-200">${escapeHtml(b.filename)}</span>
-                            <span class="ml-2 px-1.5 py-0.2 rounded text-[9px] font-bold ${b.verified ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400'}">${b.verified ? '✓ PRAGMA OK' : 'INVALID'}</span>
-                            <span class="text-slate-500 text-[10px] ml-2">${b.size_kb} KB • ${escapeHtml(b.created_at)}</span>
-                        </div>
-                        <div class="flex items-center gap-1.5">
-                            <button type="button" onclick="downloadAdminBackupSnapshot('${escapeJsString(b.filename)}', false)" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Download .enc</button>
-                            ${b.encrypted ? `<button type="button" onclick="downloadAdminBackupSnapshot('${escapeJsString(b.filename)}', true)" class="px-2 py-1 bg-slate-900 hover:bg-slate-800 text-slate-400 border border-slate-700 rounded text-[10px] font-medium" title="Requires explicit confirmation">Decrypt .db</button>` : ''}
-                            ${b.verified ? `<button type="button" onclick="restoreAdminBackupSnapshot('${escapeJsString(b.filename)}')" class="px-2 py-1 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded text-[10px] font-semibold">Restore</button>` : ''}
-                        </div>
-                    </div>
-                `).join('') || '<p class="text-xs text-slate-500">No backup snapshots yet.</p>';
-            }
-
-            if (secLogsBox && data.security?.logs) {
-                secLogsBox.innerHTML = data.security.logs.slice(0, 10).map(l => `
-                    <div class="bg-slate-900 px-3 py-2 rounded-lg border border-slate-800 text-[11px] flex items-center justify-between gap-2 font-mono">
-                        <div>
-                            <span class="text-indigo-400 font-bold">${escapeHtml(l.action)}</span>
-                            <span class="text-slate-400 ml-2">(${escapeHtml(l.username || 'System')})</span>
-                            <span class="text-slate-500 text-[10px] ml-2">${escapeHtml(l.details || '')}</span>
-                        </div>
-                        <span class="text-slate-500 text-[10px]">${escapeHtml(l.timestamp.replace('T', ' ').substring(0, 19))}</span>
-                    </div>
-                `).join('') || '<p class="text-xs text-slate-500">No security logs recorded yet.</p>';
-            }
-
-            if (errLogsBox) {
-                const errLogs = data.error_logs || [];
-                errLogsBox.innerHTML = errLogs.slice(0, 15).map(e => `
-                    <div class="bg-slate-900 px-3 py-2 rounded-lg border border-red-900/30 text-[11px] space-y-1 font-mono">
-                        <div class="flex items-center justify-between gap-2">
-                            <span class="text-rose-400 font-bold">[${escapeHtml(e.source)}] ${escapeHtml(e.message)}</span>
-                            <span class="text-slate-500 text-[10px] shrink-0">${escapeHtml((e.timestamp || '').replace('T', ' ').substring(0, 19))}</span>
-                        </div>
-                        ${e.details ? `<p class="text-[10px] text-slate-400 break-all">${escapeHtml(e.details)}</p>` : ''}
-                    </div>
-                `).join('') || '<p class="text-xs text-emerald-400/80">✓ Zero application or sync errors logged.</p>';
-            }
-        } else {
-            adminSec.classList.add('hidden');
-        }
-        if (typeof lucide !== 'undefined') lucide.createIcons();
-    } catch (e) {}
-}
-
-async function updateMyUserPreferences() {
-    const shareList = document.getElementById('share-my-list-checkbox').checked;
-    const res = await apiFetch('/api/users/preferences', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ share_list: shareList })
-    });
-    if (res.ok) {
-        if (currentUser) currentUser.share_list = shareList;
-        showToast(shareList ? 'Sharing enabled!' : 'Vault is now private.', 'success');
-    }
-}
-
-async function changeOwnUsername() {
-    const newUname = document.getElementById('self-new-username').value.trim();
-    if (!newUname || newUname.length < 2) {
-        showToast('Username must be at least 2 characters', 'error');
-        return;
-    }
-    const res = await apiFetch('/api/users/preferences', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ new_username: newUname })
-    });
-    const data = await res.json();
-    if (res.ok && data.success) {
-        if (data.user) currentUser = data.user;
-        updateUserUIHeader();
-        await refreshUsersModalData();
-        showToast(`Username updated to "${currentUser.username}"!`, 'success');
-    } else {
-        showToast(data.error || 'Could not update username', 'error');
-    }
-}
-
-async function changeOwnPassword() {
-    const newPw = document.getElementById('self-new-password').value;
-    if (!newPw || newPw.length < 9) {
-        showToast('Password must be at least 9 characters long.', 'error');
-        return;
-    }
-    const res = await apiFetch('/api/users/preferences', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ new_password: newPw })
-    });
-    const data = await res.json();
-    if (res.ok && data.success) {
-        document.getElementById('self-new-password').value = '';
-        const noticeBanner = document.getElementById('legacy-password-warning-banner');
-        if (noticeBanner) noticeBanner.classList.add('hidden');
-        showToast('Password updated securely with Argon2id!', 'success');
-    } else {
-        showToast(data.error || 'Could not update password', 'error');
-    }
-}
-
-async function adminCreateUser(e) {
-    e.preventDefault();
-    const username = document.getElementById('admin-new-username').value.trim();
-    const password = document.getElementById('admin-new-password').value;
-    const role = document.getElementById('admin-new-role').value;
-    if (password.length < 9) {
-        showToast('Password must be at least 9 characters long.', 'error');
-        return;
-    }
-    const res = await apiFetch('/api/admin/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'create', username, password, role })
-    });
-    const data = await res.json();
-    if (res.ok && data.success) {
-        document.getElementById('admin-new-username').value = '';
-        document.getElementById('admin-new-password').value = '';
-        showToast(`Created user "${username}"!`, 'success');
-        await refreshUsersModalData();
-    } else {
-        showToast(data.error || 'Failed to create user', 'error');
-    }
-}
-
-async function adminToggleUserLock(userId, lockState) {
-    const res = await apiFetch('/api/admin/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'toggle_lock', user_id: userId, is_locked: lockState })
-    });
-    if (res.ok) await refreshUsersModalData();
-}
-
-async function adminResetUserPassword(userId, username) {
-    const newPw = prompt(`Enter new Password for '${username}' (min 9 chars):`);
-    if (!newPw) return;
-    if (newPw.length < 9) {
-        showToast('Password must be at least 9 characters long.', 'error');
-        return;
-    }
-    const res = await apiFetch('/api/admin/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'reset_password', user_id: userId, new_password: newPw })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-        showToast(`Password reset for '${username}'! All their active sessions were revoked.`, 'success');
-        await refreshUsersModalData();
-    } else {
-        showToast(data.error || 'Reset failed', 'error');
-    }
-}
-
-async function adminDeleteUser(userId, username) {
-    if (!confirm(`Delete user '${username}' and all of their vault items permanently?`)) return;
-    const res = await apiFetch('/api/admin/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'delete', user_id: userId })
-    });
-    if (res.ok) await refreshUsersModalData();
-}
-
-async function copySharedItemToMyVault(item) {
-    if (!item) return;
-    const res = await apiFetch('/api/items/clone', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: [{ ...item, is_shared: false }] })
-    });
-    if (res.ok) showToast(`Copied "${item.title}" to your Vault!`, 'success');
-}
-
-async function copyAllSharedToMyVault() {
-    if (!isReadOnlyVault() || mediaItems.length === 0) return;
-    const res = await apiFetch('/api/items/clone', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: mediaItems })
-    });
-    if (res.ok) showToast(`Copied ${mediaItems.length} shared items into your Vault!`, 'success');
-}
-
-function copyByIdToMyVault(id) {
-    const item = mediaItems.find(i => i.id === id);
-    if (item) copySharedItemToMyVault(item);
-}
-
-// --- HYBRID STORAGE ENGINE (SQLite + IndexedDB Fallback) ---
-function initDB() {
-    return new Promise((resolve, reject) => {
-        const req = indexedDB.open('MediaVaultProDB_v6', 1);
-        req.onupgradeneeded = (e) => {
-            const dbInstance = e.target.result;
-            if (!dbInstance.objectStoreNames.contains('media')) dbInstance.createObjectStore('media', { keyPath: 'id' });
-        };
-        req.onsuccess = (e) => { db = e.target.result; resolve(db); };
-        req.onerror = (e) => reject(e);
-    });
-}
-
-async function checkPythonBackend() {
-    const badge = document.getElementById('db-mode-badge');
-    // Remove obsolete localStorage session token on migration without using it as auth fallback
-    try {
-        localStorage.removeItem('mediavault_session_token');
-    } catch (e) {}
-
-    try {
-        const res = await apiFetch('/api/status', { cache: 'no-store' });
-        if (res.ok) {
-            const data = await res.json();
-            usePythonSQLite = true;
-            if (badge) badge.innerText = 'SQLite v6.1';
-
-            // Check if first-run setup is required (0 users in database)
-            if (data.setup_required) {
-                showLockOverlay('', true);
-                return true;
-            }
-
-            if (!data.authenticated) {
-                showLockOverlay();
-                return true;
-            }
-            currentUser = data.user;
-            userSettingsCache = data.settings || {};
-            sharedUsersCache = data.shared_users || [];
-            serverOAuthConfigCache = data.server_oauth_config || {};
-            if (typeof appSystemNotifications !== 'undefined') {
-                appSystemNotifications = data.notifications || [];
-            }
-            hideLockOverlay();
-            updateUserUIHeader();
-            await fetchCalendarAndNotifications();
-            return true;
-        }
-    } catch (e) {
-        usePythonSQLite = false;
-    }
-    if (badge) badge.innerText = 'IndexedDB Mode';
-    return false;
-}
-
-async function getAllItemsFromDB() {
-    if (usePythonSQLite) {
-        if (!currentUser) return [];
-        const ownerParam = currentVaultOwner === 'me' ? currentUser.id : currentVaultOwner;
-        const res = await apiFetch(`/api/items?owner_id=${encodeURIComponent(ownerParam)}&include_archived=true&include_trashed=true`, { cache: 'no-store' });
-        if (res.status === 401) { showLockOverlay(); return []; }
-        return res.ok ? (await res.json() || []) : [];
-    }
-    return new Promise((resolve) => {
-        if (!db) return resolve([]);
-        const req = db.transaction('media', 'readonly').objectStore('media').getAll();
-        req.onsuccess = () => resolve(req.result || []);
-        req.onerror = () => resolve([]);
-    });
-}
-
-async function saveItemToDB(item) {
-    if (isReadOnlyVault()) return item;
-    if (usePythonSQLite) {
-        await apiFetch('/api/items', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(item)
-        });
-        return item;
-    }
-    return new Promise((resolve) => {
-        if (!db) return resolve(item);
-        const req = db.transaction('media', 'readwrite').objectStore('media').put(item);
-        req.onsuccess = () => resolve(item);
-    });
-}
-
-async function saveItemsBatchToDB(itemsList) {
-    if (!itemsList || itemsList.length === 0 || isReadOnlyVault()) return;
-    if (usePythonSQLite) {
-        await apiFetch('/api/items', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(itemsList)
-        });
-        return;
-    }
-    return new Promise((resolve) => {
-        if (!db) return resolve();
-        const tx = db.transaction('media', 'readwrite');
-        const store = tx.objectStore('media');
-        itemsList.forEach(i => store.put(i));
-        tx.oncomplete = () => resolve();
-    });
-}
-
-async function deleteItemFromDB(id, permanent = false) {
-    if (isReadOnlyVault()) return null;
-    if (usePythonSQLite) {
-        const res = await apiFetch(`/api/items/${encodeURIComponent(id)}?permanent=${permanent ? 'true' : 'false'}`, { method: 'DELETE' });
-        if (res.ok) {
-            const d = await res.json();
-            return d.snapshot_id || null;
-        }
-        return null;
-    }
-    return new Promise((resolve) => {
-        if (!db) return resolve(null);
-        const req = db.transaction('media', 'readwrite').objectStore('media').delete(id);
-        req.onsuccess = () => resolve(null);
-    });
-}
-
-async function loadItems() {
-    mediaItems = await getAllItemsFromDB();
-    updateCounts();
-    updateSharedCounterLabel();
-}
-
-async function syncToSQLite() {
-    if (!usePythonSQLite || isReadOnlyVault()) return;
-    await loadItems();
-    renderApp();
-    showToast('Refreshed Vault from SQLite DB!', 'success');
-}
-
-// --- 5-CATEGORY LIBRARY SWITCHER, STATUS TABS (WITH INBOX/SNOOZE/TRASH) & FILTERS ---
+// --- 5-CATEGORY LIBRARY SWITCHER, STATUS TABS & FILTERS ---
 function switchType(type) {
     currentType = type;
     currentStatusFilter = 'ALL';
@@ -1361,7 +242,11 @@ function isItemUpNextOrBehind(item) {
 
 function isItemSuperhero(item) {
     const blob = `${item.title || ''} ${item.altTitles || ''} ${(item.genres || []).join(' ')} ${(item.custom_tags || []).join(' ')} ${item.description || ''}`.toLowerCase();
-    return ['superhero', 'marvel', 'dc comics', 'avengers', 'spider-man', 'batman', 'superman', 'justice league', 'x-men', 'deadpool', 'daredevil', 'iron man', 'wolverine', 'guardians of the galaxy', 'invincible', 'the boys'].some(kw => blob.includes(kw));
+    return [
+        'superhero', 'marvel', 'dc comics', 'avengers', 'spider-man', 'batman',
+        'superman', 'justice league', 'x-men', 'deadpool', 'daredevil',
+        'iron man', 'wolverine', 'guardians of the galaxy', 'invincible', 'the boys'
+    ].some(kw => blob.includes(kw));
 }
 
 function renderTagFilterPills() {
@@ -1499,8 +384,6 @@ function updateCounts() {
     renderGenreFilterBar();
     renderTagFilterPills();
 }
-
-function int(v) { return parseInt(v) || 0; }
 
 // --- SEASONAL SORT WEIGHT HELPER (WINTER -> SPRING -> SUMMER -> FALL) ---
 function getSeasonSortScore(item) {
@@ -1807,7 +690,7 @@ function adjustProgress(id, delta) {
     if (isReadOnlyVault()) return;
     const item = mediaItems.find(i => i.id === id);
     if (!item) return;
-    const prevProg = parseInt(item.progress) || 0;
+    const prevProg = parseInt(item.progress, 10) || 0;
     const prevConsumed = item.last_consumed_at || '';
 
     item.progress = Math.max(0, prevProg + delta);
@@ -1916,7 +799,7 @@ async function restoreFieldToApiDefault(itemId, fieldName) {
     }
 }
 
-// --- RICHER STATS MODAL (TOTAL HOURS, EPISODES, CHAPTERS & 1-10 BAR CHART) ---
+// --- RICHER STATS MODAL ---
 function openStatsModal() {
     const activeItems = mediaItems.filter(i => !i.is_trashed);
     document.getElementById('stat-total-anime').innerText = activeItems.filter(i => i.type === 'anime').length;
@@ -2017,7 +900,10 @@ function openStatsModal() {
 
     document.getElementById('stats-modal').classList.remove('hidden');
 }
-function closeStatsModal() { document.getElementById('stats-modal').classList.add('hidden'); }
+
+function closeStatsModal() {
+    closeModalById('stats-modal');
+}
 
 // --- DETAIL MODAL & EDIT MODAL ---
 function refreshDetailShareBadge(item) {
@@ -2181,7 +1067,9 @@ async function openDetailModal(id) {
     if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
-function closeDetailModal() { document.getElementById('detail-modal').classList.add('hidden'); activeDetailItem = null; }
+function closeDetailModal() {
+    closeModalById('detail-modal');
+}
 
 function switchDetailTab(tab) {
     ['overview', 'characters', 'staff', 'stats'].forEach(t => {
@@ -2199,6 +1087,7 @@ function switchDetailTab(tab) {
 
 function populateEditStatusOptions(type, selectedStatus = null) {
     const sSel = document.getElementById('edit-status');
+    if (!sSel) return;
     const statuses = getStatusesForType(type);
     sSel.innerHTML = statuses.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
     if (selectedStatus && statuses.includes(selectedStatus)) sSel.value = selectedStatus;
@@ -2207,6 +1096,16 @@ function populateEditStatusOptions(type, selectedStatus = null) {
 function openEditModal(id = null) {
     if (isReadOnlyVault()) return;
     document.getElementById('edit-form').reset();
+
+    const matchBox = document.getElementById('edit-match-results');
+    if (matchBox) {
+        matchBox.innerHTML = '';
+        matchBox.classList.add('hidden');
+    }
+    const matchIn = document.getElementById('edit-match-query');
+    if (matchIn) matchIn.value = '';
+    editMatchCandidates = [];
+
     if (id) {
         const item = mediaItems.find(i => i.id === id);
         if (item) {
@@ -2226,7 +1125,7 @@ function openEditModal(id = null) {
             document.getElementById('edit-progress').value = item.progress || 0;
             document.getElementById('edit-total').value = item.total || 0;
             if (document.getElementById('edit-progress-unit')) {
-                document.getElementById('edit-progress-unit').value = item.progress_unit || ((item.type === 'manga' || item.type === 'novel') ? 'chapters' : 'episodes');
+                document.getElementById('edit-progress-unit').value = String(item.progress_unit || ((item.type === 'manga' || item.type === 'novel') ? 'chapters' : 'episodes')).toLowerCase().trim();
             }
             if (document.getElementById('edit-score')) document.getElementById('edit-score').value = item.score || 0;
             if (document.getElementById('edit-rewatch-count')) document.getElementById('edit-rewatch-count').value = item.rewatch_count || 0;
@@ -2264,7 +1163,123 @@ function openEditModal(id = null) {
     }
     document.getElementById('edit-modal').classList.remove('hidden');
 }
-function closeEditModal() { document.getElementById('edit-modal').classList.add('hidden'); }
+
+function closeEditModal() {
+    closeModalById('edit-modal');
+}
+
+// --- EDIT MODAL: MULTI-SOURCE METADATA MATCHER (ANILIST + MANGADEX + MAL) ---
+let editMatchCandidates = [];
+
+async function searchMetadataForEditModal() {
+    const qInput = document.getElementById('edit-match-query');
+    const titleInput = document.getElementById('edit-title');
+    const typeInput = document.getElementById('edit-type');
+    const box = document.getElementById('edit-match-results');
+    if (!box) return;
+
+    const query = (qInput && qInput.value.trim()) || (titleInput && titleInput.value.trim()) || '';
+    const mtype = (typeInput && typeInput.value) || currentType;
+    if (!query) {
+        showToast('Enter a title to search!', 'error');
+        return;
+    }
+
+    box.classList.remove('hidden');
+    box.innerHTML = `<p class="text-[11px] text-indigo-400 p-2">Searching AniList, MangaDex & MAL for "${escapeHtml(query)}"...</p>`;
+
+    try {
+        const res = await apiFetch(`/api/enrich/search?q=${encodeURIComponent(query)}&type=${encodeURIComponent(mtype)}`);
+        const rawText = await res.text();
+        let data = {};
+        try {
+            data = rawText ? JSON.parse(rawText) : {};
+        } catch (_) {
+            box.innerHTML = `<p class="text-[11px] text-red-400 p-2">Server returned HTTP ${res.status}</p>`;
+            return;
+        }
+        if (!res.ok) {
+            box.innerHTML = `<p class="text-[11px] text-red-400 p-2">${escapeHtml(data.error || 'Search failed')}</p>`;
+            return;
+        }
+
+        editMatchCandidates = data.items || [];
+        if (editMatchCandidates.length === 0) {
+            box.innerHTML = `<p class="text-[11px] text-slate-400 p-2">No matches found. Try typing fewer keywords or an alternate/Korean/Japanese title.</p>`;
+            return;
+        }
+
+        const fallbackCover = 'https://placehold.co/60x90/1e293b/94a3b8?text=No+Cover';
+        box.innerHTML = editMatchCandidates.map((m, idx) => {
+            const safeThumb = escapeHtml(sanitizeExternalUrl(m.thumbnail, fallbackCover));
+            const hasDesc = Boolean(m.description && m.description.trim());
+            const badgeCls = m.source_api === 'MangaDex'
+                ? 'bg-orange-500/20 text-orange-300'
+                : (m.source_api === 'MAL' ? 'bg-blue-500/20 text-blue-300' : 'bg-indigo-500/20 text-indigo-300');
+            return `
+                <div class="bg-slate-900 border border-slate-800 rounded-lg p-2 flex items-center gap-2.5">
+                    <img src="${safeThumb}" data-match-thumb="1" class="w-9 h-12 object-cover rounded shrink-0">
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="px-1.5 py-0.5 text-[9px] font-bold uppercase rounded ${badgeCls}">${escapeHtml(m.source_api || 'API')}</span>
+                            <p class="text-xs font-bold text-white truncate">${escapeHtml(m.title)}</p>
+                            ${m.season_year ? `<span class="text-[10px] text-slate-400">(${int(m.season_year)})</span>` : ''}
+                        </div>
+                        <p class="text-[10px] text-slate-400 line-clamp-1">${escapeHtml(hasDesc ? m.description : 'No description available')}</p>
+                    </div>
+                    <button type="button" onclick="applyEditMatchCandidate(${idx})" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 !text-white rounded text-[11px] font-semibold shrink-0">
+                        Apply
+                    </button>
+                </div>
+            `;
+        }).join('');
+
+        box.querySelectorAll('img[data-match-thumb]').forEach(img => {
+            img.addEventListener('error', () => { img.src = fallbackCover; }, { once: true });
+        });
+    } catch (e) {
+        box.innerHTML = `<p class="text-[11px] text-red-400 p-2">Search request failed.</p>`;
+    }
+}
+
+function applyEditMatchCandidate(idx) {
+    const m = editMatchCandidates[idx];
+    if (!m) return;
+
+    if (m.thumbnail) document.getElementById('edit-thumbnail').value = m.thumbnail;
+    if (m.description) document.getElementById('edit-description').value = m.description;
+    if (m.genres && m.genres.length) {
+        const curGenres = document.getElementById('edit-genres').value.split(',').map(g => g.trim()).filter(Boolean);
+        const mergedGenres = Array.from(new Set([...curGenres, ...m.genres]));
+        document.getElementById('edit-genres').value = mergedGenres.join(', ');
+    }
+    if (m.total && (!parseInt(document.getElementById('edit-total').value, 10))) {
+        document.getElementById('edit-total').value = m.total;
+    }
+    if (m.anilistId) document.getElementById('edit-anilist-id').value = m.anilistId;
+    if (m.malId) document.getElementById('edit-mal-id').value = m.malId;
+    if (m.season_year && !document.getElementById('edit-season-year').value) {
+        document.getElementById('edit-season-year').value = m.season_year;
+    }
+
+    // Merge alternate titles without changing your Primary Title or Links
+    const primaryLower = (document.getElementById('edit-title').value || '').trim().toLowerCase();
+    const altInput = document.getElementById('edit-alt-titles');
+    const existingAlts = new Set((altInput.value || '').split('|').map(s => s.trim()).filter(Boolean));
+    if (m.title && m.title.trim().toLowerCase() !== primaryLower) {
+        existingAlts.add(m.title.trim());
+    }
+    if (m.altTitles) {
+        String(m.altTitles).split('|').map(s => s.trim()).filter(Boolean).forEach(a => {
+            if (a.toLowerCase() !== primaryLower) existingAlts.add(a);
+        });
+    }
+    altInput.value = Array.from(existingAlts).join(' | ');
+
+    const box = document.getElementById('edit-match-results');
+    if (box) box.classList.add('hidden');
+    showToast(`Applied cover & metadata from ${m.source_api}! Click "Save Entry" to keep changes.`, 'success');
+}
 
 async function handleSaveItem(e) {
     e.preventDefault();
@@ -2273,23 +1288,23 @@ async function handleSaveItem(e) {
         ...existing,
         id: document.getElementById('edit-id').value,
         type: document.getElementById('edit-type').value,
-        anilistId: document.getElementById('edit-anilist-id').value ? parseInt(document.getElementById('edit-anilist-id').value) : null,
-        malId: document.getElementById('edit-mal-id').value ? parseInt(document.getElementById('edit-mal-id').value) : null,
-        simklId: document.getElementById('edit-simkl-id').value ? parseInt(document.getElementById('edit-simkl-id').value) : null,
-        traktId: document.getElementById('edit-trakt-id').value ? parseInt(document.getElementById('edit-trakt-id').value) : null,
-        tmdbId: document.getElementById('edit-tmdb-id').value ? parseInt(document.getElementById('edit-tmdb-id').value) : null,
+        anilistId: document.getElementById('edit-anilist-id').value ? parseInt(document.getElementById('edit-anilist-id').value, 10) : null,
+        malId: document.getElementById('edit-mal-id').value ? parseInt(document.getElementById('edit-mal-id').value, 10) : null,
+        simklId: document.getElementById('edit-simkl-id').value ? parseInt(document.getElementById('edit-simkl-id').value, 10) : null,
+        traktId: document.getElementById('edit-trakt-id').value ? parseInt(document.getElementById('edit-trakt-id').value, 10) : null,
+        tmdbId: document.getElementById('edit-tmdb-id').value ? parseInt(document.getElementById('edit-tmdb-id').value, 10) : null,
         imdbId: document.getElementById('edit-imdb-id').value.trim() || null,
         title: document.getElementById('edit-title').value.trim(),
         altTitles: document.getElementById('edit-alt-titles').value.trim(),
         thumbnail: document.getElementById('edit-thumbnail').value.trim(),
         status: document.getElementById('edit-status').value,
-        progress: parseInt(document.getElementById('edit-progress').value) || 0,
-        total: parseInt(document.getElementById('edit-total').value) || 0,
+        progress: parseInt(document.getElementById('edit-progress').value, 10) || 0,
+        total: parseInt(document.getElementById('edit-total').value, 10) || 0,
         progress_unit: document.getElementById('edit-progress-unit') ? document.getElementById('edit-progress-unit').value : 'episodes',
-        score: document.getElementById('edit-score') ? (parseInt(document.getElementById('edit-score').value) || 0) : 0,
-        rewatch_count: document.getElementById('edit-rewatch-count') ? (parseInt(document.getElementById('edit-rewatch-count').value) || 0) : 0,
+        score: document.getElementById('edit-score') ? (parseInt(document.getElementById('edit-score').value, 10) || 0) : 0,
+        rewatch_count: document.getElementById('edit-rewatch-count') ? (parseInt(document.getElementById('edit-rewatch-count').value, 10) || 0) : 0,
         release_season: document.getElementById('edit-release-season') ? document.getElementById('edit-release-season').value : (existing.release_season || ''),
-        season_year: document.getElementById('edit-season-year') ? (parseInt(document.getElementById('edit-season-year').value) || 0) : (existing.season_year || 0),
+        season_year: document.getElementById('edit-season-year') ? (parseInt(document.getElementById('edit-season-year').value, 10) || 0) : (existing.season_year || 0),
         notes: document.getElementById('edit-notes') ? document.getElementById('edit-notes').value.trim() : '',
         adaptation_note: document.getElementById('edit-adaptation-note') ? document.getElementById('edit-adaptation-note').value.trim() : '',
         drop_reason: document.getElementById('edit-drop-reason') ? document.getElementById('edit-drop-reason').value.trim() : '',
@@ -2309,15 +1324,16 @@ async function handleSaveItem(e) {
 }
 
 // --- BACKUP, IMPORT PREVIEW WITH CONFLICT RESOLUTION & ACTIVITY HISTORY ---
-let pendingImportItems = [];
-
 async function openDataModal() {
     document.getElementById('data-modal').classList.remove('hidden');
     const previewBox = document.getElementById('import-preview-box');
     if (previewBox) previewBox.classList.add('hidden');
     await loadActivityHistoryInModal();
 }
-function closeDataModal() { document.getElementById('data-modal').classList.add('hidden'); }
+
+function closeDataModal() {
+    closeModalById('data-modal');
+}
 
 async function loadActivityHistoryInModal() {
     const box = document.getElementById('vault-activity-history-list');
@@ -2364,17 +1380,6 @@ function exportExcel() {
     showToast('Exported Excel', 'success');
 }
 
-async function triggerAdminDBSnapshot() {
-    const res = await apiFetch('/api/admin/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
-    const data = await res.json();
-    if (res.ok && data.success) {
-        await refreshUsersModalData();
-        showToast('Created verified encrypted backup snapshot!', 'success');
-    } else {
-        showToast(data.error || 'Backup failed', 'error');
-    }
-}
-
 async function handleFileUpload(e) {
     if (isReadOnlyVault()) return;
     const file = e.target.files[0];
@@ -2383,31 +1388,52 @@ async function handleFileUpload(e) {
 
     const processParsedBatch = async (batch) => {
         pendingImportItems = batch.filter(i => i && i.title);
+        if (pendingImportItems.length === 0) {
+            showToast('No valid rows with a Title column found in file.', 'error');
+            return;
+        }
         if (!usePythonSQLite) {
             await saveItemsBatchToDB(pendingImportItems);
-            await loadItems(); renderApp(); closeDataModal();
+            await loadItems();
+            renderApp();
+            closeDataModal();
             showToast(`Imported ${pendingImportItems.length} items!`, 'success');
             return;
         }
-        const res = await apiFetch('/api/items/import-preview', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ items: pendingImportItems })
-        });
-        const preview = await res.json();
-        const previewBox = document.getElementById('import-preview-box');
-        const summaryEl = document.getElementById('import-preview-summary');
-        if (previewBox && summaryEl && res.ok) {
-            summaryEl.innerHTML = `
-                <div class="grid grid-cols-4 gap-2 text-center my-2">
-                    <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">New</p><p class="text-sm font-bold text-emerald-400">+${preview.added_count}</p></div>
-                    <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Updated</p><p class="text-sm font-bold text-indigo-400">${preview.updated_count}</p></div>
-                    <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Conflicts</p><p class="text-sm font-bold text-amber-400">${preview.conflict_count}</p></div>
-                    <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Unchanged</p><p class="text-sm font-bold text-slate-400">${preview.unchanged_count}</p></div>
-                </div>
-                ${preview.conflict_count > 0 ? `<p class="text-[11px] text-amber-300">⚠️ ${preview.conflict_count} entry(s) have existing local notes or ratings. Choose how to handle conflicts below:</p>` : `<p class="text-[11px] text-emerald-300">✓ Ready to import cleanly with automatic rollback snapshot.</p>`}
-            `;
-            previewBox.classList.remove('hidden');
+        try {
+            const res = await apiFetch('/api/items/import-preview', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ items: pendingImportItems })
+            });
+            const rawText = await res.text();
+            let preview = {};
+            try {
+                preview = rawText ? JSON.parse(rawText) : {};
+            } catch (_) {
+                showToast(`Preview failed (HTTP ${res.status}): ${rawText.slice(0, 120)}`, 'error');
+                return;
+            }
+            const previewBox = document.getElementById('import-preview-box');
+            const summaryEl = document.getElementById('import-preview-summary');
+            if (previewBox && summaryEl && res.ok) {
+                summaryEl.innerHTML = `
+                    <div class="grid grid-cols-4 gap-2 text-center my-2">
+                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">New</p><p class="text-sm font-bold text-emerald-400">+${preview.added_count || 0}</p></div>
+                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Merge / Update</p><p class="text-sm font-bold text-indigo-400">${preview.updated_count || 0}</p></div>
+                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Conflicts</p><p class="text-sm font-bold text-amber-400">${preview.conflict_count || 0}</p></div>
+                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Unchanged</p><p class="text-sm font-bold text-slate-400">${preview.unchanged_count || 0}</p></div>
+                    </div>
+                    ${preview.conflict_count > 0
+                        ? `<p class="text-[11px] text-amber-300">⚠️ ${preview.conflict_count} entry(s) have existing local notes or ratings. Use "Merge & Import" to append new site links and keep your higher chapter count & local notes.</p>`
+                        : `<p class="text-[11px] text-emerald-300">✓ Ready to merge cleanly (appends new site links, keeps higher progress & saves an undo snapshot).</p>`}
+                `;
+                previewBox.classList.remove('hidden');
+            } else {
+                showToast(preview.error || `Preview failed (HTTP ${res.status})`, 'error');
+            }
+        } catch (err) {
+            showToast(`Preview error: ${err.message || err}`, 'error');
         }
     };
 
@@ -2424,28 +1450,40 @@ async function handleFileUpload(e) {
             try {
                 const wb = XLSX.read(new Uint8Array(ev.target.result), { type: 'array' });
                 const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
-                const batch = rows.filter(r => r.Title || r.title).map((r, idx) => ({
-                    id: r.ID || r.id || (`imp-${Date.now()}-${idx}`),
-                    type: (r.Type || r.type || currentType).toLowerCase(),
-                    title: String(r.Title || r.title).trim(),
-                    altTitles: String(r.AlternateTitles || r.altTitles || '').trim(),
-                    thumbnail: r.ThumbnailURL || r.thumbnail || '',
-                    status: r.Status || r.status || 'Watching',
-                    progress: parseInt(r.Progress || r.progress || 0),
-                    total: parseInt(r.Total || r.total || 0),
-                    progress_unit: r.Unit || r.progress_unit || 'episodes',
-                    score: parseInt(r.Score || r.score || 0),
-                    rewatch_count: parseInt(r.Rewatches || r.rewatch_count || 0),
-                    release_season: String(r.Season || r.release_season || '').toUpperCase(),
-                    season_year: parseInt(r.Year || r.season_year || 0),
-                    notes: String(r.Notes || r.notes || '').trim(),
-                    adaptation_note: String(r.AdaptationNote || r.adaptation_note || '').trim(),
-                    genres: r.Genres ? String(r.Genres).split(',').map(g => g.trim()) : [],
-                    custom_tags: r.Tags ? String(r.Tags).split(',').map(t => t.trim()) : [],
-                    links: r.Links || r.links || '',
-                    description: r.Description || r.description || '',
-                    is_shared: String(r.Shared || '').toLowerCase() === 'yes'
-                }));
+
+                const batch = rows
+                    .filter(r => r.Title || r.title || r.Name || r.name || r.Manga || r.manga)
+                    .map((r, idx) => {
+                        const titleVal = String(r.Title || r.title || r.Name || r.name || r.Manga || r.manga).trim();
+                        const linkVal = String(
+                            r.Links || r.links || r.Link || r.link || r.URL || r.url || r.Url || r.Website || r.website || ''
+                        ).trim();
+                        const rawType = String(r.Type || r.type || currentType).toLowerCase().trim();
+                        const defaultSt = ['manga', 'novel'].includes(rawType) ? 'Reading' : 'Watching';
+
+                        return {
+                            id: r.ID || r.id || (`imp-${Date.now()}-${idx}`),
+                            type: rawType,
+                            title: titleVal,
+                            altTitles: String(r.AlternateTitles || r.altTitles || '').trim(),
+                            thumbnail: String(r.ThumbnailURL || r.thumbnail || '').trim(),
+                            status: String(r.Status || r.status || defaultSt).trim(),
+                            progress: parseInt(r.Progress || r.progress || r.Chapter || r.chapter || 0, 10) || 0,
+                            total: parseInt(r.Total || r.total || 0, 10) || 0,
+                            progress_unit: String(r.Unit || r.progress_unit || (['manga', 'novel'].includes(rawType) ? 'chapters' : 'episodes')).toLowerCase().trim(),
+                            score: parseInt(r.Score || r.score || 0, 10) || 0,
+                            rewatch_count: parseInt(r.Rewatches || r.rewatch_count || 0, 10) || 0,
+                            release_season: String(r.Season || r.release_season || '').toUpperCase().trim(),
+                            season_year: parseInt(r.Year || r.season_year || 0, 10) || 0,
+                            notes: String(r.Notes || r.notes || '').trim(),
+                            adaptation_note: String(r.AdaptationNote || r.adaptation_note || '').trim(),
+                            genres: r.Genres ? String(r.Genres).split(',').map(g => g.trim()).filter(Boolean) : [],
+                            custom_tags: r.Tags ? String(r.Tags).split(',').map(t => t.trim()).filter(Boolean) : [],
+                            links: linkVal,
+                            description: String(r.Description || r.description || '').trim(),
+                            is_shared: String(r.Shared || '').toLowerCase() === 'yes'
+                        };
+                    });
                 await processParsedBatch(batch);
             } catch (err) { showToast('Failed to read spreadsheet', 'error'); }
         };
@@ -2454,167 +1492,95 @@ async function handleFileUpload(e) {
 }
 
 async function confirmApplyImport(conflictMode = 'preserve_local') {
-    if (!pendingImportItems.length) return;
-    const res = await apiFetch('/api/items/import-apply', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: pendingImportItems, conflict_mode: conflictMode })
-    });
-    const data = await res.json();
-    if (res.ok && data.success) {
-        pendingImportItems = [];
-        await loadItems();
-        renderApp();
-        closeDataModal();
-        showToast(`Imported ${data.imported} titles (${conflictMode.replace('_', ' ')})!`, 'success', data.snapshot_id || null);
-    } else {
-        showToast('Import failed', 'error');
+    if (!pendingImportItems.length) {
+        showToast('No parsed items ready to import. Select the file again.', 'error');
+        return;
     }
-}
+    const autoEnrichChk = document.getElementById('import-auto-enrich-checkbox');
+    const autoEnrich = autoEnrichChk ? autoEnrichChk.checked : true;
 
-// --- 100% LOCAL QR CODE GENERATOR (NO EXTERNAL API.QRSERVER.COM CALLS) ---
-function renderQrOrPlaceholder(boxId, url, placeholderHtml) {
-    const box = document.getElementById(boxId);
-    if (!box) return;
-    box.innerHTML = '';
-    const safeQrUrl = sanitizeExternalUrl(url, '');
-    if (safeQrUrl) {
-        const wrapper = document.createElement('div');
-        wrapper.className = 'bg-white p-2.5 rounded-xl shadow-md inline-block';
-        box.appendChild(wrapper);
-        if (typeof QRCode !== 'undefined') {
-            new QRCode(wrapper, {
-                text: safeQrUrl,
-                width: 124,
-                height: 124,
-                colorDark: '#0f172a',
-                colorLight: '#ffffff',
-                correctLevel: QRCode.CorrectLevel.M
-            });
-        } else {
-            wrapper.className = 'w-36 h-36 rounded-xl border border-slate-800 bg-slate-900/50 flex items-center justify-center p-3 text-center text-[11px] text-amber-400 leading-relaxed';
-            wrapper.textContent = 'Local QR library (/static/vendor/qrcode.min.js) unavailable.';
-        }
-    } else {
-        box.innerHTML = `
-            <div class="w-36 h-36 rounded-xl border border-slate-800 bg-slate-900/50 flex items-center justify-center p-3 text-center text-[11px] text-slate-500 leading-relaxed">
-                ${placeholderHtml}
-            </div>
-        `;
-    }
-}
+    showToast(
+        autoEnrich
+            ? `Fetching covers & metadata (AniList / MangaDex / MAL) for ${pendingImportItems.length} title(s)...`
+            : `Importing ${pendingImportItems.length} title(s)...`,
+        'info'
+    );
 
-async function openNetworkModal() {
-    document.getElementById('network-modal').classList.remove('hidden');
-    if (typeof lucide !== 'undefined') lucide.createIcons();
     try {
-        const res = await apiFetch('/api/network-info', { cache: 'no-store' });
-        if (!res.ok) return;
-        const info = await res.json();
-
-        const titleEl = document.getElementById('sqlite-status-title');
-        const descEl = document.getElementById('sqlite-status-desc');
-        if (titleEl && descEl) {
-            if (info.lan_mode) {
-                titleEl.innerText = `SQLite Server Active — LAN & Tailscale HTTPS Mode (Port ${info.port})`;
-                descEl.innerText = `Serving encrypted HTTPS over Wi-Fi (${info.lan_ip || 'active'}) and Tailscale.`;
-            } else {
-                titleEl.innerText = `SQLite Server Active — Local-Only Mode (127.0.0.1:${info.port})`;
-                descEl.innerText = `Listening only on this laptop (127.0.0.1). Run 'python app.py --lan' to serve over Wi-Fi & Tailscale IP.`;
-            }
+        const res = await apiFetch('/api/items/import-apply', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                items: pendingImportItems,
+                conflict_mode: conflictMode,
+                auto_enrich: autoEnrich
+            })
+        });
+        const rawText = await res.text();
+        let data = {};
+        try {
+            data = rawText ? JSON.parse(rawText) : {};
+        } catch (_) {
+            showToast(`Server returned HTTP ${res.status}: ${rawText.slice(0, 140)}`, 'error');
+            return;
         }
 
-        const lanBadge = document.getElementById('lan-badge');
-        document.getElementById('lan-url-input').value = info.lan_url || 'Run: python app.py --lan';
-        if (info.lan_url) {
-            if (lanBadge) {
-                lanBadge.innerText = 'HOSTING ACTIVE';
-                lanBadge.className = 'inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded';
-            }
-            renderQrOrPlaceholder('lan-qr-box', info.lan_url, '');
+        if (res.ok && data.success) {
+            pendingImportItems = [];
+            const fileInput = document.getElementById('import-file-input');
+            if (fileInput) fileInput.value = '';
+            await loadItems();
+            renderApp();
+            closeDataModal();
+            const enr = data.enrichment || {};
+            const enrText = autoEnrich
+                ? ` (Filled ${enr.enriched || 0} • AniList: ${enr.from_anilist || 0}, MangaDex: ${enr.from_mangadex || 0}, MAL: ${enr.from_mal || 0})`
+                : '';
+            showToast(`Imported ${data.imported} titles${enrText}!`, 'success', data.snapshot_id || null);
         } else {
-            if (lanBadge) {
-                lanBadge.innerText = 'DISABLED (RUN --LAN)';
-                lanBadge.className = 'inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded';
-            }
-            renderQrOrPlaceholder('lan-qr-box', null, 'Disabled in Local-Only mode.<br>Use python app.py --lan');
+            showToast(data.error || `Import failed (HTTP ${res.status})`, 'error');
         }
-
-        const tsIpBadge = document.getElementById('ts-ip-badge');
-        document.getElementById('tailscale-url-input').value = info.tailscale_ip_url || 'Run: python app.py --lan';
-        if (info.tailscale_ip_url) {
-            if (tsIpBadge) {
-                tsIpBadge.innerText = 'HOSTING ACTIVE';
-                tsIpBadge.className = 'inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 rounded';
-            }
-            renderQrOrPlaceholder('tailscale-qr-box', info.tailscale_ip_url, '');
-        } else {
-            if (tsIpBadge) {
-                tsIpBadge.innerText = 'DISABLED (RUN --LAN)';
-                tsIpBadge.className = 'inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded';
-            }
-            renderQrOrPlaceholder('tailscale-qr-box', null, 'Requires python<br>app.py --lan');
-        }
-
-        const tsServeBadge = document.getElementById('ts-serve-badge');
-        const tsDnsLabel = document.getElementById('ts-serve-dns-label');
-        document.getElementById('ts-serve-url-input').value = info.tailscale_serve_url || `Run: tailscale serve --bg ${info.port}`;
-        if (info.tailscale_serve_url) {
-            if (tsServeBadge) {
-                tsServeBadge.innerText = 'HOSTING ACTIVE';
-                tsServeBadge.className = 'inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-sky-500/20 text-sky-400 border border-sky-500/30 rounded';
-            }
-            if (tsDnsLabel) tsDnsLabel.innerText = `Hosting active on: ${info.tailscale_serve_url}`;
-            renderQrOrPlaceholder('ts-serve-qr-box', info.tailscale_serve_url, '');
-        } else {
-            if (tsServeBadge) {
-                tsServeBadge.innerText = 'NOT HOSTING';
-                tsServeBadge.className = 'inline-block px-2 py-0.5 text-[10px] font-bold uppercase bg-slate-800 text-slate-400 rounded';
-            }
-            if (tsDnsLabel) tsDnsLabel.innerText = `Command: tailscale serve --bg ${info.port}`;
-            renderQrOrPlaceholder('ts-serve-qr-box', null, `Click 'Start tailscale serve --bg' below`);
-        }
-    } catch (e) {}
+    } catch (err) {
+        showToast(`Import request failed: ${err.message || err}`, 'error');
+    }
 }
 
-function closeNetworkModal() { document.getElementById('network-modal').classList.add('hidden'); }
+async function enrichMissingVaultMetadata() {
+    if (!usePythonSQLite || isReadOnlyVault()) return;
+    showToast(`Searching AniList, MangaDex & MAL for missing covers/descriptions in ${currentType.toUpperCase()}...`, 'info');
+    try {
+        const res = await apiFetch('/api/items/enrich', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ media_type: currentType, only_missing: true })
+        });
+        const rawText = await res.text();
+        let data = {};
+        try {
+            data = rawText ? JSON.parse(rawText) : {};
+        } catch (_) {
+            showToast(`Server returned HTTP ${res.status}: ${rawText.slice(0, 140)}`, 'error');
+            return;
+        }
 
-async function toggleTailscaleServeFromUI(action = 'start') {
-    const res = await apiFetch('/api/tailscale-serve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action })
-    });
-    const data = await res.json();
-    if (res.ok && data.success) { showToast(data.message, 'success'); openNetworkModal(); }
-    else showToast(data.error || 'Failed', 'error');
+        if (res.ok && data.success) {
+            await loadItems();
+            renderApp();
+            showToast(
+                data.message || `Auto-filled ${data.enriched || 0}/${data.checked || 0} title(s).`,
+                data.enriched > 0 ? 'success' : 'info',
+                data.snapshot_id || null
+            );
+        } else {
+            showToast(data.error || `Metadata enrichment failed (HTTP ${res.status})`, 'error');
+        }
+    } catch (err) {
+        showToast(`Enrichment request failed: ${err.message || err}`, 'error');
+    }
 }
-
 
 // --- DECLARATIVE EVENT LISTENERS & UNIVERSAL MODAL CLOSE HANDLER ---
 let declarativeEventsBound = false;
-
-const ALL_MODAL_IDS = [
-    'detail-modal',
-    'edit-modal',
-    'api-modal',
-    'data-modal',
-    'stats-modal',
-    'calendar-modal',
-    'notifications-modal',
-    'users-modal',
-    'anilist-modal',
-    'network-modal'
-];
-
-function closeModalById(modalId) {
-    const el = document.getElementById(modalId);
-    if (!el) return;
-    el.classList.add('hidden');
-    if (modalId === 'detail-modal') {
-        activeDetailItem = null;
-    }
-}
 
 function bindDeclarativeIndexEvents() {
     if (declarativeEventsBound) return;
@@ -2801,17 +1767,13 @@ function bindDeclarativeIndexEvents() {
     });
 }
 
-
 // --- KEYBOARD SHORTCUTS (/, N, G, ESC) ---
 window.addEventListener('keydown', (e) => {
     const tag = (e.target.tagName || '').toLowerCase();
     const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable;
 
     if (e.key === 'Escape') {
-        ['detail-modal', 'edit-modal', 'api-modal', 'data-modal', 'stats-modal', 'calendar-modal', 'notifications-modal', 'users-modal', 'anilist-modal', 'network-modal'].forEach(mid => {
-            const el = document.getElementById(mid);
-            if (el && !el.classList.contains('hidden')) el.classList.add('hidden');
-        });
+        ALL_MODAL_IDS.forEach(mid => closeModalById(mid));
         return;
     }
     if (isTyping) return;

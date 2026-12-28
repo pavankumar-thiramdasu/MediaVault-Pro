@@ -1,28 +1,26 @@
-# Databases & Encrypted/Rolling Backups
-*.db
-*.db-shm
-*.db-wal
-*.db.enc
-backups/
-extracted_v53/
-
-# Secrets, Environment & Local TLS Certificates
-.env
-.mediavault.key
-*.key
-*.crt
-*.pem
-
-# Application Logs
-logs/
-*.log
-
-# Python & Test Cache
+# Python bytecode & virtual environments
 __pycache__/
 *.py[cod]
-.pytest_cache/
-venv/
+*$py.class
 .venv/
+venv/
+env/
+.pytest_cache/
 
-# Node / Tailwind Build Artifacts (if rebuilding CSS locally)
+# Local SQLite database, WAL/SHM locks, encrypted backups & logs
+*.db
+*.db-wal
+*.db-shm
+*.db.enc
+backups/
+logs/
+
+# Secrets, Master Keys & Local TLS Certificates
+.env
+.mediavault.key
+*.bak
+mediavault.crt
+mediavault.key
+
+# Node / Tailwind build artifacts
 node_modules/

@@ -1,11 +1,11 @@
 {
-  "name": "mediavault-pro",
-  "version": "6.1.0",
+  "name": "mediavault-pro-fastapi",
+  "version": "6.2.0",
   "private": true,
-  "description": "Self-hosted local media tracker for Anime, Manga, Light Novels, Movies & TV Shows",
+  "description": "Local-First FastAPI Media Tracker (Tailwind CSS build config)",
   "scripts": {
-    "build:css": "tailwindcss -c tailwind.config.js -i ./static/tailwind-input.css -o ./static/tailwind-built.css --minify",
-    "watch:css": "tailwindcss -c tailwind.config.js -i ./static/tailwind-input.css -o ./static/tailwind-built.css --watch"
+    "build:css": "tailwindcss -i ./static/tailwind-input.css -o ./static/tailwind-built.css --minify",
+    "watch:css": "tailwindcss -i ./static/tailwind-input.css -o ./static/tailwind-built.css --watch"
   },
   "devDependencies": {
     "tailwindcss": "^3.4.17"

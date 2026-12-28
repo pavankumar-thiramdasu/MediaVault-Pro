@@ -1,22 +1,29 @@
 # ==============================================================================
-# MediaVault Pro v6.0 — LAN/Tailscale Discovery, TLS & Dual-Protocol WSGI Server
+# MediaVault Pro v6.2 — Cross-Platform LAN/Tailscale Discovery & TLS Helpers
+# ==============================================================================
+# [STUDY NOTE]:
+# - Works on both Windows (auto-configuring Windows Firewall when `--lan` is used)
+#   and Linux / Ubuntu VM (interfacing with the `tailscale` CLI).
+# - Generates self-signed X.509 SAN certificates using `cryptography` for LAN HTTPS.
 # ==============================================================================
 
 import os
 import sys
-import ssl
 import json
 import socket
 import ipaddress
 import subprocess
 from datetime import datetime, timedelta, timezone
-from http.server import ThreadingHTTPServer
-from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
 
 import config
 
 CERT_FILE = config.resolve_project_path("mediavault.crt")
 KEY_FILE = config.resolve_project_path("mediavault.key")
+
+# Runtime server network state shared with routers
+PORT = config.PORT
+LAN_MODE = False
+HTTPS_ENABLED = False
 
 
 def detect_lan_ip():
@@ -53,7 +60,9 @@ def detect_lan_ip():
 
 def detect_tailscale_ip():
     try:
-        out = subprocess.check_output(["tailscale", "status", "--json"], stderr=subprocess.DEVNULL, timeout=2)
+        out = subprocess.check_output(
+            ["tailscale", "status", "--json"], stderr=subprocess.DEVNULL, timeout=2
+        )
         data = json.loads(out.decode("utf-8"))
         if data.get("BackendState") == "Running":
             ips = data.get("Self", {}).get("TailscaleIPs", [])
@@ -64,7 +73,9 @@ def detect_tailscale_ip():
         pass
 
     try:
-        out = subprocess.check_output(["tailscale", "ip", "-4"], stderr=subprocess.DEVNULL, timeout=2)
+        out = subprocess.check_output(
+            ["tailscale", "ip", "-4"], stderr=subprocess.DEVNULL, timeout=2
+        )
         ip = out.decode("utf-8").strip().splitlines()[0]
         if ip.startswith("100."):
             return ip
@@ -75,7 +86,9 @@ def detect_tailscale_ip():
 
 def detect_tailscale_dns():
     try:
-        out = subprocess.check_output(["tailscale", "status", "--json"], stderr=subprocess.DEVNULL, timeout=2)
+        out = subprocess.check_output(
+            ["tailscale", "status", "--json"], stderr=subprocess.DEVNULL, timeout=2
+        )
         data = json.loads(out.decode("utf-8"))
         if data.get("BackendState") == "Running":
             dns_name = data.get("Self", {}).get("DNSName", "").rstrip(".")
@@ -88,7 +101,9 @@ def detect_tailscale_dns():
 
 def is_tailscale_serve_active(port):
     try:
-        out = subprocess.check_output(["tailscale", "serve", "status", "--json"], stderr=subprocess.DEVNULL, timeout=2)
+        out = subprocess.check_output(
+            ["tailscale", "serve", "status", "--json"], stderr=subprocess.DEVNULL, timeout=2
+        )
         raw = out.decode("utf-8").strip()
         if not raw or raw == "{}":
             return False
@@ -188,7 +203,6 @@ def ensure_ssl_certificate(lan_ip, ts_ip, ts_dns):
     """
     Generates a local self-signed X.509 certificate using the 'cryptography'
     package declared in requirements.txt (or OpenSSL CLI fallback).
-    Never installs packages dynamically at runtime.
     """
     ips = ["127.0.0.1"]
     if lan_ip and lan_ip not in ips:
@@ -264,68 +278,3 @@ def ensure_ssl_certificate(lan_ip, ts_ip, ts_dns):
             continue
 
     return os.path.exists(CERT_FILE) and os.path.exists(KEY_FILE)
-
-
-class DualProtocolWSGIRequestHandler(WSGIRequestHandler):
-    """
-    WSGI adapter handler for Flask that detects whether the underlying socket
-    was wrapped in TLS and sets wsgi.url_scheme = 'https' accordingly.
-    """
-    def get_environ(self):
-        env = super().get_environ()
-        if isinstance(self.connection, ssl.SSLSocket):
-            env["wsgi.url_scheme"] = "https"
-            env["HTTPS"] = "on"
-        return env
-
-    def log_message(self, format, *args):
-        from db import redact_secrets
-        safe_line = redact_secrets(format % args)
-        print(f"[MediaVault Flask] {self.address_string()} - {safe_line}")
-
-
-class DualProtocolHTTPServer(ThreadingHTTPServer):
-    """Legacy BaseHTTPRequestHandler-compatible dual HTTP/HTTPS server."""
-    daemon_threads = True
-
-    def __init__(self, server_address, RequestHandlerClass, ssl_context=None):
-        super().__init__(server_address, RequestHandlerClass)
-        self.ssl_context = ssl_context
-
-    def process_request_thread(self, request, client_address):
-        if self.ssl_context is not None:
-            try:
-                request.settimeout(5.0)
-                first_byte = request.recv(1, socket.MSG_PEEK)
-                if not first_byte:
-                    self.shutdown_request(request)
-                    return
-                request.settimeout(None)
-                if first_byte == b"\x16":
-                    request = self.ssl_context.wrap_socket(request, server_side=True)
-            except Exception:
-                try:
-                    request.close()
-                except Exception:
-                    pass
-                return
-
-        try:
-            self.finish_request(request, client_address)
-        except (ssl.SSLError, ConnectionError, OSError, socket.timeout):
-            pass
-        except Exception:
-            self.handle_error(request, client_address)
-        finally:
-            self.shutdown_request(request)
-
-
-class DualProtocolWSGIServer(DualProtocolHTTPServer, WSGIServer):
-    """
-    Multi-threaded WSGI Server that accepts both HTTP (e.g., localhost:8080)
-    and HTTPS (e.g., 192.168.x.x:8080 or 100.x.y.z:8080) on the same port and
-    dispatches requests into the Flask WSGI application.
-    """
-    def __init__(self, server_address, wsgi_app, ssl_context=None):
-        super().__init__(server_address, DualProtocolWSGIRequestHandler, ssl_context=ssl_context)
-        self.set_app(wsgi_app)

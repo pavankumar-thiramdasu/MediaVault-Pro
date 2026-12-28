@@ -1,12 +1,14 @@
 // ============================================================================
-// MediaVault Pro v6.0 — Versioned PWA Service Worker (Strict Static Allowlist)
+// MediaVault Pro v6.2 — Network-First PWA Service Worker (Strict Static Allowlist)
 // ============================================================================
-// Security & Privacy Rule:
-// - Caches ONLY explicitly allowlisted static application shell assets.
-// - NEVER caches /api/*, OAuth flows, query-string URLs, or user responses.
+// [STUDY NOTE]:
+// - Uses a Network-First with Offline Fallback strategy so any edits you make to
+//   /static/js/*.js or /static/styles.css load immediately without needing to
+//   wipe browser history, while still working offline if the server is stopped.
+// - NEVER caches /api/*, OAuth flows, or user data responses.
 // ============================================================================
 
-const CACHE_VERSION = 'mediavault-shell-v6.0.1';
+const CACHE_VERSION = 'mediavault-shell-v6.2.0';
 
 const STATIC_SHELL_ASSETS = [
     '/',
@@ -20,9 +22,12 @@ const STATIC_SHELL_ASSETS = [
     '/static/vendor/qrcode.min.js',
     '/static/modals-account.html',
     '/static/modals-vault.html',
-    '/static/app-notifications.js',
-    '/static/app-core.js',
-    '/static/app-sync.js'
+    '/static/js/api.js',
+    '/static/js/notifications.js',
+    '/static/js/account.js',
+    '/static/js/catalog.js',
+    '/static/js/sync.js',
+    '/static/js/media.js'
 ];
 
 const ALLOWLIST_SET = new Set(STATIC_SHELL_ASSETS);
@@ -55,11 +60,11 @@ self.addEventListener('fetch', (event) => {
 
     const url = new URL(req.url);
 
-    // Strictly bypass cross-origin requests, any query-string URLs, and any path
+    // Strictly bypass cross-origin requests, any /api/* routes, and any path
     // not present in the explicit static application shell allowlist.
     if (
         url.origin !== self.location.origin ||
-        url.search !== '' ||
+        url.pathname.startsWith('/api/') ||
         !ALLOWLIST_SET.has(url.pathname)
     ) {
         return;
@@ -71,13 +76,13 @@ self.addEventListener('fetch', (event) => {
                 if (networkResp && networkResp.status === 200 && networkResp.type === 'basic') {
                     const respClone = networkResp.clone();
                     caches.open(CACHE_VERSION).then((cache) => {
-                        cache.put(req, respClone).catch(() => {});
+                        cache.put(url.pathname, respClone).catch(() => {});
                     });
                 }
                 return networkResp;
             })
             .catch(() => {
-                return caches.match(req).then((cachedResp) => {
+                return caches.match(url.pathname).then((cachedResp) => {
                     if (cachedResp) return cachedResp;
                     return new Response('Offline — Connect to your MediaVault server.', {
                         status: 503,

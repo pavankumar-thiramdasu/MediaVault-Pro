@@ -3,26 +3,26 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MediaVault Pro v6.1 — Anime, Manga, Novels, Movies & TV Shows</title>
+    <title>MediaVault Pro v6.2 — Anime, Manga, Novels, Movies & TV Shows</title>
     <!-- Custom SVG App Icon, Apple Touch Icon & Mobile PWA Manifest -->
     <link rel="icon" type="image/svg+xml" href="/icon.svg">
     <link rel="apple-touch-icon" href="/icon.svg">
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#4f46e5">
 
-    <!-- Locally Compiled Tailwind CSS (Built via Tailwind CLI; no Play CDN) -->
-    <link rel="stylesheet" href="/static/tailwind-built.css">
+    <!-- Locally Compiled Tailwind CSS -->
+    <link rel="stylesheet" href="/static/tailwind-built.css?v=6.2">
 
-    <!-- Local Vendor Libraries (Lucide 0.469.0, SheetJS CE 0.20.3 [CVE-2023-30533 & CVE-2024-22363 patched], QRCode 1.0.0) -->
+    <!-- Local Vendor Libraries -->
     <script src="/static/vendor/lucide.min.js"></script>
     <script src="/static/vendor/xlsx.full.min.js"></script>
     <script src="/static/vendor/qrcode.min.js"></script>
 
-    <link rel="stylesheet" href="/static/styles.css">
+    <link rel="stylesheet" href="/static/styles.css?v=6.2">
 </head>
 <body class="min-h-screen flex antialiased selection:bg-indigo-500 selection:text-white overflow-x-hidden">
 
-    <!-- Always-Visible Toast Container (z-[100] floats above all z-50 modals & supports interactive Undo buttons) -->
+    <!-- Always-Visible Toast Container -->
     <div id="toast-container" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 pointer-events-none"></div>
 
     <!-- Lock Screen / Multi-User Login & First-Run Administrator Setup Overlay -->
@@ -54,7 +54,7 @@
                 </button>
             </form>
 
-            <!-- First-Time Administrator Setup Form (Shown only when database has 0 users) -->
+            <!-- First-Time Administrator Setup Form -->
             <form id="first-run-setup-form" class="space-y-4 hidden">
                 <div class="p-3 bg-indigo-500/10 border border-indigo-500/30 rounded-xl text-[11px] text-indigo-300 leading-relaxed">
                     Welcome to MediaVault Pro! Create your initial Administrator account below. This setup screen disables itself permanently after creation.
@@ -87,7 +87,7 @@
     <!-- Mobile Sidebar Backdrop -->
     <div id="sidebar-backdrop" data-action="toggle-sidebar" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-30 hidden md:hidden transition-opacity"></div>
 
-    <!-- Collapsible Side Headerbar (5 Streamlined Categories: Anime, Manga, Novels, Movies, TV Shows) -->
+    <!-- Collapsible Side Headerbar -->
     <aside id="app-sidebar" class="fixed md:sticky top-0 left-0 z-40 h-screen bg-slate-900/95 backdrop-blur-md border-r border-slate-800 flex flex-col justify-between transition-all duration-200 ease-in-out -translate-x-full md:translate-x-0 w-64 md:w-16 shrink-0 select-none">
         <div class="p-2.5 space-y-4 overflow-y-auto overflow-x-hidden flex-1">
             <!-- App Icon Toggle Button -->
@@ -99,11 +99,11 @@
                     <h1 class="text-base font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent truncate leading-tight">
                         MediaVault
                     </h1>
-                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v6.1 Local Vault</p>
+                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v6.2 FastAPI Vault</p>
                 </div>
             </div>
 
-            <!-- 5-Category Library Switcher (Anime, Manga, Novels, Movies, TV Shows) -->
+            <!-- 5-Category Library Switcher -->
             <div class="space-y-1.5 border-t border-slate-800/80 pt-3">
                 <p class="sidebar-label hidden px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Library</p>
 
@@ -238,7 +238,7 @@
             <div class="flex items-center justify-between gap-2">
                 <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Database</span>
                 <span id="db-mode-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                    SQLite v6.1
+                    FastAPI SQLite v6.2
                 </span>
             </div>
         </div>
@@ -415,9 +415,12 @@
     <!-- Dynamic Root Container for Split HTML Modals (modals-account.html & modals-vault.html) -->
     <div id="modals-root"></div>
 
-    <!-- Split Modular Frontend Scripts -->
-    <script src="/static/app-notifications.js"></script>
-    <script src="/static/app-core.js"></script>
-    <script src="/static/app-sync.js"></script>
+    <!-- Split Modular Frontend Scripts (6 Focused Modules) -->
+    <script src="/static/js/api.js?v=6.2"></script>
+    <script src="/static/js/notifications.js?v=6.2"></script>
+    <script src="/static/js/account.js?v=6.2"></script>
+    <script src="/static/js/catalog.js?v=6.2"></script>
+    <script src="/static/js/sync.js?v=6.2"></script>
+    <script src="/static/js/media.js?v=6.2"></script>
 </body>
 </html>

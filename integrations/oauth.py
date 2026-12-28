@@ -1,0 +1,256 @@
+# ==============================================================================
+# MediaVault Pro v6.2 — OAuth 2.0 PKCE Authorize URL Builder & Callback Handler
+# ==============================================================================
+# [STUDY NOTE]:
+# - Builds provider-specific OAuth 2.0 authorization URLs with PKCE (`plain` for
+#   MyAnimeList, `S256` for Simkl and Trakt, standard code flow for AniList).
+# - `handle_oauth_callback()` atomically consumes the single-use `state` token
+#   from SQLite and verifies that the active logged-in session matches the user
+#   who initiated the OAuth flow.
+# ==============================================================================
+
+import base64
+import hashlib
+import urllib.parse
+
+from database import (
+    create_oauth_state,
+    consume_oauth_state,
+    update_user_settings,
+    log_security_event,
+    log_error,
+    add_user_notification,
+)
+from integrations.http_client import http_json_request, get_effective_oauth_creds
+
+
+def build_oauth_authorize_url(user_id: str, provider: str, base_url: str):
+    """
+    Builds the provider OAuth 2.0 authorization URL and persists a single-use
+    state token + PKCE code_verifier in SQLite bound to user_id and provider.
+    """
+    clean_uid = str(user_id or "").strip()
+    if not clean_uid:
+        return None, "Authentication required to start OAuth connection."
+
+    provider = str(provider or "").lower().strip()
+    if provider not in ("mal", "anilist", "simkl", "trakt"):
+        return None, f"Unsupported OAuth provider: {provider}"
+
+    clean_base = str(base_url or "").strip().rstrip("/")
+    parsed_base = urllib.parse.urlparse(clean_base)
+    if parsed_base.scheme not in ("http", "https") or not parsed_base.netloc:
+        return None, "Invalid server base URL for OAuth redirect."
+
+    client_id, _ = get_effective_oauth_creds(clean_uid, provider)
+    if not client_id:
+        return None, f"Missing {provider.upper()} Client ID. Ask Admin to set it once in OAuth App Setup."
+
+    if provider == "mal":
+        redirect_uri = f"{clean_base}/index.html"
+    else:
+        redirect_uri = f"{clean_base}/api/oauth/callback/{provider}"
+
+    state, verifier = create_oauth_state(clean_uid, provider, redirect_uri, ttl_seconds=900)
+
+    if provider == "mal":
+        params = {
+            "response_type": "code",
+            "client_id": client_id,
+            "code_challenge_method": "plain",
+            "code_challenge": verifier,
+            "redirect_uri": redirect_uri,
+            "state": state,
+        }
+        return f"https://myanimelist.net/v1/oauth2/authorize?{urllib.parse.urlencode(params)}", None
+
+    if provider == "anilist":
+        params = {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "state": state,
+        }
+        return f"https://anilist.co/api/v2/oauth/authorize?{urllib.parse.urlencode(params)}", None
+
+    if provider == "simkl":
+        code_challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("utf-8")).digest())
+            .rstrip(b"=")
+            .decode("utf-8")
+        )
+        params = {
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "state": state,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+            "scope": "media:read media:write",
+        }
+        return f"https://simkl.com/oauth2/authorize?{urllib.parse.urlencode(params)}", None
+
+    if provider == "trakt":
+        code_challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("utf-8")).digest())
+            .rstrip(b"=")
+            .decode("utf-8")
+        )
+        params = {
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "state": state,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+        }
+        return f"https://trakt.tv/oauth/authorize?{urllib.parse.urlencode(params)}", None
+
+    return None, f"Unsupported OAuth provider: {provider}"
+
+
+def handle_oauth_callback(
+    code: str,
+    state: str = "",
+    provider_hint: str = None,
+    base_url: str = "http://localhost:8080",
+    current_user_id: str = None,
+):
+    """
+    Validates and atomically consumes the single-use OAuth state token from SQLite,
+    strictly enforces that an active authenticated session matches the initiating user,
+    and exchanges the authorization code for encrypted OAuth tokens.
+    """
+    if not code or not str(code).strip():
+        return False, (provider_hint or "oauth"), "Missing authorization code."
+
+    clean_curr_uid = str(current_user_id or "").strip()
+
+    state_info, state_err = consume_oauth_state(state, expected_provider=provider_hint)
+    if state_err or not state_info:
+        log_error(
+            "OAUTH_STATE_REJECTED",
+            state_err or "Invalid state",
+            f"provider_hint={provider_hint}",
+            user_id=clean_curr_uid,
+        )
+        return False, (provider_hint or "oauth"), (state_err or "Invalid or expired OAuth state.")
+
+    user_id = str(state_info.get("user_id") or "").strip()
+    provider = state_info["provider"]
+    verifier = state_info["verifier"]
+    redirect_uri = state_info["redirect_uri"]
+
+    # Fail-closed session check: require an active authenticated session matching the state owner
+    if not clean_curr_uid or clean_curr_uid != user_id:
+        log_security_event(
+            clean_curr_uid or user_id,
+            "",
+            "OAUTH_USER_MISMATCH_BLOCKED",
+            "127.0.0.1",
+            f"Expected authenticated user {user_id} for {provider}, got '{clean_curr_uid or 'unauthenticated'}'",
+        )
+        return False, provider, "OAuth session mismatch or expired login session: please sign in and try again."
+
+    client_id, client_secret = get_effective_oauth_creds(user_id, provider)
+
+    try:
+        if provider == "mal":
+            form = {
+                "client_id": client_id,
+                "grant_type": "authorization_code",
+                "code": code,
+                "code_verifier": verifier,
+                "redirect_uri": redirect_uri,
+            }
+            if client_secret:
+                form["client_secret"] = client_secret
+            token_data = http_json_request(
+                "https://myanimelist.net/v1/oauth2/token",
+                "POST",
+                form_body=form,
+                user_id=user_id,
+            )
+
+        elif provider == "anilist":
+            payload = {
+                "grant_type": "authorization_code",
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "redirect_uri": redirect_uri,
+                "code": code,
+            }
+            token_data = http_json_request(
+                "https://anilist.co/api/v2/oauth/token",
+                "POST",
+                json_body=payload,
+                user_id=user_id,
+            )
+
+        elif provider == "simkl":
+            payload = {
+                "code": code,
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+                "code_verifier": verifier,
+            }
+            if client_secret:
+                payload["client_secret"] = client_secret
+            token_data = http_json_request(
+                "https://api.simkl.com/oauth2/token",
+                "POST",
+                json_body=payload,
+                user_id=user_id,
+            )
+
+        elif provider == "trakt":
+            payload = {
+                "code": code,
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+                "code_verifier": verifier,
+            }
+            try:
+                token_data = http_json_request(
+                    "https://api.trakt.tv/oauth/token",
+                    "POST",
+                    json_body=payload,
+                    user_id=user_id,
+                )
+            except Exception:
+                if client_secret:
+                    payload["client_secret"] = client_secret
+                    token_data = http_json_request(
+                        "https://api.trakt.tv/oauth/token",
+                        "POST",
+                        json_body=payload,
+                        user_id=user_id,
+                    )
+                else:
+                    raise
+        else:
+            return False, provider, "Unknown provider"
+
+        access_token = (token_data.get("access_token") or "").strip()
+        if not access_token:
+            return False, provider, "No access_token returned from provider."
+
+        to_save = {f"{provider}_access_token": access_token}
+        if token_data.get("refresh_token"):
+            to_save[f"{provider}_refresh_token"] = token_data["refresh_token"].strip()
+        update_user_settings(user_id, to_save)
+
+        log_security_event(user_id, "", f"OAUTH_CONNECTED_{provider.upper()}", "127.0.0.1", "Encrypted token saved")
+        add_user_notification(
+            user_id,
+            f"{provider.upper()} Connected",
+            f"Successfully linked your {provider.upper()} account via OAuth.",
+            badge="OAUTH",
+        )
+        return True, provider, None
+
+    except Exception as e:
+        log_error(f"OAUTH_{provider.upper()}", "OAuth callback token exchange failed", str(e), user_id=user_id)
+        return False, provider, "Failed to exchange OAuth authorization code with provider."
