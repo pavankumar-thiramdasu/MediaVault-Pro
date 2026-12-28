@@ -1,30 +1,60 @@
 # ==============================================================================
-# MediaVault Pro v5.3 — HTTP/HTTPS API Router & Multi-User Application Server
+# MediaVault Pro v6.0 — Flask Application Factory, Security Middleware & Router
 # ==============================================================================
-# [DEV NOTE - API Router Architecture]:
-# Handles all backend routing, JSON parsing, anti-CSRF validation, and session
-# resolution. In v5.3, new endpoints support Dry-Run Previews, Import Conflict
-# Resolution, Atomic Bulk Edits, Library Consistency Repairs, and Backup Restore.
+# [DEV NOTE - Flask Architecture & Windows Compatibility]:
+# 1. Application Factory (`create_app(test_config)`): Creates and configures the
+#    Flask app, supports isolated temporary database overrides for testing,
+#    registers modular Blueprints, and attaches security middleware.
+# 2. Cookie + CSRF Security: Uses strictly HttpOnly, SameSite=Lax, and conditional
+#    Secure cookies ('mv_session') paired with per-session 'X-CSRF-Token'
+#    validation. Never exposes session tokens in JSON responses, headers, or URLs.
+# 3. OAuth Credential Protection: Never returns decrypted user OAuth tokens or
+#    server OAuth client secrets to the browser; initiates OAuth via CSRF-protected
+#    POST and retrieves encrypted tokens on the backend during sync.
 # ==============================================================================
 
 import os
 import ssl
 import json
+import secrets
 import argparse
 import threading
 import webbrowser
 import urllib.parse
-from http.server import BaseHTTPRequestHandler
+from functools import wraps
 
-from db import (
+from flask import (
+    Flask,
+    Blueprint,
+    request,
+    jsonify,
+    make_response,
+    redirect,
+    send_from_directory,
+    Response,
+    g,
+)
+
+import config
+from config import (
+    PORT as DEFAULT_PORT,
     DB_FILE,
     BACKUP_DIR,
+    SESSION_COOKIE_NAME,
+    SESSION_ABSOLUTE_DAYS,
+    MAX_BODY_BYTES,
+    validate_password_strength,
+    hash_password_argon2id,
+)
+from db import (
     init_sqlite_db,
-    hash_password,
+    is_first_run_setup_required,
+    create_first_admin_user,
     authenticate_user,
     get_user_by_session,
+    verify_csrf_token,
     revoke_session,
-    invalidate_session_cache,
+    revoke_all_user_sessions,
     list_all_users_for_admin,
     list_shared_users,
     get_all_items,
@@ -33,16 +63,18 @@ from db import (
     update_items_sharing,
     delete_item,
     get_user_settings,
+    get_user_settings_public,
     update_user_settings,
     delete_user_setting,
     get_server_oauth_config,
+    get_server_oauth_config_public,
     update_server_oauth_config,
     search_local_catalog,
     get_catalog_stats,
     create_rolling_backup,
     list_verified_backups,
+    get_backup_bytes_for_download,
     restore_backup_file,
-    verify_sqlite_file,
     get_security_logs,
     log_security_event,
     log_error,
@@ -55,7 +87,6 @@ from db import (
     clear_user_notifications,
     mark_reminder_action,
     get_activity_history,
-    create_undo_snapshot,
     list_undo_snapshots,
     restore_undo_snapshot,
     atomic_bulk_update,
@@ -77,7 +108,7 @@ from network import (
     stop_tailscale_serve,
     ensure_windows_firewall_rule,
     ensure_ssl_certificate,
-    DualProtocolHTTPServer,
+    DualProtocolWSGIServer,
 )
 from oauth_sync import (
     build_oauth_authorize_url,
@@ -95,10 +126,9 @@ from oauth_sync import (
     get_release_calendar_and_alerts,
 )
 
-PORT = 8080
+PORT = DEFAULT_PORT
 LAN_MODE = False
 HTTPS_ENABLED = False
-MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB cap for POST payloads
 
 # Vector App Icon SVG (MediaVault Emblem)
 APP_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
@@ -130,812 +160,993 @@ PWA_MANIFEST_JSON = """{
 }"""
 
 
-class MediaVaultHandler(BaseHTTPRequestHandler):
-    def log_message(self, format, *args):
-        safe_line = redact_secrets(format % args)
-        print(f"[MediaVault] {self.address_string()} - {safe_line}")
+# ==============================================================================
+# REQUEST HELPERS & SECURITY DECORATORS
+# ==============================================================================
+def get_active_session_token() -> str:
+    """
+    Reads the session token strictly from the HttpOnly 'mv_session' cookie.
+    Never accepts session tokens from headers or URL query parameters.
+    """
+    return request.cookies.get(SESSION_COOKIE_NAME, "").strip()
 
-    def is_authorized_api_call(self):
-        return self.headers.get("X-Requested-With") == "MediaVault"
 
-    def get_current_user(self):
-        token = self.headers.get("X-Session-Token", "").strip()
-        return get_user_by_session(token)
+def get_current_user():
+    if hasattr(g, "current_user"):
+        return g.current_user
+    tok = get_active_session_token()
+    g.current_user = get_user_by_session(tok) if tok else None
+    g.session_token = tok
+    return g.current_user
 
-    def get_request_base_url(self):
-        host = self.headers.get("Host") or f"localhost:{PORT}"
-        proto_header = self.headers.get("X-Forwarded-Proto")
-        scheme = "https" if (proto_header == "https" or (HTTPS_ENABLED and not host.startswith("localhost"))) else "http"
-        return f"{scheme}://{host}"
 
-    def send_json(self, data, status=200):
-        raw = json.dumps(data).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.end_headers()
-        self.wfile.write(raw)
+def is_https_request() -> bool:
+    if request.is_secure or HTTPS_ENABLED:
+        return True
+    if request.headers.get("X-Forwarded-Proto", "").lower() == "https":
+        return True
+    return False
 
-    # ==========================================================================
-    # HTTP GET ROUTES (Read Data, Backups, OAuth Redirects & Static Assets)
-    # ==========================================================================
-    def do_GET(self):
-        parsed = urllib.parse.urlparse(self.path)
-        query = urllib.parse.parse_qs(parsed.query)
 
-        # 1. Custom App Icon / Favicon / PWA Manifest Endpoints
-        if parsed.path in ["/favicon.ico", "/icon.svg"]:
-            self.send_response(200)
-            self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
-            self.send_header("Cache-Control", "public, max-age=86400")
-            self.end_headers()
-            self.wfile.write(APP_ICON_SVG.encode("utf-8"))
-            return
+def get_request_base_url() -> str:
+    host = request.headers.get("Host") or f"localhost:{PORT}"
+    scheme = "https" if (is_https_request() and not host.startswith("localhost")) else "http"
+    return f"{scheme}://{host}"
 
-        if parsed.path == "/manifest.json":
-            self.send_response(200)
-            self.send_header("Content-Type", "application/manifest+json; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(PWA_MANIFEST_JSON.encode("utf-8"))
-            return
 
-        # 2. Download Backup File Endpoint (/api/admin/download-backup?file=...)
-        if parsed.path == "/api/admin/download-backup":
-            token = self.headers.get("X-Session-Token", "").strip()
-            user = get_user_by_session(token)
-            if not user or user["role"] != "admin":
-                self.send_error(403, "Admin privileges required")
-                return
-            fname = query.get("file", [""])[0]
-            safe_name = os.path.basename(fname)
-            fpath = os.path.join(BACKUP_DIR, safe_name)
-            if not safe_name.startswith("mediavault_") or not os.path.isfile(fpath):
-                self.send_error(404, "Backup file not found")
-                return
-            with open(fpath, "rb") as bf:
-                bdata = bf.read()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/x-sqlite3")
-            self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
-            self.send_header("Content-Length", str(len(bdata)))
-            self.end_headers()
-            self.wfile.write(bdata)
-            return
+def set_session_cookie(response, token: str):
+    """Sets the authoritative HttpOnly, SameSite=Lax, and conditional Secure cookie."""
+    secure_flag = is_https_request() and not (request.headers.get("Host") or "").startswith("localhost")
+    max_age = config.SESSION_ABSOLUTE_DAYS * 86400
+    response.set_cookie(
+        SESSION_COOKIE_NAME,
+        value=token,
+        max_age=max_age,
+        httponly=True,
+        secure=secure_flag,
+        samesite="Lax",
+        path="/",
+    )
+    return response
 
-        # 3. Handle OAuth Redirect Callbacks
-        if parsed.path.startswith("/api/oauth/callback/") or ("code" in query and parsed.path in ["/", "/index.html"]):
-            if "code" not in query:
-                err = query.get("error", ["cancelled"])[0]
-                self.send_response(302)
-                self.send_header("Location", f"/index.html?oauth_error={urllib.parse.quote(err)}")
-                self.end_headers()
-                return
 
-            auth_code = query["code"][0]
-            state = query.get("state", [""])[0]
-            provider_hint = None
-            if parsed.path.startswith("/api/oauth/callback/"):
-                provider_hint = parsed.path.split("/api/oauth/callback/")[1].strip("/")
+def clear_session_cookie(response):
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/", samesite="Lax")
+    return response
 
-            ok, provider, err_msg = handle_oauth_callback(
-                code=auth_code,
-                state=state,
-                provider_hint=provider_hint,
-                base_url=self.get_request_base_url(),
-            )
 
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.end_headers()
-
-            if ok:
-                html_out = f"""
-                <html>
-                <head><title>Authentication Successful</title></head>
-                <body style="background:#0f172a; color:#f8fafc; font-family:sans-serif; text-align:center; padding-top:50px;">
-                    <h2 style="color:#34d399;">✓ Connected {provider.upper()} Successfully!</h2>
-                    <p style="color:#94a3b8; font-size:13px;">Your personal token has been saved to SQLite. Closing window...</p>
-                    <script>
-                        if (window.opener) {{
-                            window.opener.postMessage({{ type: 'OAUTH_SUCCESS', provider: '{provider}' }}, '*');
-                        }}
-                        setTimeout(() => window.close(), 900);
-                    </script>
-                </body>
-                </html>
-                """
-            else:
-                safe_err_html = redact_secrets(err_msg)
-                html_out = f"""
-                <html>
-                <head><title>Authentication Failed</title></head>
-                <body style="background:#0f172a; color:#f8fafc; font-family:sans-serif; text-align:center; padding-top:50px;">
-                    <h2 style="color:#f87171;">Authentication Failed</h2>
-                    <p style="color:#cbd5e1; font-size:13px; max-width:480px; margin:12px auto;">{safe_err_html}</p>
-                    <script>setTimeout(() => window.close(), 4000);</script>
-                </body>
-                </html>
-                """
-            self.wfile.write(html_out.encode("utf-8"))
-            return
-
-        # 4. Start 1-Click OAuth Flow
-        if parsed.path in ["/api/oauth/start", "/api/mal/oauth-start"]:
-            tok = query.get("session", [""])[0]
-            user = get_user_by_session(tok)
-            if not user:
-                self.send_error(401, "Please log in to MediaVault first")
-                return
-            provider = query.get("provider", ["mal"])[0].lower()
-            auth_url, err = build_oauth_authorize_url(user["id"], provider, self.get_request_base_url())
-            if err or not auth_url:
-                self.send_response(302)
-                self.send_header("Location", f"/index.html?oauth_error={urllib.parse.quote(err or 'OAuth config missing')}")
-                self.end_headers()
-                return
-            self.send_response(302)
-            self.send_header("Location", auth_url)
-            self.end_headers()
-            return
-
-        if parsed.path.startswith("/api/"):
-            if not self.is_authorized_api_call():
-                self.send_json({"error": "Forbidden: Missing X-Requested-With header"}, 403)
-                return
-
-        # 5. API Status & Active User Session Check
-        if parsed.path == "/api/status":
-            user = self.get_current_user()
-            if not user:
-                self.send_json({"ok": True, "authenticated": False, "db": DB_FILE})
-                return
-            srv_cfg = get_server_oauth_config()
-            resp_payload = {
-                "ok": True,
-                "authenticated": True,
-                "db": DB_FILE,
-                "user": user,
-                "settings": get_user_settings(user["id"]),
-                "shared_users": list_shared_users(user["id"]),
-                "catalog_stats": get_catalog_stats(),
-                "notifications": get_user_notifications(user["id"], limit=50),
-                "undo_snapshots": list_undo_snapshots(user["id"]),
-                "oauth_providers_ready": {
-                    "mal": bool(srv_cfg.get("mal_client_id")),
-                    "anilist": bool(srv_cfg.get("anilist_client_id")),
-                    "simkl": bool(srv_cfg.get("simkl_client_id")),
-                    "trakt": bool(srv_cfg.get("trakt_client_id")),
-                },
-            }
-            if user["role"] == "admin":
-                resp_payload["server_oauth_config"] = srv_cfg
-            self.send_json(resp_payload)
-            return
-
-        if parsed.path.startswith("/api/"):
-            user = self.get_current_user()
-            if not user:
-                self.send_json({"error": "Authentication required"}, 401)
-                return
-
-            if parsed.path == "/api/network-info":
-                lan_ip = detect_lan_ip() if LAN_MODE else None
-                ts_ip = detect_tailscale_ip() if LAN_MODE else None
-                ts_dns = detect_tailscale_dns()
-                ts_serve_on = is_tailscale_serve_active(PORT)
-                scheme = "https" if HTTPS_ENABLED else "http"
-                self.send_json({
-                    "port": PORT,
-                    "lan_mode": LAN_MODE,
-                    "https_enabled": HTTPS_ENABLED,
-                    "scheme": scheme,
-                    "db_path": os.path.abspath(DB_FILE),
-                    "lan_ip": lan_ip,
-                    "lan_url": f"{scheme}://{lan_ip}:{PORT}" if (LAN_MODE and lan_ip) else None,
-                    "tailscale_ip": ts_ip,
-                    "tailscale_ip_url": f"{scheme}://{ts_ip}:{PORT}" if (LAN_MODE and ts_ip) else None,
-                    "tailscale_dns": ts_dns,
-                    "tailscale_serve_active": ts_serve_on,
-                    "tailscale_serve_url": f"https://{ts_dns}" if (ts_serve_on and ts_dns) else None,
-                })
-                return
-
-            if parsed.path == "/api/items":
-                owner_id = query.get("owner_id", [user["id"]])[0]
-                include_arch = query.get("include_archived", ["true"])[0].lower() == "true"
-                include_trash = query.get("include_trashed", ["false"])[0].lower() == "true"
-                if owner_id != user["id"]:
-                    shared = list_shared_users(user["id"])
-                    if not any(u["id"] == owner_id for u in shared):
-                        self.send_json({"error": "This user has not shared their vault."}, 403)
-                        return
-                    self.send_json(get_all_items(owner_id, shared_only=True, include_archived=include_arch, include_trashed=include_trash))
-                    return
-                self.send_json(get_all_items(user["id"], shared_only=False, include_archived=include_arch, include_trashed=include_trash))
-                return
-
-            if parsed.path == "/api/users":
-                resp = {
-                    "me": user,
-                    "shared_users": list_shared_users(user["id"]),
-                }
-                if user["role"] == "admin":
-                    resp["all_users"] = list_all_users_for_admin()
-                    resp["security"] = get_security_logs(35)
-                    resp["error_logs"] = get_error_logs(35)
-                    resp["verified_backups"] = list_verified_backups()
-                self.send_json(resp)
-                return
-
-            if parsed.path == "/api/search":
-                q_str = query.get("q", [""])[0].strip()
-                m_type = query.get("type", ["movie"])[0].strip().lower()
-                if not q_str:
-                    self.send_json(search_local_catalog("", m_type, limit=16, exclude_user_id=user["id"]))
-                    return
-                self.send_json(search_metadata(user["id"], q_str, m_type))
-                return
-
-            if parsed.path == "/api/catalog":
-                q_str = query.get("q", [""])[0].strip()
-                m_type = query.get("type", ["all"])[0].strip().lower()
-                self.send_json({
-                    "items": search_local_catalog(q_str, m_type, limit=36, exclude_user_id=user["id"]),
-                    "stats": get_catalog_stats(),
-                })
-                return
-
-            if parsed.path == "/api/calendar":
-                self.send_json(get_release_calendar_and_alerts(user["id"]))
-                return
-
-            if parsed.path == "/api/notifications":
-                self.send_json({
-                    "notifications": get_user_notifications(user["id"], limit=50)
-                })
-                return
-
-            if parsed.path == "/api/activity-history":
-                self.send_json({"history": get_activity_history(user["id"], limit=50)})
-                return
-
-            if parsed.path == "/api/undo":
-                self.send_json({"snapshots": list_undo_snapshots(user["id"])})
-                return
-
-            if parsed.path == "/api/admin/security-logs":
-                if user["role"] != "admin":
-                    self.send_json({"error": "Admin privileges required."}, 403)
-                    return
-                self.send_json(get_security_logs(50))
-                return
-
-            if parsed.path == "/api/admin/error-logs":
-                if user["role"] != "admin":
-                    self.send_json({"error": "Admin privileges required."}, 403)
-                    return
-                self.send_json({"error_logs": get_error_logs(50)})
-                return
-
-        # Serve static CSS & JS files from ./static/
-        if parsed.path.startswith("/static/"):
-            rel_path = parsed.path.lstrip("/")
-            safe_path = os.path.normpath(rel_path)
-            if not safe_path.startswith("static") or not os.path.isfile(safe_path):
-                self.send_error(404, "Static file not found")
-                return
-            mime = "text/plain; charset=utf-8"
-            if safe_path.endswith(".css"):
-                mime = "text/css; charset=utf-8"
-            elif safe_path.endswith(".js"):
-                mime = "application/javascript; charset=utf-8"
-            with open(safe_path, "rb") as f:
-                content = f.read()
-            self.send_response(200)
-            self.send_header("Content-Type", mime)
-            self.send_header("Content-Length", str(len(content)))
-            self.send_header("Cache-Control", "no-cache")
-            self.end_headers()
-            self.wfile.write(content)
-            return
-
-        if parsed.path in ["/", "/index.html"]:
-            try:
-                with open("index.html", "rb") as f:
-                    content = f.read()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(content)))
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.end_headers()
-                self.wfile.write(content)
-            except FileNotFoundError:
-                self.send_error(404, "index.html not found in current folder")
-            return
-
-        self.send_error(404, "Not Found")
-
-    # ==========================================================================
-    # HTTP POST ROUTES (Mutations, Dry-Run Sync, Undo, Import & Admin Controls)
-    # ==========================================================================
-    def do_POST(self):
-        if not self.is_authorized_api_call():
-            self.send_json({"error": "Forbidden: Missing X-Requested-With header"}, 403)
-            return
-
-        parsed = urllib.parse.urlparse(self.path)
-        length = int(self.headers.get("Content-Length", 0))
-        if length > MAX_BODY_BYTES:
-            self.send_json({"error": "Payload too large"}, 413)
-            return
-
-        raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
-        try:
-            data = json.loads(raw_body)
-        except json.JSONDecodeError:
-            self.send_json({"error": "Invalid JSON body"}, 400)
-            return
-
-        client_ip = self.client_address[0] if self.client_address else "127.0.0.1"
-
-        # 1. Public Login
-        if parsed.path == "/api/auth/login":
-            username = str(data.get("username") or "").strip()
-            password = str(data.get("password") or "")
-            if not username or not password:
-                self.send_json({"error": "Username and password are required."}, 400)
-                return
-            auth_res, err = authenticate_user(username, password, ip_addr=client_ip)
-            if err:
-                self.send_json({"error": err}, 401)
-                return
-            uid = auth_res["user"]["id"]
-            srv_cfg = get_server_oauth_config()
-            resp = {
-                "success": True,
-                "token": auth_res["token"],
-                "user": auth_res["user"],
-                "settings": get_user_settings(uid),
-                "shared_users": list_shared_users(uid),
-                "catalog_stats": get_catalog_stats(),
-                "notifications": get_user_notifications(uid, limit=50),
-                "undo_snapshots": list_undo_snapshots(uid),
-                "oauth_providers_ready": {
-                    "mal": bool(srv_cfg.get("mal_client_id")),
-                    "anilist": bool(srv_cfg.get("anilist_client_id")),
-                    "simkl": bool(srv_cfg.get("simkl_client_id")),
-                    "trakt": bool(srv_cfg.get("trakt_client_id")),
-                },
-            }
-            if auth_res["user"]["role"] == "admin":
-                resp["server_oauth_config"] = srv_cfg
-            self.send_json(resp)
-            return
-
-        # 2. Logout
-        if parsed.path == "/api/auth/logout":
-            tok = self.headers.get("X-Session-Token", "").strip()
-            revoke_session(tok)
-            self.send_json({"success": True})
-            return
-
-        user = self.get_current_user()
+def login_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        user = get_current_user()
         if not user:
-            self.send_json({"error": "Authentication required"}, 401)
-            return
+            return jsonify({"error": "Authentication required"}), 401
+        return f(*args, **kwargs)
+    return decorated
 
-        # 3. User Preferences (Username renaming, password/PIN & sharing)
-        if parsed.path == "/api/users/preferences":
-            with DB_LOCK:
-                conn = get_db_connection()
-                cur = conn.cursor()
-                if "share_list" in data:
-                    cur.execute(
-                        "UPDATE users SET share_list = ? WHERE id = ?",
-                        (1 if data["share_list"] else 0, user["id"]),
-                    )
-                if data.get("new_username"):
-                    new_uname = str(data["new_username"]).strip()
-                    if new_uname and new_uname.lower() != user["username"].lower():
-                        cur.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (new_uname,))
-                        if cur.fetchone():
-                            conn.close()
-                            self.send_json({"error": f"Username '{new_uname}' is already taken."}, 400)
-                            return
-                        cur.execute("UPDATE users SET username = ? WHERE id = ?", (new_uname, user["id"]))
-                        log_security_event(user["id"], new_uname, "USERNAME_CHANGED", client_ip, f"Renamed from {user['username']}")
-                if data.get("new_password"):
-                    new_pw = str(data["new_password"])
-                    if len(new_pw) < 3:
-                        conn.close()
-                        self.send_json({"error": "Password/PIN must be at least 3 characters."}, 400)
-                        return
-                    pw_hash, salt = hash_password(new_pw)
-                    cur.execute(
-                        "UPDATE users SET password_hash = ?, salt = ? WHERE id = ?",
-                        (pw_hash, salt, user["id"]),
-                    )
-                    log_security_event(user["id"], user["username"], "PASSWORD_CHANGED", client_ip)
-                conn.commit()
+
+def admin_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        user = get_current_user()
+        if not user:
+            return jsonify({"error": "Authentication required"}), 401
+        if user.get("role") != "admin":
+            return jsonify({"error": "Admin privileges required."}), 403
+        return f(*args, **kwargs)
+    return decorated
+
+
+def _render_oauth_popup_result_html(ok: bool, provider: str, err_msg: str = "") -> Response:
+    if ok:
+        html_out = f"""<!DOCTYPE html>
+        <html>
+        <head><meta charset="utf-8"><title>Authentication Successful</title></head>
+        <body style="background:#0f172a; color:#f8fafc; font-family:sans-serif; text-align:center; padding-top:50px;">
+            <h2 style="color:#34d399;">✓ Connected {provider.upper()} Successfully!</h2>
+            <p style="color:#94a3b8; font-size:13px;">Your personal token has been encrypted and saved to SQLite. Closing window...</p>
+            <script>
+                if (window.opener) {{
+                    window.opener.postMessage({{ type: 'OAUTH_SUCCESS', provider: '{provider}' }}, window.location.origin);
+                }}
+                setTimeout(() => window.close(), 900);
+            </script>
+        </body>
+        </html>"""
+    else:
+        safe_err = (
+            redact_secrets(err_msg)
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+        )
+        html_out = f"""<!DOCTYPE html>
+        <html>
+        <head><meta charset="utf-8"><title>Authentication Failed</title></head>
+        <body style="background:#0f172a; color:#f8fafc; font-family:sans-serif; text-align:center; padding-top:50px;">
+            <h2 style="color:#f87171;">Authentication Failed</h2>
+            <p style="color:#cbd5e1; font-size:13px; max-width:480px; margin:12px auto;">{safe_err}</p>
+            <script>setTimeout(() => window.close(), 4000);</script>
+        </body>
+        </html>"""
+    return Response(html_out, status=200, mimetype="text/html")
+
+
+# ==============================================================================
+# BLUEPRINT 1: STATIC SHELL, PWA SERVICE WORKER & OAUTH CALLBACK LANDING
+# ==============================================================================
+core_bp = Blueprint("core", __name__)
+
+
+@core_bp.route("/favicon.ico", methods=["GET"])
+@core_bp.route("/icon.svg", methods=["GET"])
+def serve_app_icon():
+    resp = Response(APP_ICON_SVG, status=200, mimetype="image/svg+xml")
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
+@core_bp.route("/manifest.json", methods=["GET"])
+def serve_manifest():
+    return Response(PWA_MANIFEST_JSON, status=200, mimetype="application/manifest+json")
+
+
+@core_bp.route("/sw.js", methods=["GET"])
+def serve_service_worker():
+    sw_path = config.resolve_project_path("sw.js")
+    if os.path.isfile(sw_path):
+        with open(sw_path, "rb") as f:
+            content = f.read()
+        resp = Response(content, status=200, mimetype="application/javascript")
+        resp.headers["Cache-Control"] = "no-cache"
+        resp.headers["Service-Worker-Allowed"] = "/"
+        return resp
+    return Response("// Service Worker not found", status=404, mimetype="application/javascript")
+
+
+@core_bp.route("/", methods=["GET"])
+@core_bp.route("/index.html", methods=["GET"])
+def serve_index_or_mal_callback():
+    # Handle OAuth redirect landing on /index.html?code=... (used by MyAnimeList)
+    if "code" in request.args or ("error" in request.args and "state" in request.args):
+        if "code" not in request.args:
+            err = request.args.get("error", "cancelled")
+            return redirect(f"/index.html?oauth_error={urllib.parse.quote(err)}")
+        user = get_current_user()
+        ok, provider, err_msg = handle_oauth_callback(
+            code=request.args.get("code", ""),
+            state=request.args.get("state", ""),
+            provider_hint=None,
+            base_url=get_request_base_url(),
+            current_user_id=user["id"] if user else None,
+        )
+        return _render_oauth_popup_result_html(ok, provider, err_msg)
+
+    index_path = config.resolve_project_path("index.html")
+    if not os.path.isfile(index_path):
+        return Response("index.html not found", status=404)
+    with open(index_path, "rb") as f:
+        content = f.read()
+    return Response(content, status=200, mimetype="text/html")
+
+
+@core_bp.route("/static/<path:filename>", methods=["GET"])
+def serve_static_files(filename):
+    safe_dir = config.resolve_project_path("static")
+    target = os.path.abspath(os.path.join(safe_dir, filename))
+    if not target.startswith(safe_dir) or not os.path.isfile(target):
+        return Response("Static file not found", status=404)
+    return send_from_directory(safe_dir, filename)
+
+
+# ==============================================================================
+# BLUEPRINT 2: AUTHENTICATION, FIRST-RUN SETUP, SESSIONS & PREFERENCES
+# ==============================================================================
+auth_bp = Blueprint("auth", __name__)
+
+
+def _build_authenticated_status_payload(user):
+    srv_cfg_public = get_server_oauth_config_public()
+    payload = {
+        "ok": True,
+        "authenticated": True,
+        "setup_required": False,
+        "csrf_token": user.get("csrf_token", ""),
+        "db": config.DB_FILE,
+        "user": user,
+        "settings": get_user_settings_public(user["id"]),
+        "shared_users": list_shared_users(user["id"]),
+        "catalog_stats": get_catalog_stats(),
+        "notifications": get_user_notifications(user["id"], limit=50),
+        "undo_snapshots": list_undo_snapshots(user["id"]),
+        "oauth_providers_ready": {
+            "mal": bool(srv_cfg_public.get("mal_client_id")),
+            "anilist": bool(srv_cfg_public.get("anilist_client_id")),
+            "simkl": bool(srv_cfg_public.get("simkl_client_id")),
+            "trakt": bool(srv_cfg_public.get("trakt_client_id")),
+        },
+    }
+    if user.get("role") == "admin":
+        payload["server_oauth_config"] = srv_cfg_public
+    return payload
+
+
+@auth_bp.route("/api/status", methods=["GET"])
+def api_status():
+    setup_req = is_first_run_setup_required()
+    user = get_current_user()
+    if not user:
+        return jsonify({
+            "ok": True,
+            "authenticated": False,
+            "setup_required": setup_req,
+            "db": config.DB_FILE,
+        })
+    return jsonify(_build_authenticated_status_payload(user))
+
+
+@auth_bp.route("/api/auth/setup", methods=["POST"])
+def api_first_run_setup():
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username") or "").strip()
+    password = str(data.get("password") or "")
+    client_ip = request.remote_addr or "127.0.0.1"
+
+    auth_res, err = create_first_admin_user(username, password, ip_addr=client_ip)
+    if err or not auth_res:
+        status_code = 403 if "already completed" in str(err) else 400
+        return jsonify({"error": err or "Setup failed"}), status_code
+
+    user_obj = auth_res["user"]
+    user_obj["csrf_token"] = auth_res["csrf_token"]
+    payload = _build_authenticated_status_payload(user_obj)
+    payload["success"] = True
+    resp = make_response(jsonify(payload), 200)
+    return set_session_cookie(resp, auth_res["token"])
+
+
+@auth_bp.route("/api/auth/login", methods=["POST"])
+def api_login():
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username") or "").strip()
+    password = str(data.get("password") or "")
+    if not username or not password:
+        return jsonify({"error": "Username and password are required."}), 400
+
+    client_ip = request.remote_addr or "127.0.0.1"
+    ua = request.headers.get("User-Agent", "")
+    auth_res, err = authenticate_user(username, password, ip_addr=client_ip, user_agent=ua)
+    if err or not auth_res:
+        status_code = 429 if "wait" in str(err).lower() else 401
+        return jsonify({"error": err or "Authentication failed"}), status_code
+
+    user_obj = auth_res["user"]
+    user_obj["csrf_token"] = auth_res["csrf_token"]
+    payload = _build_authenticated_status_payload(user_obj)
+    payload["success"] = True
+    resp = make_response(jsonify(payload), 200)
+    return set_session_cookie(resp, auth_res["token"])
+
+
+@auth_bp.route("/api/auth/logout", methods=["POST"])
+def api_logout():
+    tok = get_active_session_token()
+    if tok:
+        revoke_session(tok)
+    resp = make_response(jsonify({"success": True}), 200)
+    return clear_session_cookie(resp)
+
+
+@auth_bp.route("/api/auth/logout-all", methods=["POST"])
+@login_required
+def api_logout_all_devices():
+    user = get_current_user()
+    revoke_all_user_sessions(user["id"])
+    log_security_event(user["id"], user["username"], "LOGOUT_ALL_DEVICES", request.remote_addr or "127.0.0.1")
+    resp = make_response(jsonify({"success": True, "message": "Signed out of all devices."}), 200)
+    return clear_session_cookie(resp)
+
+
+@auth_bp.route("/api/users", methods=["GET"])
+@login_required
+def api_get_users():
+    user = get_current_user()
+    resp = {
+        "me": user,
+        "shared_users": list_shared_users(user["id"]),
+    }
+    if user["role"] == "admin":
+        resp["all_users"] = list_all_users_for_admin()
+        resp["security"] = get_security_logs(35)
+        resp["error_logs"] = get_error_logs(35)
+        resp["verified_backups"] = list_verified_backups()
+    return jsonify(resp)
+
+
+@auth_bp.route("/api/users/preferences", methods=["POST"])
+@login_required
+def api_update_user_preferences():
+    user = get_current_user()
+    current_tok = get_active_session_token()
+    data = request.get_json(silent=True) or {}
+    client_ip = request.remote_addr or "127.0.0.1"
+    password_changed = False
+
+    with DB_LOCK:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        if "share_list" in data:
+            cur.execute(
+                "UPDATE users SET share_list = ? WHERE id = ?",
+                (1 if data["share_list"] else 0, user["id"]),
+            )
+        if data.get("new_username"):
+            new_uname = str(data["new_username"]).strip()
+            if len(new_uname) < 2 or len(new_uname) > 50:
                 conn.close()
-            invalidate_session_cache(user_id=user["id"])
-            fresh_user = get_user_by_session(self.headers.get("X-Session-Token", "").strip())
-            self.send_json({"success": True, "user": fresh_user})
-            return
+                return jsonify({"error": "Username must be between 2 and 50 characters."}), 400
+            if new_uname.lower() != user["username"].lower():
+                cur.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (new_uname,))
+                if cur.fetchone():
+                    conn.close()
+                    return jsonify({"error": f"Username '{new_uname}' is already taken."}), 400
+                cur.execute("UPDATE users SET username = ? WHERE id = ?", (new_uname, user["id"]))
+                log_security_event(user["id"], new_uname, "USERNAME_CHANGED", client_ip, f"Renamed from {user['username']}")
 
-        # 4. Per-User Perishable App Notifications
-        if parsed.path == "/api/notifications":
-            action = data.get("action", "add")
-            if action == "add":
-                add_user_notification(
-                    user["id"],
-                    title=data.get("title", "App Notification"),
-                    message=data.get("message", ""),
-                    badge=data.get("badge", "INFO"),
-                    thumbnail=data.get("thumbnail", ""),
-                )
-            elif action == "delete" and data.get("id"):
-                delete_user_notification(user["id"], data["id"])
-            elif action == "clear":
-                clear_user_notifications(user["id"])
-            self.send_json({
-                "success": True,
-                "notifications": get_user_notifications(user["id"], limit=50),
-            })
-            return
-
-        # 5. Season & Airing Reminder Actions
-        if parsed.path == "/api/reminders/action":
-            rem_key = str(data.get("reminder_key") or "").strip()
-            action = str(data.get("action") or "checked").strip()
-            if rem_key:
-                mark_reminder_action(user["id"], rem_key, action=action)
-            cal_data = get_release_calendar_and_alerts(user["id"])
-            self.send_json({"success": True, **cal_data})
-            return
-
-        # 6. Import Preview & Conflict Resolution
-        if parsed.path == "/api/items/import-preview":
-            items_incoming = data.get("items", [])
-            preview_res = preview_import_batch(user["id"], items_incoming)
-            self.send_json({"success": True, **preview_res})
-            return
-
-        if parsed.path == "/api/items/import-apply":
-            items_incoming = data.get("items", [])
-            c_mode = data.get("conflict_mode", "preserve_local")
-            apply_res = apply_import_batch(user["id"], items_incoming, conflict_mode=c_mode)
-            self.send_json({"success": True, **apply_res})
-            return
-
-        # 7. Atomic Bulk Edit & Batch Undo
-        if parsed.path == "/api/items/bulk":
-            ids_list = data.get("item_ids", [])
-            upd_dict = data.get("updates", {})
-            updated_cnt, snap_id = atomic_bulk_update(user["id"], ids_list, upd_dict)
-            self.send_json({"success": True, "updated_count": updated_cnt, "snapshot_id": snap_id})
-            return
-
-        if parsed.path == "/api/undo/restore":
-            snap_id = data.get("snapshot_id")
-            ok, msg = restore_undo_snapshot(user["id"], snapshot_id=snap_id)
-            self.send_json({"success": ok, "message": msg, "snapshots": list_undo_snapshots(user["id"])})
-            return
-
-        # 8. Library Health & Consistency Repair
-        if parsed.path == "/api/vault/consistency":
-            auto_fix = bool(data.get("auto_repair", True))
-            report = run_library_consistency_check(user["id"], auto_repair=auto_fix)
-            self.send_json({"success": True, **report})
-            return
-
-        # 9. Field Provenance Restoration (Reset field to API default)
-        if parsed.path == "/api/items/restore-field":
-            iid = data.get("item_id")
-            fname = data.get("field")
-            ok, msg = reset_field_to_catalog_default(user["id"], iid, fname)
-            self.send_json({"success": ok, "message": msg})
-            return
-
-        # 10. Admin Backup Restore Endpoint
-        if parsed.path == "/api/admin/restore-backup":
-            if user["role"] != "admin":
-                self.send_json({"error": "Admin privileges required."}, 403)
-                return
-            fname = data.get("filename")
-            ok, msg = restore_backup_file(fname)
-            log_security_event(user["id"], user["username"], "ADMIN_RESTORE_BACKUP", client_ip, f"Restored {fname}")
-            self.send_json({"success": ok, "message": msg})
-            return
-
-        # 11. Admin Error Logs Management
-        if parsed.path == "/api/admin/error-logs":
-            if user["role"] != "admin":
-                self.send_json({"error": "Admin privileges required."}, 403)
-                return
-            if data.get("action") == "clear":
-                clear_error_logs()
-            self.send_json({"success": True, "error_logs": get_error_logs(50)})
-            return
-
-        # 12. Selective Sharing
-        if parsed.path == "/api/items/share":
-            update_items_sharing(
-                user["id"],
-                data.get("mode", "single"),
-                status_filter=data.get("status"),
-                item_id=data.get("item_id"),
-                is_shared=bool(data.get("is_shared", False)),
+        if data.get("new_password"):
+            new_pw = str(data["new_password"])
+            ok_pw, pw_err = validate_password_strength(new_pw)
+            if not ok_pw:
+                conn.close()
+                return jsonify({"error": pw_err}), 400
+            pw_hash = hash_password_argon2id(new_pw)
+            cur.execute(
+                "UPDATE users SET password_hash = ?, salt = '' WHERE id = ?",
+                (pw_hash, user["id"]),
             )
-            self.send_json({"success": True})
-            return
+            password_changed = True
+            log_security_event(user["id"], user["username"], "PASSWORD_CHANGED", client_ip, "Argon2id hash updated; other sessions revoked")
+        conn.commit()
+        conn.close()
 
-        # 13. Prefetch Central Catalog
-        if parsed.path == "/api/catalog/prefetch":
-            pages = int(data.get("pages") or 2)
-            count = prefetch_central_catalog(pages=min(max(pages, 1), 3))
-            add_user_notification(
-                user["id"],
-                "Catalog Prefetch Complete",
-                f"Cached {count} titles (Anime, Manga, Novels & Superheroes) into central SQLite catalog.",
-                badge="CATALOG",
+    if password_changed:
+        revoke_all_user_sessions(user["id"], except_token=current_tok)
+
+    fresh_user = get_user_by_session(current_tok, update_activity=False)
+    return jsonify({"success": True, "user": fresh_user})
+
+
+@auth_bp.route("/api/settings", methods=["POST"])
+@login_required
+def api_save_user_settings():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    update_user_settings(user["id"], data)
+    return jsonify({"success": True, "settings": get_user_settings_public(user["id"])})
+
+
+# ==============================================================================
+# BLUEPRINT 3: VAULT ITEMS, SHARING, BULK EDIT, IMPORT, UNDO & NOTIFICATIONS
+# ==============================================================================
+vault_bp = Blueprint("vault", __name__)
+
+
+@vault_bp.route("/api/items", methods=["GET", "POST"])
+@login_required
+def api_items():
+    user = get_current_user()
+    if request.method == "GET":
+        owner_id = request.args.get("owner_id", user["id"])
+        include_arch = request.args.get("include_archived", "true").lower() == "true"
+        include_trash = request.args.get("include_trashed", "false").lower() == "true"
+        if owner_id != user["id"]:
+            shared = list_shared_users(user["id"])
+            if not any(u["id"] == owner_id for u in shared):
+                return jsonify({"error": "This user has not shared their vault."}), 403
+            return jsonify(get_all_items(owner_id, shared_only=True, include_archived=False, include_trashed=False))
+        return jsonify(get_all_items(user["id"], shared_only=False, include_archived=include_arch, include_trashed=include_trash))
+
+    data = request.get_json(silent=True)
+    if data is None:
+        return jsonify({"error": "Invalid JSON body"}), 400
+    if isinstance(data, list):
+        save_items_batch(user["id"], data, source="manual", snapshot_label="Batch Item Save")
+        return jsonify({"success": True, "count": len(data)})
+    elif isinstance(data, dict):
+        save_item(user["id"], data, source="manual")
+        return jsonify({"success": True, "count": 1})
+    return jsonify({"error": "Invalid item payload"}), 400
+
+
+@vault_bp.route("/api/items/<path:item_id>", methods=["DELETE"])
+@login_required
+def api_delete_item(item_id):
+    user = get_current_user()
+    is_perm = request.args.get("permanent", "false").lower() == "true"
+    snap_id = delete_item(user["id"], item_id, permanent=is_perm)
+    return jsonify({"success": True, "snapshot_id": snap_id})
+
+
+@vault_bp.route("/api/items/share", methods=["POST"])
+@login_required
+def api_share_items():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    update_items_sharing(
+        user["id"],
+        data.get("mode", "single"),
+        status_filter=data.get("status"),
+        item_id=data.get("item_id"),
+        is_shared=bool(data.get("is_shared", False)),
+    )
+    return jsonify({"success": True})
+
+
+@vault_bp.route("/api/items/clone", methods=["POST"])
+@login_required
+def api_clone_items():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    items_to_clone = data.get("items", [])
+    if not isinstance(items_to_clone, list) or not items_to_clone:
+        return jsonify({"error": "No items provided to copy"}), 400
+    for it in items_to_clone:
+        if isinstance(it, dict):
+            cloned = dict(it)
+            cloned["is_shared"] = False
+            cloned["is_trashed"] = False
+            save_item(user["id"], cloned, source="manual")
+    return jsonify({"success": True, "count": len(items_to_clone)})
+
+
+@vault_bp.route("/api/items/bulk", methods=["POST"])
+@login_required
+def api_bulk_items():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    ids_list = data.get("item_ids", [])
+    upd_dict = data.get("updates", {})
+    updated_cnt, snap_id = atomic_bulk_update(user["id"], ids_list, upd_dict)
+    return jsonify({"success": True, "updated_count": updated_cnt, "snapshot_id": snap_id})
+
+
+@vault_bp.route("/api/items/import-preview", methods=["POST"])
+@login_required
+def api_import_preview():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    items_incoming = data.get("items", [])
+    preview_res = preview_import_batch(user["id"], items_incoming)
+    return jsonify({"success": True, **preview_res})
+
+
+@vault_bp.route("/api/items/import-apply", methods=["POST"])
+@login_required
+def api_import_apply():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    items_incoming = data.get("items", [])
+    c_mode = data.get("conflict_mode", "preserve_local")
+    apply_res = apply_import_batch(user["id"], items_incoming, conflict_mode=c_mode)
+    return jsonify({"success": True, **apply_res})
+
+
+@vault_bp.route("/api/items/restore-field", methods=["POST"])
+@login_required
+def api_restore_field():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    ok, msg = reset_field_to_catalog_default(user["id"], data.get("item_id"), data.get("field"))
+    return jsonify({"success": ok, "message": msg})
+
+
+@vault_bp.route("/api/vault/consistency", methods=["POST"])
+@vault_bp.route("/api/items/deduplicate", methods=["POST"])
+@login_required
+def api_vault_consistency():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    auto_fix = bool(data.get("auto_repair", True))
+    report = run_library_consistency_check(user["id"], auto_repair=auto_fix)
+    return jsonify({"success": True, "merged": report.get("total_repairs", 0), **report})
+
+
+@vault_bp.route("/api/notifications", methods=["GET", "POST"])
+@login_required
+def api_notifications():
+    user = get_current_user()
+    if request.method == "GET":
+        return jsonify({"notifications": get_user_notifications(user["id"], limit=50)})
+    data = request.get_json(silent=True) or {}
+    action = data.get("action", "add")
+    if action == "add":
+        add_user_notification(
+            user["id"],
+            title=data.get("title", "App Notification"),
+            message=data.get("message", ""),
+            badge=data.get("badge", "INFO"),
+            thumbnail=data.get("thumbnail", ""),
+        )
+    elif action == "delete" and data.get("id"):
+        delete_user_notification(user["id"], data["id"])
+    elif action == "clear":
+        clear_user_notifications(user["id"])
+    return jsonify({
+        "success": True,
+        "notifications": get_user_notifications(user["id"], limit=50),
+    })
+
+
+@vault_bp.route("/api/calendar", methods=["GET"])
+@login_required
+def api_calendar():
+    user = get_current_user()
+    return jsonify(get_release_calendar_and_alerts(user["id"]))
+
+
+@vault_bp.route("/api/reminders/action", methods=["POST"])
+@login_required
+def api_reminders_action():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    rem_key = str(data.get("reminder_key") or "").strip()
+    action = str(data.get("action") or "checked").strip()
+    if rem_key:
+        mark_reminder_action(user["id"], rem_key, action=action)
+    cal_data = get_release_calendar_and_alerts(user["id"])
+    return jsonify({"success": True, **cal_data})
+
+
+@vault_bp.route("/api/activity-history", methods=["GET"])
+@login_required
+def api_activity_history():
+    user = get_current_user()
+    return jsonify({"history": get_activity_history(user["id"], limit=50)})
+
+
+@vault_bp.route("/api/undo", methods=["GET"])
+@login_required
+def api_list_undo():
+    user = get_current_user()
+    return jsonify({"snapshots": list_undo_snapshots(user["id"])})
+
+
+@vault_bp.route("/api/undo/restore", methods=["POST"])
+@login_required
+def api_restore_undo():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    ok, msg = restore_undo_snapshot(user["id"], snapshot_id=data.get("snapshot_id"))
+    return jsonify({"success": ok, "message": msg, "snapshots": list_undo_snapshots(user["id"])})
+
+
+# ==============================================================================
+# BLUEPRINT 4: OAUTH 2.0 HANDSHAKES, PROVIDER SYNC & CENTRAL CATALOG
+# ==============================================================================
+sync_bp = Blueprint("sync", __name__)
+
+
+@sync_bp.route("/api/oauth/start", methods=["POST"])
+@sync_bp.route("/api/mal/oauth-start", methods=["POST"])
+@login_required
+def api_oauth_start():
+    """
+    Authenticated, CSRF-protected POST endpoint to initiate an OAuth 2.0 flow.
+    Returns the provider authorization URL in JSON so the frontend popup can
+    navigate without exposing session tokens or using unauthenticated GET starts.
+    """
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    provider = str(data.get("provider") or request.args.get("provider") or "mal").lower().strip()
+    auth_url, err = build_oauth_authorize_url(user["id"], provider, get_request_base_url())
+    if err or not auth_url:
+        return jsonify({"success": False, "error": err or "OAuth configuration missing"}), 400
+    return jsonify({"success": True, "provider": provider, "auth_url": auth_url})
+
+
+@sync_bp.route("/api/oauth/callback/<provider>", methods=["GET"])
+def api_oauth_callback(provider):
+    if "code" not in request.args:
+        err = request.args.get("error", "cancelled")
+        return redirect(f"/index.html?oauth_error={urllib.parse.quote(err)}")
+
+    user = get_current_user()
+    ok, prov, err_msg = handle_oauth_callback(
+        code=request.args.get("code", ""),
+        state=request.args.get("state", ""),
+        provider_hint=provider.lower().strip(),
+        base_url=get_request_base_url(),
+        current_user_id=user["id"] if user else None,
+    )
+    return _render_oauth_popup_result_html(ok, prov, err_msg)
+
+
+@sync_bp.route("/api/oauth/disconnect", methods=["POST"])
+@login_required
+def api_oauth_disconnect():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    provider = str(data.get("provider") or "").lower()
+    if provider in ("mal", "anilist", "simkl", "trakt"):
+        delete_user_setting(user["id"], f"{provider}_access_token")
+        delete_user_setting(user["id"], f"{provider}_refresh_token")
+    return jsonify({"success": True, "settings": get_user_settings_public(user["id"])})
+
+
+@sync_bp.route("/api/search", methods=["GET"])
+@login_required
+def api_search():
+    user = get_current_user()
+    q_str = request.args.get("q", "").strip()
+    m_type = request.args.get("type", "movie").strip().lower()
+    if not q_str:
+        return jsonify(search_local_catalog("", m_type, limit=16, exclude_user_id=user["id"]))
+    return jsonify(search_metadata(user["id"], q_str, m_type))
+
+
+@sync_bp.route("/api/catalog", methods=["GET"])
+@login_required
+def api_catalog():
+    user = get_current_user()
+    q_str = request.args.get("q", "").strip()
+    m_type = request.args.get("type", "all").strip().lower()
+    return jsonify({
+        "items": search_local_catalog(q_str, m_type, limit=36, exclude_user_id=user["id"]),
+        "stats": get_catalog_stats(),
+    })
+
+
+@sync_bp.route("/api/catalog/prefetch", methods=["POST"])
+@login_required
+def api_catalog_prefetch():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    pages = int(data.get("pages") or 2)
+    count = prefetch_central_catalog(pages=min(max(pages, 1), 3))
+    add_user_notification(
+        user["id"],
+        "Catalog Prefetch Complete",
+        f"Cached {count} titles (Anime, Manga, Novels & Superheroes) into central SQLite catalog.",
+        badge="CATALOG",
+    )
+    return jsonify({"success": True, "cached": count, "stats": get_catalog_stats()})
+
+
+@sync_bp.route("/api/<provider>/<direction>", methods=["POST"])
+@login_required
+def api_provider_sync(provider, direction):
+    user = get_current_user()
+    provider = provider.lower().strip()
+    direction = direction.lower().strip()
+    if provider not in ("anilist", "mal", "simkl", "trakt") or direction not in ("pull", "push"):
+        return jsonify({"error": "Endpoint not found"}), 404
+
+    data = request.get_json(silent=True) or {}
+    is_dry = bool(data.get("dry_run", False))
+    # Always retrieve the user's encrypted OAuth token on the backend (never from request body)
+    tok = None
+
+    try:
+        if provider == "anilist":
+            res = pull_from_anilist(user["id"], tok, dry_run=is_dry) if direction == "pull" else push_to_anilist(user["id"], data.get("items", []), tok, dry_run=is_dry)
+        elif provider == "mal":
+            res = pull_from_mal(user["id"], tok, dry_run=is_dry) if direction == "pull" else push_to_mal(user["id"], data.get("items", []), tok, dry_run=is_dry)
+        elif provider == "simkl":
+            res = pull_from_simkl(user["id"], tok, dry_run=is_dry) if direction == "pull" else push_to_simkl(user["id"], data.get("items", []), tok, dry_run=is_dry)
+        else:
+            res = pull_from_trakt(user["id"], tok, dry_run=is_dry) if direction == "pull" else push_to_trakt(user["id"], data.get("items", []), tok, dry_run=is_dry)
+        return jsonify({"success": True, **res})
+    except Exception as e:
+        log_error("API_SYNC_ENDPOINT", f"Error on /api/{provider}/{direction}", str(e), user_id=user["id"])
+        return jsonify({"error": redact_secrets(str(e))}), 400
+
+
+# ==============================================================================
+# BLUEPRINT 5: ADMIN CONTROLS, ENCRYPTED BACKUPS & NETWORK / TAILSCALE
+# ==============================================================================
+admin_bp = Blueprint("admin", __name__)
+
+
+@admin_bp.route("/api/network-info", methods=["GET"])
+@login_required
+def api_network_info():
+    lan_ip = detect_lan_ip() if LAN_MODE else None
+    ts_ip = detect_tailscale_ip() if LAN_MODE else None
+    ts_dns = detect_tailscale_dns()
+    ts_serve_on = is_tailscale_serve_active(PORT)
+    scheme = "https" if HTTPS_ENABLED else "http"
+    return jsonify({
+        "port": PORT,
+        "lan_mode": LAN_MODE,
+        "https_enabled": HTTPS_ENABLED,
+        "scheme": scheme,
+        "db_path": os.path.abspath(config.DB_FILE),
+        "lan_ip": lan_ip,
+        "lan_url": f"{scheme}://{lan_ip}:{PORT}" if (LAN_MODE and lan_ip) else None,
+        "tailscale_ip": ts_ip,
+        "tailscale_ip_url": f"{scheme}://{ts_ip}:{PORT}" if (LAN_MODE and ts_ip) else None,
+        "tailscale_dns": ts_dns,
+        "tailscale_serve_active": ts_serve_on,
+        "tailscale_serve_url": f"https://{ts_dns}" if (ts_serve_on and ts_dns) else None,
+    })
+
+
+@admin_bp.route("/api/tailscale-serve", methods=["POST"])
+@admin_required
+def api_tailscale_serve():
+    data = request.get_json(silent=True) or {}
+    action = data.get("action", "start")
+    ok, msg = stop_tailscale_serve() if action == "stop" else start_tailscale_serve(PORT)
+    return jsonify({
+        "success": ok,
+        "message": msg,
+        "tailscale_serve_active": is_tailscale_serve_active(PORT),
+        "tailscale_dns": detect_tailscale_dns(),
+        "port": PORT,
+    }), (200 if ok else 400)
+
+
+@admin_bp.route("/api/admin/users", methods=["POST"])
+@admin_required
+def api_admin_users():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    action = data.get("action")
+    client_ip = request.remote_addr or "127.0.0.1"
+
+    if action == "create":
+        from datetime import datetime, timezone
+        uname = str(data.get("username") or "").strip()
+        pw = str(data.get("password") or "")
+        role = "admin" if data.get("role") == "admin" else "user"
+        if not uname or len(uname) < 2 or len(uname) > 50:
+            return jsonify({"error": "Username must be between 2 and 50 characters."}), 400
+        ok_pw, pw_err = validate_password_strength(pw)
+        if not ok_pw:
+            return jsonify({"error": pw_err}), 400
+
+        with DB_LOCK:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (uname,))
+            if cur.fetchone():
+                conn.close()
+                return jsonify({"error": f"Username '{uname}' already exists."}), 400
+            new_uid = f"user-{secrets.token_hex(4)}"
+            pw_hash = hash_password_argon2id(pw)
+            cur.execute("""
+                INSERT INTO users (id, username, password_hash, salt, role, is_locked, failed_attempts, locked_until, share_list, created_at)
+                VALUES (?, ?, ?, '', ?, 0, 0, '', 0, ?)
+            """, (new_uid, uname, pw_hash, role, datetime.now(timezone.utc).isoformat()))
+            conn.commit()
+            conn.close()
+        log_security_event(user["id"], user["username"], "ADMIN_CREATED_USER", client_ip, f"Created {uname}")
+        return jsonify({"success": True, "users": list_all_users_for_admin()})
+
+    target_id = data.get("user_id")
+    if not target_id:
+        return jsonify({"error": "Missing user_id"}), 400
+
+    if action == "toggle_lock":
+        if target_id == user["id"]:
+            return jsonify({"error": "You cannot lock your own admin account."}), 400
+        lock_val = 1 if data.get("is_locked") else 0
+        with DB_LOCK:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute("UPDATE users SET is_locked = ?, failed_attempts = 0, locked_until = '' WHERE id = ?", (lock_val, target_id))
+            if lock_val:
+                cur.execute("DELETE FROM sessions WHERE user_id = ?", (target_id,))
+            conn.commit()
+            conn.close()
+        log_security_event(user["id"], user["username"], "ADMIN_TOGGLE_LOCK", client_ip, f"Target {target_id} lock={lock_val}")
+        return jsonify({"success": True, "users": list_all_users_for_admin()})
+
+    if action == "reset_password":
+        new_pw = str(data.get("new_password") or "")
+        ok_pw, pw_err = validate_password_strength(new_pw)
+        if not ok_pw:
+            return jsonify({"error": pw_err}), 400
+        pw_hash = hash_password_argon2id(new_pw)
+        with DB_LOCK:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE users SET password_hash = ?, salt = '', is_locked = 0, failed_attempts = 0, locked_until = '' WHERE id = ?",
+                (pw_hash, target_id),
             )
-            self.send_json({"success": True, "cached": count, "stats": get_catalog_stats()})
-            return
+            cur.execute("DELETE FROM sessions WHERE user_id = ?", (target_id,))
+            conn.commit()
+            conn.close()
+        log_security_event(user["id"], user["username"], "ADMIN_RESET_PASSWORD", client_ip, f"Target {target_id} (all sessions revoked)")
+        return jsonify({"success": True, "users": list_all_users_for_admin()})
 
-        # 14. Admin Database Snapshot Backup
-        if parsed.path == "/api/admin/backup":
-            if user["role"] != "admin":
-                self.send_json({"error": "Admin privileges required."}, 403)
-                return
-            bpath = create_rolling_backup(max_backups=10, label="manual")
-            log_security_event(user["id"], user["username"], "ADMIN_DB_SNAPSHOT", client_ip, str(bpath))
-            self.send_json({"success": bool(bpath), "backup_path": bpath})
-            return
+    if action == "delete":
+        if target_id == user["id"]:
+            return jsonify({"error": "You cannot delete your own active admin account."}), 400
+        with DB_LOCK:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute("DELETE FROM media WHERE user_id = ?", (target_id,))
+            cur.execute("DELETE FROM user_settings WHERE user_id = ?", (target_id,))
+            cur.execute("DELETE FROM user_notifications WHERE user_id = ?", (target_id,))
+            cur.execute("DELETE FROM dismissed_reminders WHERE user_id = ?", (target_id,))
+            cur.execute("DELETE FROM activity_history WHERE user_id = ?", (target_id,))
+            cur.execute("DELETE FROM undo_snapshots WHERE user_id = ?", (target_id,))
+            cur.execute("DELETE FROM oauth_states WHERE user_id = ?", (target_id,))
+            cur.execute("DELETE FROM sessions WHERE user_id = ?", (target_id,))
+            cur.execute("DELETE FROM users WHERE id = ?", (target_id,))
+            conn.commit()
+            conn.close()
+        log_security_event(user["id"], user["username"], "ADMIN_DELETED_USER", client_ip, f"Deleted {target_id}")
+        return jsonify({"success": True, "users": list_all_users_for_admin()})
 
-        # 15. Admin User Management
-        if parsed.path == "/api/admin/users":
-            if user["role"] != "admin":
-                self.send_json({"error": "Admin privileges required."}, 403)
-                return
-            action = data.get("action")
+    return jsonify({"error": "Unknown admin action"}), 400
 
-            if action == "create":
-                import secrets as _sec
-                from datetime import datetime, timezone
-                uname = str(data.get("username") or "").strip()
-                pw = str(data.get("password") or "")
-                role = "admin" if data.get("role") == "admin" else "user"
-                if not uname or len(pw) < 3:
-                    self.send_json({"error": "Username and password (min 3 chars) required."}, 400)
-                    return
-                with DB_LOCK:
-                    conn = get_db_connection()
-                    cur = conn.cursor()
-                    cur.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (uname,))
-                    if cur.fetchone():
-                        conn.close()
-                        self.send_json({"error": f"Username '{uname}' already exists."}, 400)
-                        return
-                    new_uid = f"user-{_sec.token_hex(4)}"
-                    pw_hash, salt = hash_password(pw)
-                    cur.execute("""
-                        INSERT INTO users (id, username, password_hash, salt, role, is_locked, failed_attempts, share_list, created_at)
-                        VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?)
-                    """, (new_uid, uname, pw_hash, salt, role, datetime.now(timezone.utc).isoformat()))
-                    conn.commit()
-                    conn.close()
-                log_security_event(user["id"], user["username"], "ADMIN_CREATED_USER", client_ip, f"Created {uname}")
-                self.send_json({"success": True, "users": list_all_users_for_admin()})
-                return
 
-            target_id = data.get("user_id")
-            if not target_id:
-                self.send_json({"error": "Missing user_id"}, 400)
-                return
+@admin_bp.route("/api/admin/oauth-config", methods=["POST"])
+@admin_required
+def api_admin_oauth_config():
+    data = request.get_json(silent=True) or {}
+    update_server_oauth_config(data)
+    srv_cfg_public = get_server_oauth_config_public()
+    return jsonify({
+        "success": True,
+        "server_oauth_config": srv_cfg_public,
+        "oauth_providers_ready": {
+            "mal": bool(srv_cfg_public.get("mal_client_id")),
+            "anilist": bool(srv_cfg_public.get("anilist_client_id")),
+            "simkl": bool(srv_cfg_public.get("simkl_client_id")),
+            "trakt": bool(srv_cfg_public.get("trakt_client_id")),
+        },
+    })
 
-            if action == "toggle_lock":
-                if target_id == user["id"]:
-                    self.send_json({"error": "You cannot lock your own admin account."}, 400)
-                    return
-                lock_val = 1 if data.get("is_locked") else 0
-                with DB_LOCK:
-                    conn = get_db_connection()
-                    cur = conn.cursor()
-                    cur.execute("UPDATE users SET is_locked = ?, failed_attempts = 0 WHERE id = ?", (lock_val, target_id))
-                    if lock_val:
-                        cur.execute("DELETE FROM sessions WHERE user_id = ?", (target_id,))
-                    conn.commit()
-                    conn.close()
-                invalidate_session_cache(user_id=target_id)
-                log_security_event(user["id"], user["username"], "ADMIN_TOGGLE_LOCK", client_ip, f"Target {target_id} lock={lock_val}")
-                self.send_json({"success": True, "users": list_all_users_for_admin()})
-                return
 
-            if action == "reset_password":
-                new_pw = str(data.get("new_password") or "")
-                if len(new_pw) < 3:
-                    self.send_json({"error": "New password must be at least 3 characters."}, 400)
-                    return
-                pw_hash, salt = hash_password(new_pw)
-                with DB_LOCK:
-                    conn = get_db_connection()
-                    cur = conn.cursor()
-                    cur.execute(
-                        "UPDATE users SET password_hash = ?, salt = ?, is_locked = 0, failed_attempts = 0 WHERE id = ?",
-                        (pw_hash, salt, target_id),
-                    )
-                    conn.commit()
-                    conn.close()
-                invalidate_session_cache(user_id=target_id)
-                log_security_event(user["id"], user["username"], "ADMIN_RESET_PASSWORD", client_ip, f"Target {target_id}")
-                self.send_json({"success": True, "users": list_all_users_for_admin()})
-                return
+@admin_bp.route("/api/admin/backup", methods=["POST"])
+@admin_required
+def api_admin_backup():
+    user = get_current_user()
+    bpath = create_rolling_backup(max_backups=10, label="manual", encrypt=True)
+    log_security_event(user["id"], user["username"], "ADMIN_DB_SNAPSHOT", request.remote_addr or "127.0.0.1", str(bpath))
+    return jsonify({"success": bool(bpath), "backup_path": bpath})
 
-            if action == "delete":
-                if target_id == user["id"]:
-                    self.send_json({"error": "You cannot delete your own active admin account."}, 400)
-                    return
-                with DB_LOCK:
-                    conn = get_db_connection()
-                    cur = conn.cursor()
-                    cur.execute("DELETE FROM media WHERE user_id = ?", (target_id,))
-                    cur.execute("DELETE FROM user_settings WHERE user_id = ?", (target_id,))
-                    cur.execute("DELETE FROM user_notifications WHERE user_id = ?", (target_id,))
-                    cur.execute("DELETE FROM dismissed_reminders WHERE user_id = ?", (target_id,))
-                    cur.execute("DELETE FROM activity_history WHERE user_id = ?", (target_id,))
-                    cur.execute("DELETE FROM undo_snapshots WHERE user_id = ?", (target_id,))
-                    cur.execute("DELETE FROM sessions WHERE user_id = ?", (target_id,))
-                    cur.execute("DELETE FROM users WHERE id = ?", (target_id,))
-                    conn.commit()
-                    conn.close()
-                invalidate_session_cache(user_id=target_id)
-                log_security_event(user["id"], user["username"], "ADMIN_DELETED_USER", client_ip, f"Deleted {target_id}")
-                self.send_json({"success": True, "users": list_all_users_for_admin()})
-                return
 
-        # 16. Admin Server-Wide OAuth App Credentials Setup
-        if parsed.path == "/api/admin/oauth-config":
-            if user["role"] != "admin":
-                self.send_json({"error": "Only Admin can update Server OAuth App Credentials."}, 403)
-                return
-            update_server_oauth_config(data)
-            srv_cfg = get_server_oauth_config()
-            self.send_json({
-                "success": True,
-                "server_oauth_config": srv_cfg,
-                "oauth_providers_ready": {
-                    "mal": bool(srv_cfg.get("mal_client_id")),
-                    "anilist": bool(srv_cfg.get("anilist_client_id")),
-                    "simkl": bool(srv_cfg.get("simkl_client_id")),
-                    "trakt": bool(srv_cfg.get("trakt_client_id")),
-                },
-            })
-            return
+@admin_bp.route("/api/admin/download-backup", methods=["GET"])
+@admin_required
+def api_admin_download_backup():
+    fname = request.args.get("file", "")
+    decrypt_flag = request.args.get("decrypt", "false").lower() == "true"
+    confirm_plain = request.args.get("confirm_plaintext", "false").lower() == "true"
+    if decrypt_flag and not confirm_plain:
+        return jsonify({
+            "error": "Downloading a decrypted SQLite backup requires explicit confirmation (confirm_plaintext=true)."
+        }), 400
+    try:
+        bdata, dl_name = get_backup_bytes_for_download(fname, decrypt_for_download=decrypt_flag)
+    except Exception as e:
+        return jsonify({"error": redact_secrets(str(e))}), 400
+    if bdata is None:
+        return Response("Backup file not found", status=404)
+    mime = "application/x-sqlite3" if dl_name.endswith(".db") else "application/octet-stream"
+    resp = Response(bdata, status=200, mimetype=mime)
+    resp.headers["Content-Disposition"] = f'attachment; filename="{dl_name}"'
+    resp.headers["Content-Length"] = str(len(bdata))
+    return resp
 
-        # 17. Disconnect OAuth Token
-        if parsed.path == "/api/oauth/disconnect":
-            provider = str(data.get("provider") or "").lower()
-            if provider in ("mal", "anilist", "simkl", "trakt"):
-                delete_user_setting(user["id"], f"{provider}_access_token")
-                delete_user_setting(user["id"], f"{provider}_refresh_token")
-            self.send_json({"success": True, "settings": get_user_settings(user["id"])})
-            return
 
-        # 18. Save Media Items
-        if parsed.path == "/api/items":
-            if isinstance(data, list):
-                save_items_batch(user["id"], data, source="manual", snapshot_label="Batch Item Save")
-                self.send_json({"success": True, "count": len(data)})
-            else:
-                save_item(user["id"], data, source="manual")
-                self.send_json({"success": True, "count": 1})
-            return
+@admin_bp.route("/api/admin/restore-backup", methods=["POST"])
+@admin_required
+def api_admin_restore_backup():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    fname = data.get("filename")
+    ok, msg = restore_backup_file(fname)
+    log_security_event(user["id"], user["username"], "ADMIN_RESTORE_BACKUP", request.remote_addr or "127.0.0.1", f"Restored {fname}")
+    return jsonify({"success": ok, "message": msg})
 
-        # 19. Clone Shared Items
-        if parsed.path == "/api/items/clone":
-            items_to_clone = data.get("items", [])
-            if not isinstance(items_to_clone, list) or not items_to_clone:
-                self.send_json({"error": "No items provided to copy"}, 400)
-                return
-            for it in items_to_clone:
-                cloned = dict(it)
-                cloned["is_shared"] = False
-                save_item(user["id"], cloned, source="manual")
-            self.send_json({"success": True, "count": len(items_to_clone)})
-            return
 
-        # 20. Save Per-User Settings
-        if parsed.path == "/api/settings":
-            update_user_settings(user["id"], data)
-            self.send_json({"success": True, "settings": get_user_settings(user["id"])})
-            return
+@admin_bp.route("/api/admin/security-logs", methods=["GET"])
+@admin_required
+def api_admin_security_logs():
+    return jsonify(get_security_logs(50))
 
-        # 21. Tailscale Serve Control
-        if parsed.path == "/api/tailscale-serve":
-            if user["role"] != "admin":
-                self.send_json({"error": "Only administrators can change Tailscale Serve settings."}, 403)
-                return
-            action = data.get("action", "start")
-            ok, msg = stop_tailscale_serve() if action == "stop" else start_tailscale_serve(PORT)
-            self.send_json({
-                "success": ok,
-                "message": msg,
-                "tailscale_serve_active": is_tailscale_serve_active(PORT),
-                "tailscale_dns": detect_tailscale_dns(),
-                "port": PORT,
-            }, 200 if ok else 400)
-            return
 
-        # 22. Provider Pull & Push Endpoints (Supports dry_run=True & sync locks)
-        try:
-            is_dry = bool(data.get("dry_run", False))
+@admin_bp.route("/api/admin/error-logs", methods=["GET", "POST"])
+@admin_required
+def api_admin_error_logs():
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        if data.get("action") == "clear":
+            clear_error_logs()
+        return jsonify({"success": True, "error_logs": get_error_logs(50)})
+    return jsonify({"error_logs": get_error_logs(50)})
 
-            if parsed.path == "/api/anilist/pull":
-                res_out = pull_from_anilist(user["id"], data.get("token"), dry_run=is_dry)
-                self.send_json({"success": True, **res_out})
-                return
 
-            if parsed.path == "/api/anilist/push":
-                res_metrics = push_to_anilist(user["id"], data.get("items", []), data.get("token"), dry_run=is_dry)
-                self.send_json({"success": True, **res_metrics})
-                return
+# ==============================================================================
+# FLASK APPLICATION FACTORY & SECURITY MIDDLEWARE
+# ==============================================================================
+def create_app(test_config: dict = None) -> Flask:
+    app = Flask(__name__, static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = MAX_BODY_BYTES
+    if test_config:
+        app.config.update(test_config)
+        if "DB_FILE" in test_config:
+            config.DB_FILE = config.resolve_project_path(test_config["DB_FILE"])
+        if "BACKUP_DIR" in test_config:
+            config.BACKUP_DIR = config.resolve_project_path(test_config["BACKUP_DIR"])
+        if "LOG_DIR" in test_config:
+            config.LOG_DIR = config.resolve_project_path(test_config["LOG_DIR"])
+        if "KEY_STORAGE_FILE" in test_config:
+            config.KEY_STORAGE_FILE = config.resolve_project_path(test_config["KEY_STORAGE_FILE"])
 
-            if parsed.path == "/api/mal/pull":
-                res_out = pull_from_mal(user["id"], data.get("token"), dry_run=is_dry)
-                self.send_json({"success": True, **res_out})
-                return
+    init_sqlite_db()
 
-            if parsed.path == "/api/mal/push":
-                res_metrics = push_to_mal(user["id"], data.get("items", []), data.get("token"), dry_run=is_dry)
-                self.send_json({"success": True, **res_metrics})
-                return
+    @app.before_request
+    def enforce_api_csrf_and_origin():
+        path = request.path
+        if not path.startswith("/api/"):
+            return None
 
-            if parsed.path == "/api/simkl/pull":
-                res_out = pull_from_simkl(user["id"], data.get("token"), dry_run=is_dry)
-                self.send_json({"success": True, **res_out})
-                return
+        # Only the OAuth provider GET callback is navigated to directly by external redirect
+        if path.startswith("/api/oauth/callback/"):
+            return None
 
-            if parsed.path == "/api/simkl/push":
-                res_metrics = push_to_simkl(user["id"], data.get("items", []), data.get("token"), dry_run=is_dry)
-                self.send_json({"success": True, **res_metrics})
-                return
+        # 1. Require custom anti-CSRF header on all JSON/API calls
+        if request.headers.get("X-Requested-With") != "MediaVault":
+            return jsonify({"error": "Forbidden: Missing X-Requested-With header"}), 403
 
-            if parsed.path == "/api/trakt/pull":
-                res_out = pull_from_trakt(user["id"], data.get("token"), dry_run=is_dry)
-                self.send_json({"success": True, **res_out})
-                return
+        # 2. On state-changing requests, verify Origin (if present) and CSRF token
+        if request.method in ("POST", "PUT", "DELETE", "PATCH"):
+            origin = request.headers.get("Origin")
+            host = request.headers.get("Host")
+            if origin and host:
+                parsed_origin = urllib.parse.urlparse(origin)
+                if parsed_origin.netloc and parsed_origin.netloc != host:
+                    return jsonify({"error": "Forbidden: Cross-Origin request rejected"}), 403
 
-            if parsed.path == "/api/trakt/push":
-                res_metrics = push_to_trakt(user["id"], data.get("items", []), data.get("token"), dry_run=is_dry)
-                self.send_json({"success": True, **res_metrics})
-                return
+            # Public initial endpoints before a session exists
+            if path in ("/api/auth/login", "/api/auth/setup"):
+                return None
 
-        except Exception as e:
-            log_error("API_SYNC_ENDPOINT", f"Error on {parsed.path}", str(e), user_id=user["id"])
-            self.send_json({"error": redact_secrets(str(e))}, 400)
-            return
+            tok = get_active_session_token()
+            if not tok:
+                return jsonify({"error": "Authentication required"}), 401
 
-        self.send_error(404, "Endpoint not found")
+            # Verify per-session CSRF token
+            csrf_hdr = request.headers.get("X-CSRF-Token", "").strip()
+            if not verify_csrf_token(tok, csrf_hdr):
+                return jsonify({"error": "Forbidden: Invalid or missing CSRF token"}), 403
 
-    def do_DELETE(self):
-        if not self.is_authorized_api_call():
-            self.send_json({"error": "Forbidden: Missing X-Requested-With header"}, 403)
-            return
-        user = self.get_current_user()
-        if not user:
-            self.send_json({"error": "Authentication required"}, 401)
-            return
-        parsed = urllib.parse.urlparse(self.path)
-        if parsed.path.startswith("/api/items/"):
-            item_id = urllib.parse.unquote(parsed.path.split("/api/items/")[1])
-            is_perm = urllib.parse.parse_qs(parsed.query).get("permanent", ["false"])[0].lower() == "true"
-            snap_id = delete_item(user["id"], item_id, permanent=is_perm)
-            self.send_json({"success": True, "snapshot_id": snap_id})
-            return
-        self.send_error(404, "Not found")
+        return None
+
+    @app.after_request
+    def apply_security_headers(response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        if request.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        # Content Security Policy with local vendor scripts & compiled Tailwind CSS
+        csp = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "font-src 'self' data:; "
+            "img-src 'self' data: https: http: blob:; "
+            "connect-src 'self' https://graphql.anilist.co https://api.myanimelist.net https://api.simkl.com https://api.trakt.tv https://itunes.apple.com https://api.tvmaze.com; "
+            "frame-ancestors 'self';"
+        )
+        response.headers["Content-Security-Policy"] = csp
+        if is_https_request():
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return response
+
+    app.register_blueprint(core_bp)
+    app.register_blueprint(auth_bp)
+    app.register_blueprint(vault_bp)
+    app.register_blueprint(sync_bp)
+    app.register_blueprint(admin_bp)
+    return app
 
 
 def background_catalog_sync_loop():
@@ -949,18 +1160,20 @@ def background_catalog_sync_loop():
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="MediaVault Pro v5.3 - Multi-User SQLite, Dry-Run Sync, Undo & Health Server")
+    parser = argparse.ArgumentParser(description="MediaVault Pro v6.0 - Flask, Argon2id, Cookie/CSRF & Multi-User Server")
     parser.add_argument("--lan", action="store_true", help="Enable HTTPS serving over Wi-Fi & Tailscale IP")
     parser.add_argument("--tailscale", action="store_true", help="Automatically start 'tailscale serve --bg <port>'")
-    parser.add_argument("--port", type=int, default=8080, help="Port to serve on (default: 8080)")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port to serve on (default: 8080)")
     parser.add_argument("--no-browser", action="store_true", help="Do not auto-open index.html")
     args = parser.parse_args()
 
     PORT = args.port
     LAN_MODE = bool(args.lan)
-    os.makedirs("static", exist_ok=True)
-    os.makedirs("logs", exist_ok=True)
-    init_sqlite_db()
+    os.makedirs(config.resolve_project_path("static"), exist_ok=True)
+    os.makedirs(config.LOG_DIR, exist_ok=True)
+    os.makedirs(config.BACKUP_DIR, exist_ok=True)
+
+    flask_app = create_app()
 
     lan_ip = detect_lan_ip()
     ts_ip = detect_tailscale_ip()
@@ -984,19 +1197,19 @@ if __name__ == "__main__":
     bind_host = "0.0.0.0" if LAN_MODE else "127.0.0.1"
     local_url = f"http://localhost:{PORT}/index.html"
 
-    print("=" * 74)
-    print("  MediaVault Pro v5.3 - Dry-Run Sync, Undo Snapshots & Health Server")
-    print("=" * 74)
-    print(f"  Local SQLite DB        : {os.path.abspath(DB_FILE)}")
+    print("=" * 76)
+    print("  MediaVault Pro v6.0 — Flask, Argon2id, Cookie/CSRF & Encrypted SQLite")
+    print("=" * 76)
+    print(f"  Local SQLite DB        : {os.path.abspath(config.DB_FILE)}")
+    print(f"  Encrypted Backups Dir  : {os.path.abspath(config.BACKUP_DIR)}")
     print("  Redacted Error Logs    : ./logs/mediavault_errors.log (and Admin UI)")
-    print("  Default Admin Login    : username: admin | password: admin123")
     print(f"  Laptop Browser URL     : {local_url}")
-    print("=" * 74)
+    print("=" * 76)
 
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(local_url)).start()
 
-    server = DualProtocolHTTPServer((bind_host, PORT), MediaVaultHandler, ssl_context=ssl_ctx)
+    server = DualProtocolWSGIServer((bind_host, PORT), flask_app, ssl_context=ssl_ctx)
 
     # Start background prefetch daemon thread 5 seconds after server boot
     threading.Timer(5.0, lambda: threading.Thread(target=background_catalog_sync_loop, daemon=True).start()).start()

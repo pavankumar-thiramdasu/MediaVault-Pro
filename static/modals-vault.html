@@ -1,5 +1,5 @@
 <!-- ==========================================================================
-     MediaVault Pro v5.3 — HTML Partial 2: Calendar, Stats, Edit, Detail & Backup
+     MediaVault Pro v6.0 — HTML Partial 2: Calendar, Stats, Edit, Detail & Backup
      ========================================================================== -->
 
 <!-- 1. Weekly Release Calendar Modal -->
@@ -18,7 +18,7 @@
     </div>
 </div>
 
-<!-- 2. Vault Statistics Modal (6 Categories + Hours/Episodes/Chapters + 1-10 ★ Chart) -->
+<!-- 2. Vault Statistics Modal (5 Streamlined Categories + Hours/Episodes/Chapters + 1-10 ★ Chart) -->
 <div id="stats-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
     <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
@@ -29,8 +29,8 @@
             <button onclick="closeStatsModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
         </div>
         <div class="p-6 overflow-y-auto flex-1 space-y-6">
-            <!-- 6-Category Counts -->
-            <div class="grid grid-cols-2 sm:grid-cols-6 gap-3">
+            <!-- 5-Category Counts (Anime, Manga, Novels, Movies, TV Shows) -->
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
                     <p class="text-[11px] text-slate-400 uppercase font-semibold">Anime</p>
                     <p id="stat-total-anime" class="text-xl font-bold text-indigo-400 mt-1">0</p>
@@ -50,10 +50,6 @@
                 <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
                     <p class="text-[11px] text-slate-400 uppercase font-semibold">TV Shows</p>
                     <p id="stat-total-tv" class="text-xl font-bold text-amber-400 mt-1">0</p>
-                </div>
-                <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
-                    <p class="text-[11px] text-slate-400 uppercase font-semibold">K-Dramas</p>
-                    <p id="stat-total-kdrama" class="text-xl font-bold text-emerald-400 mt-1">0</p>
                 </div>
             </div>
 
@@ -84,7 +80,7 @@
     </div>
 </div>
 
-<!-- 3. Manual Edit / Add Entry Modal (Configurable Units, Seasons, Sync Lock, Adaptation & Drop Notes) -->
+<!-- 3. Manual Edit / Add Entry Modal (5 Categories, Configurable Units, Seasons, Sync Lock, Adaptation & Drop Notes) -->
 <div id="edit-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
     <div class="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
@@ -110,8 +106,7 @@
                         <option value="manga">Manga & Manhwa</option>
                         <option value="novel">Light Novel & Web Novel</option>
                         <option value="movie">Movie</option>
-                        <option value="tv">TV Show</option>
-                        <option value="kdrama">Korean Drama (K-Drama)</option>
+                        <option value="tv">TV Show (Includes K-Drama)</option>
                     </select>
                 </div>
                 <div class="bg-slate-950 px-3 py-2 rounded-xl border border-slate-800 flex flex-col justify-center gap-1.5">
@@ -229,8 +224,8 @@
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Genres (comma separated)</label>
-                    <input type="text" id="edit-genres" placeholder="Action, Fantasy, Superhero, Marvel" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Genres (comma separated, e.g. K-Drama, Action)</label>
+                    <input type="text" id="edit-genres" placeholder="Action, Fantasy, K-Drama, Superhero" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Custom Tags (e.g. Binge, Favorite)</label>
@@ -371,7 +366,7 @@
         </div>
         <div class="p-6 space-y-4 flex-1 overflow-y-auto">
             <div class="flex gap-2">
-                <input type="text" id="api-search-input" onkeydown="if(event.key==='Enter') searchOnlineApi()" placeholder="Search local SQLite catalog or online APIs (Anime, Novels, Marvel/DC)..." class="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
+                <input type="text" id="api-search-input" onkeydown="if(event.key==='Enter') searchOnlineApi()" placeholder="Search local SQLite catalog or online APIs (Anime, Novels, Marvel/DC, K-Drama)..." class="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
                 <button onclick="searchOnlineApi()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-xl text-sm font-medium">Search</button>
             </div>
             <div id="api-results" class="space-y-3 pt-2"></div>

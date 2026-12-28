@@ -1,5 +1,5 @@
 <!-- ==========================================================================
-     MediaVault Pro v5.3 — HTML Partial 1: Notifications, Account, OAuth & Network
+     MediaVault Pro v6.0 — HTML Partial 1: Notifications, Account, OAuth & Network
      ========================================================================== -->
 
 <!-- 1. Dual Separated Notifications, Sequels & Stalled Nudges Modal -->
@@ -46,7 +46,7 @@
     </div>
 </div>
 
-<!-- 2. Account, Selective List Sharing, Verified Backups & Admin Control Modal -->
+<!-- 2. Account, Session Security, Selective List Sharing, Verified Encrypted Backups & Admin Control Modal -->
 <div id="users-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
     <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[90vh]">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
@@ -60,10 +60,15 @@
         </div>
 
         <div class="p-6 space-y-6 overflow-y-auto flex-1">
+            <!-- Legacy Default Password Warning Banner -->
+            <div id="legacy-password-warning-banner" class="hidden p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs text-amber-300 flex items-center justify-between gap-2">
+                <span>⚠️ <b>Security Notice:</b> Please set a new password (min 9 characters) below.</span>
+            </div>
+
             <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                        <p class="text-xs font-bold uppercase text-purple-400">Signed In Account</p>
+                        <p class="text-xs font-bold uppercase text-purple-400">Signed In Account (HttpOnly Cookie Session)</p>
                         <h4 id="profile-username-label" class="text-base font-bold text-white">user</h4>
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
@@ -71,8 +76,11 @@
                             <input type="checkbox" id="share-my-list-checkbox" onchange="updateMyUserPreferences()" class="rounded text-indigo-600 focus:ring-0">
                             <span>Share my selected Vault items with other users</span>
                         </label>
-                        <button onclick="lockVaultSession()" class="px-3 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 rounded-xl text-xs font-semibold">
-                            Lock Vault
+                        <button onclick="lockVaultSession()" class="px-3 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 rounded-xl text-xs font-semibold" title="Sign out of this browser">
+                            Sign Out
+                        </button>
+                        <button onclick="logoutAllDevices()" class="px-3 py-2 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 rounded-xl text-xs font-semibold" title="Revoke all active sessions across every device">
+                            Sign Out All Devices
                         </button>
                     </div>
                 </div>
@@ -91,15 +99,15 @@
                     </div>
                 </div>
 
-                <!-- Self-Service Rename Username & Change Password / PIN -->
+                <!-- Self-Service Rename Username & Change Password (Argon2id, 9-128 chars) -->
                 <div class="pt-3 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div class="flex gap-2">
-                        <input type="text" id="self-new-username" placeholder="New Username (e.g. your name)..." class="flex-1 px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
+                        <input type="text" id="self-new-username" minlength="2" maxlength="50" placeholder="New Username (e.g. your name)..." class="flex-1 px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
                         <button onclick="changeOwnUsername()" class="px-3.5 py-2 bg-purple-600 hover:bg-purple-500 !text-white rounded-xl text-xs font-semibold shrink-0">Change Username</button>
                     </div>
                     <div class="flex gap-2">
-                        <input type="password" id="self-new-password" placeholder="New Password or PIN (min 3 chars)..." class="flex-1 px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
-                        <button onclick="changeOwnPassword()" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-xl text-xs font-semibold shrink-0">Update PIN/Pass</button>
+                        <input type="password" id="self-new-password" minlength="9" maxlength="128" placeholder="New Password (min 9 chars)..." class="flex-1 px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
+                        <button onclick="changeOwnPassword()" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-xl text-xs font-semibold shrink-0">Update Password</button>
                     </div>
                 </div>
             </div>
@@ -115,15 +123,15 @@
             <div id="admin-management-section" class="hidden bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-4">
                 <div class="flex items-center justify-between border-b border-slate-800 pb-2">
                     <h4 class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                        <i data-lucide="shield-alert" class="w-4 h-4"></i> Admin User Management, Verified Backups & Logs
+                        <i data-lucide="shield-alert" class="w-4 h-4"></i> Admin User Management, Encrypted Backups & Logs
                     </h4>
                     <button onclick="triggerAdminDBSnapshot()" class="px-3 py-1 bg-amber-600 hover:bg-amber-500 !text-white rounded-lg text-xs font-semibold">
-                        + Create Verified DB Snapshot
+                        + Create Encrypted DB Backup
                     </button>
                 </div>
                 <form onsubmit="adminCreateUser(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                    <input type="text" id="admin-new-username" required placeholder="New username..." class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
-                    <input type="password" id="admin-new-password" required placeholder="Password / PIN..." class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
+                    <input type="text" id="admin-new-username" required minlength="2" maxlength="50" placeholder="New username..." class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
+                    <input type="password" id="admin-new-password" required minlength="9" maxlength="128" placeholder="Password (min 9 chars)..." class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
                     <select id="admin-new-role" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200 focus:border-indigo-500 focus:outline-none">
                         <option value="user">Standard User</option>
                         <option value="admin">Administrator</option>
@@ -132,9 +140,9 @@
                 </form>
                 <div id="admin-users-list" class="space-y-2 pt-2"></div>
 
-                <!-- Verified SQLite Backup Snapshots (Download .db or 1-Click Restore) -->
+                <!-- Verified & Encrypted SQLite Backup Snapshots -->
                 <div class="pt-3 border-t border-slate-800 space-y-2">
-                    <p class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">Verified SQLite Snapshots in ./backups/ (PRAGMA integrity_check)</p>
+                    <p class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">Verified Encrypted SQLite Snapshots in ./backups/ (Fernet + PRAGMA integrity_check)</p>
                     <div id="admin-verified-backups-list" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
                 </div>
 
@@ -167,7 +175,6 @@
         </div>
 
         <div class="p-6 space-y-5 overflow-y-auto flex-1">
-            <!-- Live Sync Status Banner Inside Modal -->
             <div id="sync-modal-live-status" class="hidden px-4 py-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2">
                 <span id="sync-modal-live-status-text">Ready to sync...</span>
                 <button onclick="openNotificationsModalView('system')" class="px-2.5 py-1 bg-slate-900/80 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold shrink-0">
@@ -175,14 +182,13 @@
                 </button>
             </div>
 
-            <!-- Sync Dry-Run Preview Output Box -->
             <div id="sync-dry-run-box" class="hidden bg-slate-950 p-4 rounded-xl border border-indigo-500/40">
                 <div id="sync-dry-run-content"></div>
             </div>
 
             <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3.5 rounded-xl border border-slate-800">
                 <p class="text-xs text-slate-300">
-                    🔒 Entries marked <b>Sync-Locked</b> are protected during Pulls; <b>Local-Only</b> entries are excluded from Pushes.
+                    🔒 Entries marked <b>Sync-Locked</b> are protected during Pulls; <b>Local-Only</b> entries are excluded from Pushes. OAuth tokens are encrypted at rest and never exposed to the browser.
                 </p>
                 <label class="flex items-center gap-2 text-xs text-emerald-300 font-semibold cursor-pointer bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-800">
                     <input type="checkbox" id="auto-sync-progress-checkbox" checked onchange="toggleAutoSyncOnProgress(this.checked)" class="rounded text-emerald-500 focus:ring-0">
@@ -190,7 +196,7 @@
                 </label>
             </div>
 
-            <!-- 4-Provider OAuth Grid (With Dry-Run Preview Buttons!) -->
+            <!-- 4-Provider OAuth Grid -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <!-- 1. ANILIST -->
                 <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
@@ -253,7 +259,7 @@
                     <div class="space-y-2">
                         <div class="flex items-center justify-between">
                             <h4 class="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-                                <i data-lucide="tv-2" class="w-4 h-4"></i> Simkl (Movies, TV, Anime & K-Drama)
+                                <i data-lucide="tv-2" class="w-4 h-4"></i> Simkl (Movies, TV Shows & Anime)
                             </h4>
                             <span id="simkl-status-badge" class="text-[11px] text-slate-400 font-medium">Not Connected</span>
                         </div>
@@ -281,7 +287,7 @@
                     <div class="space-y-2">
                         <div class="flex items-center justify-between">
                             <h4 class="text-xs font-bold text-rose-400 uppercase tracking-wider flex items-center gap-1.5">
-                                <i data-lucide="film" class="w-4 h-4"></i> Trakt.tv (Movies, TV & K-Drama)
+                                <i data-lucide="film" class="w-4 h-4"></i> Trakt.tv (Movies & TV Shows)
                             </h4>
                             <span id="trakt-status-badge" class="text-[11px] text-slate-400 font-medium">Not Connected</span>
                         </div>
@@ -320,9 +326,9 @@
             <div id="admin-oauth-setup-box" class="hidden bg-slate-950 p-4 rounded-xl border border-amber-500/30 space-y-3">
                 <div class="flex items-center justify-between">
                     <h4 class="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-                        <i data-lucide="key" class="w-4 h-4"></i> Admin One-Time OAuth App Setup (Shared by All Users)
+                        <i data-lucide="key" class="w-4 h-4"></i> Admin One-Time OAuth App Setup (Encrypted at Rest)
                     </h4>
-                    <span class="text-[11px] text-slate-400">Set once here so no user ever has to create API keys</span>
+                    <span class="text-[11px] text-slate-400">Stored secrets are masked; leave secret blank to keep existing value</span>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                     <input type="text" id="srv-anilist-cid" placeholder="AniList Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">

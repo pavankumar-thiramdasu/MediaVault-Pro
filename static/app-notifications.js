@@ -1,27 +1,48 @@
 // ============================================================================
-// MediaVault Pro v5.3 — Dual Notifications, Sequels & Stalled Nudges (app-notifications.js)
-// ============================================================================
-// [DEV NOTE - React Component Mapping]:
-// In React, this module maps to a custom hook `useNotifications()` plus two
-// child components: <SeasonRemindersList /> (handling 'sequel', 'airing', and
-// 'stalled' card variants) and <SystemActivityInbox />.
+// MediaVault Pro v6.0 — Dual Notifications, URL Sanitizer & PWA Registration (app-notifications.js)
 // ============================================================================
 
 let appSystemNotifications = [];
 let globalReleaseAlerts = [];
 let globalCalendarData = {};
 
+function sanitizeExternalUrl(rawUrl, fallback = '') {
+    if (!rawUrl || typeof rawUrl !== 'string') return fallback;
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return fallback;
+    try {
+        const parsed = new URL(trimmed, window.location.origin);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return fallback;
+        }
+        // Require HTTPS for external resources when the app itself is served over HTTPS
+        if (window.location.protocol === 'https:' && parsed.protocol === 'http:') {
+            if (parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') {
+                parsed.protocol = 'https:';
+            }
+        }
+        return parsed.href;
+    } catch (e) {
+        return fallback;
+    }
+}
+
+// Register the versioned PWA Service Worker (/sw.js) for static app-shell caching
+if ('serviceWorker' in navigator && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+}
+
 async function fetchAppNotificationsAndReminders() {
     if (!usePythonSQLite || !currentUser) return;
     try {
-        // 1. Fetch Per-User Perishable System & Sync Activity Notifications
         const notifRes = await apiFetch('/api/notifications', { cache: 'no-store' });
         if (notifRes.ok) {
             const notifData = await notifRes.json();
             appSystemNotifications = notifData.notifications || [];
         }
 
-        // 2. Fetch Smart Release Calendar, Sequel/Airing Reminders & Stalled Nudges
         const calRes = await apiFetch('/api/calendar', { cache: 'no-store' });
         if (calRes.ok) {
             const calData = await calRes.json();
@@ -30,9 +51,7 @@ async function fetchAppNotificationsAndReminders() {
         }
 
         updateTopBarBadgeCounts();
-    } catch (e) {
-        // Silent background error handling
-    }
+    } catch (e) {}
 }
 
 function updateTopBarBadgeCounts() {
@@ -117,7 +136,6 @@ async function handleReminderAction(reminderKey, action) {
     } catch (e) {}
 }
 
-// --- QUICK ACTIONS FOR STALLED ITEMS (>60 DAYS INACTIVE) ---
 async function snoozeItemFromReminder(itemId, reminderKey) {
     const item = mediaItems.find(i => i.id === itemId);
     if (!item) return;
@@ -148,7 +166,6 @@ function openNotificationsModal() {
     const systemBox = document.getElementById('modal-system-notifs-list');
     if (!remindersBox || !systemBox) return;
 
-    // 1. Render Smart Release, Sequel & Stalled-Item Reminders
     if (globalReleaseAlerts.length === 0) {
         remindersBox.innerHTML = `<p class="text-xs text-slate-500 py-3 text-center italic">No upcoming season alerts, airing reminders, or stalled nudges right now.</p>`;
     } else {
@@ -160,10 +177,14 @@ function openNotificationsModal() {
                 ? 'bg-purple-600/20 text-purple-300 border border-purple-500/40'
                 : (isStalled ? 'bg-amber-600/20 text-amber-300 border border-amber-500/40' : 'bg-sky-600/20 text-sky-300 border border-sky-500/40');
 
+            const safeThumb = escapeHtml(sanitizeExternalUrl(n.thumbnail, 'https://placehold.co/100x150'));
+            const safeAniUrl = sanitizeExternalUrl(n.anilistUrl, '');
+            const safeMalUrl = sanitizeExternalUrl(n.malUrl, '');
+
             return `
                 <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
                     <div class="flex items-center gap-3 min-w-0 flex-1">
-                        <img src="${escapeHtml(n.thumbnail || 'https://placehold.co/100x150')}" class="w-11 h-16 object-cover rounded border border-slate-800 shrink-0">
+                        <img src="${safeThumb}" data-notif-thumb="1" class="w-11 h-16 object-cover rounded border border-slate-800 shrink-0">
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-2 mb-0.5 flex-wrap">
                                 <span class="px-2 py-0.5 text-[9px] font-bold uppercase rounded ${badgeStyle}">${escapeHtml(n.badge)}</span>
@@ -172,8 +193,8 @@ function openNotificationsModal() {
                             <h4 class="text-xs font-bold text-white truncate">${escapeHtml(n.title)}</h4>
                             <p class="text-[11px] text-slate-300 mt-0.5">${escapeHtml(n.message)}</p>
                             <div class="flex items-center gap-3 mt-1.5">
-                                ${n.anilistUrl ? `<a href="${escapeHtml(n.anilistUrl)}" target="_blank" rel="noopener noreferrer" class="text-[10px] text-indigo-400 hover:underline font-medium flex items-center gap-1">View on AniList ↗</a>` : ''}
-                                ${n.malUrl ? `<a href="${escapeHtml(n.malUrl)}" target="_blank" rel="noopener noreferrer" class="text-[10px] text-blue-400 hover:underline font-medium flex items-center gap-1">View on MAL ↗</a>` : ''}
+                                ${safeAniUrl ? `<a href="${escapeHtml(safeAniUrl)}" target="_blank" rel="noopener noreferrer" class="text-[10px] text-indigo-400 hover:underline font-medium flex items-center gap-1">View on AniList ↗</a>` : ''}
+                                ${safeMalUrl ? `<a href="${escapeHtml(safeMalUrl)}" target="_blank" rel="noopener noreferrer" class="text-[10px] text-blue-400 hover:underline font-medium flex items-center gap-1">View on MAL ↗</a>` : ''}
                             </div>
                         </div>
                     </div>
@@ -187,7 +208,7 @@ function openNotificationsModal() {
                             </button>
                         ` : ''}
                         ${canAdd ? `
-                            <button onclick="importSequelFromNotification(${n.anilistId || 'null'}, ${n.malId || 'null'}, '${escapeJsString(n.title)}', '${escapeJsString(n.type)}', '${escapeJsString(n.reminderKey)}')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shadow">
+                            <button onclick="importSequelFromNotification(${parseInt(n.anilistId) || 'null'}, ${parseInt(n.malId) || 'null'}, '${escapeJsString(n.title)}', '${escapeJsString(n.type)}', '${escapeJsString(n.reminderKey)}')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shadow">
                                 + Add to List
                             </button>
                         ` : ''}
@@ -203,9 +224,12 @@ function openNotificationsModal() {
                 </div>
             `;
         }).join('');
+
+        remindersBox.querySelectorAll('img[data-notif-thumb]').forEach(img => {
+            img.addEventListener('error', () => { img.src = 'https://placehold.co/100x150'; }, { once: true });
+        });
     }
 
-    // 2. Render Perishable System & Sync Activity Center Notifications
     if (appSystemNotifications.length === 0) {
         systemBox.innerHTML = `<p class="text-xs text-slate-500 py-3 text-center italic">No recent sync events or system notifications.</p>`;
     } else {
@@ -235,7 +259,8 @@ function closeNotificationsModal() {
 }
 
 async function importSequelFromNotification(anilistId, malId, title, mtype, reminderKey) {
-    const resolvedType = mtype || 'anime';
+    const rawType = (mtype || 'anime').toLowerCase();
+    const resolvedType = rawType === 'kdrama' ? 'tv' : rawType;
     const item = {
         id: anilistId ? `anilist-${anilistId}` : (malId ? `mal-${resolvedType}-${malId}` : `item-${Date.now()}`),
         type: resolvedType,
@@ -247,6 +272,7 @@ async function importSequelFromNotification(anilistId, malId, title, mtype, remi
         total: 0,
         score: 0,
         notes: '',
+        genres: rawType === 'kdrama' ? ['K-Drama'] : [],
         is_shared: false
     };
     await saveItemToDB(item);

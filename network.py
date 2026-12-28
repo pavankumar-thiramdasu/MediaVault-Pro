@@ -1,3 +1,7 @@
+# ==============================================================================
+# MediaVault Pro v6.0 — LAN/Tailscale Discovery, TLS & Dual-Protocol WSGI Server
+# ==============================================================================
+
 import os
 import sys
 import ssl
@@ -7,9 +11,12 @@ import ipaddress
 import subprocess
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
 
-CERT_FILE = "mediavault.crt"
-KEY_FILE = "mediavault.key"
+import config
+
+CERT_FILE = config.resolve_project_path("mediavault.crt")
+KEY_FILE = config.resolve_project_path("mediavault.key")
 
 
 def detect_lan_ip():
@@ -178,6 +185,11 @@ def ensure_windows_firewall_rule(port):
 
 
 def ensure_ssl_certificate(lan_ip, ts_ip, ts_dns):
+    """
+    Generates a local self-signed X.509 certificate using the 'cryptography'
+    package declared in requirements.txt (or OpenSSL CLI fallback).
+    Never installs packages dynamically at runtime.
+    """
     ips = ["127.0.0.1"]
     if lan_ip and lan_ip not in ips:
         ips.append(lan_ip)
@@ -189,57 +201,45 @@ def ensure_ssl_certificate(lan_ip, ts_ip, ts_dns):
         from cryptography.x509.oid import NameOID
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import rsa
-    except ImportError:
-        try:
-            print("[HTTPS] Installing 'cryptography' library once to generate local SSL certificate...")
-            subprocess.run([sys.executable, "-m", "pip", "install", "cryptography", "--quiet"], check=True, timeout=30)
-            from cryptography import x509
-            from cryptography.x509.oid import NameOID
-            from cryptography.hazmat.primitives import hashes, serialization
-            from cryptography.hazmat.primitives.asymmetric import rsa
-        except Exception:
-            x509 = None
 
-    if x509 is not None:
-        try:
-            key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-            subject = issuer = x509.Name([
-                x509.NameAttribute(NameOID.COMMON_NAME, ts_dns or lan_ip or "MediaVault"),
-            ])
-            san_list = [x509.DNSName("localhost")]
-            if ts_dns:
-                san_list.append(x509.DNSName(ts_dns))
-            for ip_str in ips:
-                try:
-                    san_list.append(x509.IPAddress(ipaddress.ip_address(ip_str)))
-                except Exception:
-                    pass
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        subject = issuer = x509.Name([
+            x509.NameAttribute(NameOID.COMMON_NAME, ts_dns or lan_ip or "MediaVault"),
+        ])
+        san_list = [x509.DNSName("localhost")]
+        if ts_dns:
+            san_list.append(x509.DNSName(ts_dns))
+        for ip_str in ips:
+            try:
+                san_list.append(x509.IPAddress(ipaddress.ip_address(ip_str)))
+            except Exception:
+                pass
 
-            now = datetime.now(timezone.utc)
-            cert = (
-                x509.CertificateBuilder()
-                .subject_name(subject)
-                .issuer_name(issuer)
-                .public_key(key.public_key())
-                .serial_number(x509.random_serial_number())
-                .not_valid_before(now - timedelta(days=1))
-                .not_valid_after(now + timedelta(days=3650))
-                .add_extension(x509.SubjectAlternativeName(san_list), critical=False)
-                .sign(key, hashes.SHA256())
-            )
-            with open(KEY_FILE, "wb") as f:
-                f.write(
-                    key.private_bytes(
-                        encoding=serialization.Encoding.PEM,
-                        format=serialization.PrivateFormat.TraditionalOpenSSL,
-                        encryption_algorithm=serialization.NoEncryption(),
-                    )
+        now = datetime.now(timezone.utc)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=3650))
+            .add_extension(x509.SubjectAlternativeName(san_list), critical=False)
+            .sign(key, hashes.SHA256())
+        )
+        with open(KEY_FILE, "wb") as f:
+            f.write(
+                key.private_bytes(
+                    encoding=serialization.Encoding.PEM,
+                    format=serialization.PrivateFormat.TraditionalOpenSSL,
+                    encryption_algorithm=serialization.NoEncryption(),
                 )
-            with open(CERT_FILE, "wb") as f:
-                f.write(cert.public_bytes(serialization.Encoding.PEM))
-            return True
-        except Exception as e:
-            print(f"[HTTPS Cert Warning] {e}")
+            )
+        with open(CERT_FILE, "wb") as f:
+            f.write(cert.public_bytes(serialization.Encoding.PEM))
+        return True
+    except Exception as e:
+        print(f"[HTTPS Cert Notice] Cryptography cert generation skipped ({e}); checking OpenSSL fallback...")
 
     openssl_bins = ["openssl", r"C:\Program Files\Git\usr\bin\openssl.exe"]
     for bin_path in openssl_bins:
@@ -266,8 +266,26 @@ def ensure_ssl_certificate(lan_ip, ts_ip, ts_dns):
     return os.path.exists(CERT_FILE) and os.path.exists(KEY_FILE)
 
 
+class DualProtocolWSGIRequestHandler(WSGIRequestHandler):
+    """
+    WSGI adapter handler for Flask that detects whether the underlying socket
+    was wrapped in TLS and sets wsgi.url_scheme = 'https' accordingly.
+    """
+    def get_environ(self):
+        env = super().get_environ()
+        if isinstance(self.connection, ssl.SSLSocket):
+            env["wsgi.url_scheme"] = "https"
+            env["HTTPS"] = "on"
+        return env
+
+    def log_message(self, format, *args):
+        from db import redact_secrets
+        safe_line = redact_secrets(format % args)
+        print(f"[MediaVault Flask] {self.address_string()} - {safe_line}")
+
+
 class DualProtocolHTTPServer(ThreadingHTTPServer):
-    """Accepts both HTTP and HTTPS connections on the same port seamlessly."""
+    """Legacy BaseHTTPRequestHandler-compatible dual HTTP/HTTPS server."""
     daemon_threads = True
 
     def __init__(self, server_address, RequestHandlerClass, ssl_context=None):
@@ -285,12 +303,6 @@ class DualProtocolHTTPServer(ThreadingHTTPServer):
                 request.settimeout(None)
                 if first_byte == b"\x16":
                     request = self.ssl_context.wrap_socket(request, server_side=True)
-            except (ssl.SSLError, ConnectionError, OSError, socket.timeout):
-                try:
-                    request.close()
-                except Exception:
-                    pass
-                return
             except Exception:
                 try:
                     request.close()
@@ -306,3 +318,14 @@ class DualProtocolHTTPServer(ThreadingHTTPServer):
             self.handle_error(request, client_address)
         finally:
             self.shutdown_request(request)
+
+
+class DualProtocolWSGIServer(DualProtocolHTTPServer, WSGIServer):
+    """
+    Multi-threaded WSGI Server that accepts both HTTP (e.g., localhost:8080)
+    and HTTPS (e.g., 192.168.x.x:8080 or 100.x.y.z:8080) on the same port and
+    dispatches requests into the Flask WSGI application.
+    """
+    def __init__(self, server_address, wsgi_app, ssl_context=None):
+        super().__init__(server_address, DualProtocolWSGIRequestHandler, ssl_context=ssl_context)
+        self.set_app(wsgi_app)

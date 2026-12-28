@@ -1,304 +1,827 @@
+# # ==============================================================================
+# # MediaVault Pro v6.0 — SQLite WAL Repository, Migrations, Indexes & Vault CRUD
+# # ==============================================================================
+# # [DEV NOTE - Architecture]:
+# # This module manages schema initialization, non-destructive migrations, B-tree
+# # indexes, media CRUD, provenance tracking, undo snapshots, import conflict
+# # resolution, library consistency checks, and the local catalog cache.
+# # Authentication, Argon2id hashing, cookie sessions, CSRF, persistent OAuth state,
+# # and encrypted backups are handled in db_security.py and re-exported here so
+# # all existing imports continue working without breaking changes.
+# # ==============================================================================
+
+# import os
+# import re
+# import json
+# import time
+# import sqlite3
+# import secrets
+# from datetime import datetime, timezone
+
+# import config
+# from config import (
+#     DB_FILE,
+#     BACKUP_DIR,
+#     LOG_DIR,
+#     ENC_PREFIX,
+#     encrypt_secret,
+#     decrypt_secret,
+# )
+# from db_security import (
+#     ERROR_LOG_FILE,
+#     DB_LOCK,
+#     SESSION_CACHE,
+#     DEFAULT_MAL_CLIENT_ID,
+#     DEFAULT_SERVER_OAUTH,
+#     _is_sensitive_key,
+#     get_db_connection,
+#     hash_password,
+#     redact_secrets,
+#     log_error,
+#     get_error_logs,
+#     clear_error_logs,
+#     log_security_event,
+#     get_security_logs,
+#     verify_sqlite_file,
+#     create_rolling_backup,
+#     list_verified_backups,
+#     get_backup_bytes_for_download,
+#     restore_backup_file,
+#     is_first_run_setup_required,
+#     create_first_admin_user,
+#     authenticate_user,
+#     get_user_by_session,
+#     verify_csrf_token,
+#     revoke_session,
+#     revoke_all_user_sessions,
+#     invalidate_session_cache,
+#     create_oauth_state,
+#     consume_oauth_state,
+#     get_server_oauth_config,
+#     update_server_oauth_config,
+#     get_user_settings,
+#     update_user_settings,
+#     delete_user_setting,
+#     list_all_users_for_admin,
+#     list_shared_users,
+# )
+
+
+# # ==============================================================================
+# # DATABASE INITIALIZATION, SAFE MIGRATIONS & B-TREE INDEXES
+# # ==============================================================================
+# def init_sqlite_db():
+#     """
+#     Initializes SQLite tables, takes a pre-migration backup if upgrading an
+#     existing database, adds foreign keys and indexes, encrypts plaintext OAuth
+#     tokens at rest, and migrates any legacy 'kdrama' category items into 'tv'
+#     (preserving 'K-Drama' in genres). Never creates a default 'admin123' user.
+#     """
+#     with DB_LOCK:
+#         db_existed = os.path.isfile(config.DB_FILE) and os.path.getsize(config.DB_FILE) > 0
+#         conn = get_db_connection()
+#         cur = conn.cursor()
+
+#         # Detect whether this database has already been migrated to v6.0
+#         cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'")
+#         has_v6_migration = bool(cur.fetchone())
+#         conn.close()
+
+#         if db_existed and not has_v6_migration:
+#             create_rolling_backup(max_backups=10, label="pre_v6_upgrade", encrypt=True)
+
+#         conn = get_db_connection()
+#         cur = conn.cursor()
+
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS schema_migrations (
+#                 version TEXT PRIMARY KEY,
+#                 applied_at TEXT NOT NULL
+#             )
+#         """)
+
+#         # 1. Users Table (No predictable default admin123 account created)
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS users (
+#                 id TEXT PRIMARY KEY,
+#                 username TEXT UNIQUE NOT NULL,
+#                 password_hash TEXT NOT NULL,
+#                 salt TEXT DEFAULT '',
+#                 role TEXT DEFAULT 'user',
+#                 is_locked INTEGER DEFAULT 0,
+#                 failed_attempts INTEGER DEFAULT 0,
+#                 locked_until TEXT DEFAULT '',
+#                 share_list INTEGER DEFAULT 0,
+#                 created_at TEXT
+#             )
+#         """)
+#         cur.execute("PRAGMA table_info(users)")
+#         user_cols = [r[1] for r in cur.fetchall()]
+#         if "locked_until" not in user_cols:
+#             cur.execute("ALTER TABLE users ADD COLUMN locked_until TEXT DEFAULT ''")
+
+#         # 2. Authoritative Sessions Table (With CSRF Token, Idle & Absolute Timeouts)
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS sessions (
+#                 token TEXT PRIMARY KEY,
+#                 csrf_token TEXT DEFAULT '',
+#                 user_id TEXT NOT NULL,
+#                 created_at TEXT DEFAULT '',
+#                 last_active_at TEXT DEFAULT '',
+#                 expires_at TEXT NOT NULL,
+#                 ip_addr TEXT DEFAULT '',
+#                 user_agent TEXT DEFAULT '',
+#                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+#             )
+#         """)
+#         cur.execute("PRAGMA table_info(sessions)")
+#         sess_cols = [r[1] for r in cur.fetchall()]
+#         for scol, stype in [
+#             ("csrf_token", "TEXT DEFAULT ''"),
+#             ("created_at", "TEXT DEFAULT ''"),
+#             ("last_active_at", "TEXT DEFAULT ''"),
+#             ("ip_addr", "TEXT DEFAULT ''"),
+#             ("user_agent", "TEXT DEFAULT ''"),
+#         ]:
+#             if scol not in sess_cols:
+#                 cur.execute(f"ALTER TABLE sessions ADD COLUMN {scol} {stype}")
+
+#         # 3. Account & IP Login Throttling Table (Prevents Brute-Force without DoS)
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS login_throttles (
+#                 throttle_key TEXT PRIMARY KEY,
+#                 attempts INTEGER DEFAULT 0,
+#                 locked_until_ts REAL DEFAULT 0,
+#                 updated_at TEXT
+#             )
+#         """)
+
+#         # 4. Persistent Single-Use OAuth State Table (Replaces In-Memory Dict)
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS oauth_states (
+#                 state TEXT PRIMARY KEY,
+#                 user_id TEXT NOT NULL,
+#                 provider TEXT NOT NULL,
+#                 verifier TEXT NOT NULL,
+#                 redirect_uri TEXT NOT NULL,
+#                 created_at TEXT NOT NULL,
+#                 expires_at TEXT NOT NULL,
+#                 used INTEGER DEFAULT 0,
+#                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+#             )
+#         """)
+
+#         # 5. Per-User Settings Table (OAuth Tokens Encrypted at Rest)
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS user_settings (
+#                 user_id TEXT NOT NULL,
+#                 key TEXT NOT NULL,
+#                 value TEXT,
+#                 PRIMARY KEY (user_id, key),
+#                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+#             )
+#         """)
+
+#         # 6. Server-Wide OAuth App Config Table (Client Secrets Encrypted at Rest)
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS server_oauth_config (
+#                 key TEXT PRIMARY KEY,
+#                 value TEXT
+#             )
+#         """)
+#         for k, v in DEFAULT_SERVER_OAUTH.items():
+#             stored_v = encrypt_secret(v) if (_is_sensitive_key(k) and v) else v
+#             cur.execute(
+#                 "INSERT OR IGNORE INTO server_oauth_config (key, value) VALUES (?, ?)",
+#                 (k, stored_v),
+#             )
+
+#         # 7. Media Table & Non-Destructive Schema Migrations
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS media (
+#                 user_id TEXT NOT NULL,
+#                 id TEXT NOT NULL,
+#                 type TEXT,
+#                 anilistId INTEGER,
+#                 malId INTEGER,
+#                 simklId INTEGER,
+#                 traktId INTEGER,
+#                 tmdbId INTEGER,
+#                 imdbId TEXT,
+#                 title TEXT,
+#                 altTitles TEXT,
+#                 thumbnail TEXT,
+#                 status TEXT,
+#                 progress INTEGER DEFAULT 0,
+#                 total INTEGER DEFAULT 0,
+#                 progress_unit TEXT DEFAULT '',
+#                 score INTEGER DEFAULT 0,
+#                 notes TEXT DEFAULT '',
+#                 genres TEXT,
+#                 custom_tags TEXT,
+#                 links TEXT,
+#                 description TEXT,
+#                 is_shared INTEGER DEFAULT 0,
+#                 release_status TEXT DEFAULT '',
+#                 next_airing_ep INTEGER DEFAULT 0,
+#                 next_airing_at INTEGER DEFAULT 0,
+#                 airing_day TEXT DEFAULT '',
+#                 release_season TEXT DEFAULT '',
+#                 season_year INTEGER DEFAULT 0,
+#                 sequel_alert TEXT DEFAULT '',
+#                 rewatch_count INTEGER DEFAULT 0,
+#                 started_at TEXT DEFAULT '',
+#                 completed_at TEXT DEFAULT '',
+#                 last_consumed_at TEXT DEFAULT '',
+#                 drop_reason TEXT DEFAULT '',
+#                 adaptation_note TEXT DEFAULT '',
+#                 source_credit TEXT DEFAULT '',
+#                 sync_locked INTEGER DEFAULT 0,
+#                 local_only INTEGER DEFAULT 0,
+#                 is_archived INTEGER DEFAULT 0,
+#                 is_trashed INTEGER DEFAULT 0,
+#                 provenance_json TEXT DEFAULT '{}',
+#                 updated_at TEXT DEFAULT '',
+#                 PRIMARY KEY (user_id, id),
+#                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+#             )
+#         """)
+
+#         cur.execute("PRAGMA table_info(media)")
+#         existing_cols = [r[1] for r in cur.fetchall()]
+#         new_columns = [
+#             ("is_shared", "INTEGER DEFAULT 0"),
+#             ("simklId", "INTEGER"),
+#             ("traktId", "INTEGER"),
+#             ("tmdbId", "INTEGER"),
+#             ("imdbId", "TEXT"),
+#             ("progress_unit", "TEXT DEFAULT ''"),
+#             ("score", "INTEGER DEFAULT 0"),
+#             ("notes", "TEXT DEFAULT ''"),
+#             ("custom_tags", "TEXT DEFAULT '[]'"),
+#             ("release_status", "TEXT DEFAULT ''"),
+#             ("next_airing_ep", "INTEGER DEFAULT 0"),
+#             ("next_airing_at", "INTEGER DEFAULT 0"),
+#             ("airing_day", "TEXT DEFAULT ''"),
+#             ("release_season", "TEXT DEFAULT ''"),
+#             ("season_year", "INTEGER DEFAULT 0"),
+#             ("sequel_alert", "TEXT DEFAULT ''"),
+#             ("rewatch_count", "INTEGER DEFAULT 0"),
+#             ("started_at", "TEXT DEFAULT ''"),
+#             ("completed_at", "TEXT DEFAULT ''"),
+#             ("last_consumed_at", "TEXT DEFAULT ''"),
+#             ("drop_reason", "TEXT DEFAULT ''"),
+#             ("adaptation_note", "TEXT DEFAULT ''"),
+#             ("source_credit", "TEXT DEFAULT ''"),
+#             ("sync_locked", "INTEGER DEFAULT 0"),
+#             ("local_only", "INTEGER DEFAULT 0"),
+#             ("is_archived", "INTEGER DEFAULT 0"),
+#             ("is_trashed", "INTEGER DEFAULT 0"),
+#             ("provenance_json", "TEXT DEFAULT '{}'"),
+#             ("updated_at", "TEXT DEFAULT ''"),
+#         ]
+#         for col_name, col_type in new_columns:
+#             if col_name not in existing_cols:
+#                 cur.execute(f"ALTER TABLE media ADD COLUMN {col_name} {col_type}")
+
+#         # 8. Centralized Local Metadata Catalog Table
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS catalog_cache (
+#                 catalog_key TEXT PRIMARY KEY,
+#                 type TEXT,
+#                 anilistId INTEGER,
+#                 malId INTEGER,
+#                 simklId INTEGER,
+#                 traktId INTEGER,
+#                 tmdbId INTEGER,
+#                 imdbId TEXT,
+#                 title TEXT,
+#                 altTitles TEXT,
+#                 thumbnail TEXT,
+#                 total INTEGER DEFAULT 0,
+#                 genres TEXT,
+#                 description TEXT,
+#                 release_status TEXT DEFAULT '',
+#                 next_airing_ep INTEGER DEFAULT 0,
+#                 next_airing_at INTEGER DEFAULT 0,
+#                 airing_day TEXT DEFAULT '',
+#                 release_season TEXT DEFAULT '',
+#                 season_year INTEGER DEFAULT 0,
+#                 mean_score INTEGER DEFAULT 0,
+#                 relations_json TEXT DEFAULT '[]',
+#                 cached_at TEXT
+#             )
+#         """)
+#         cur.execute("PRAGMA table_info(catalog_cache)")
+#         cat_cols = [r[1] for r in cur.fetchall()]
+#         if "release_season" not in cat_cols:
+#             cur.execute("ALTER TABLE catalog_cache ADD COLUMN release_season TEXT DEFAULT ''")
+
+#         # 9. Security, Error, Notification, Reminder, Activity & Undo Tables
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS security_logs (
+#                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+#                 timestamp TEXT NOT NULL,
+#                 user_id TEXT,
+#                 username TEXT,
+#                 action TEXT NOT NULL,
+#                 ip_addr TEXT,
+#                 details TEXT
+#             )
+#         """)
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS error_logs (
+#                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+#                 timestamp TEXT NOT NULL,
+#                 user_id TEXT,
+#                 source TEXT NOT NULL,
+#                 message TEXT NOT NULL,
+#                 details TEXT
+#             )
+#         """)
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS user_notifications (
+#                 id TEXT PRIMARY KEY,
+#                 user_id TEXT NOT NULL,
+#                 badge TEXT DEFAULT 'SYNC',
+#                 title TEXT NOT NULL,
+#                 message TEXT NOT NULL,
+#                 thumbnail TEXT DEFAULT '',
+#                 created_at TEXT NOT NULL,
+#                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+#             )
+#         """)
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS dismissed_reminders (
+#                 user_id TEXT NOT NULL,
+#                 reminder_key TEXT NOT NULL,
+#                 action TEXT DEFAULT 'checked',
+#                 updated_at TEXT NOT NULL,
+#                 PRIMARY KEY (user_id, reminder_key),
+#                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+#             )
+#         """)
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS activity_history (
+#                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+#                 user_id TEXT NOT NULL,
+#                 timestamp TEXT NOT NULL,
+#                 action TEXT NOT NULL,
+#                 item_id TEXT DEFAULT '',
+#                 item_title TEXT DEFAULT '',
+#                 details TEXT DEFAULT '',
+#                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+#             )
+#         """)
+#         cur.execute("""
+#             CREATE TABLE IF NOT EXISTS undo_snapshots (
+#                 id TEXT PRIMARY KEY,
+#                 user_id TEXT NOT NULL,
+#                 label TEXT NOT NULL,
+#                 snapshot_json TEXT NOT NULL,
+#                 created_at TEXT NOT NULL,
+#                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+#             )
+#         """)
+
+#         # 10. Create B-Tree Performance Indexes
+#         indexes = [
+#             "CREATE INDEX IF NOT EXISTS idx_media_user_type_status ON media (user_id, type, is_trashed, is_archived, status)",
+#             "CREATE INDEX IF NOT EXISTS idx_media_user_shared ON media (user_id, is_shared, is_trashed)",
+#             "CREATE INDEX IF NOT EXISTS idx_media_anilist ON media (user_id, anilistId)",
+#             "CREATE INDEX IF NOT EXISTS idx_media_mal ON media (user_id, malId)",
+#             "CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)",
+#             "CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at)",
+#             "CREATE INDEX IF NOT EXISTS idx_notif_user_created ON user_notifications (user_id, created_at DESC)",
+#             "CREATE INDEX IF NOT EXISTS idx_history_user_id ON activity_history (user_id, id DESC)",
+#             "CREATE INDEX IF NOT EXISTS idx_undo_user_created ON undo_snapshots (user_id, created_at DESC)",
+#             "CREATE INDEX IF NOT EXISTS idx_catalog_type_score ON catalog_cache (type, next_airing_at DESC, mean_score DESC)",
+#             "CREATE INDEX IF NOT EXISTS idx_oauth_states_expires ON oauth_states (expires_at)",
+#         ]
+#         for idx_sql in indexes:
+#             cur.execute(idx_sql)
+
+#         # 11. Migrate existing plaintext OAuth tokens & client secrets to Fernet encryption at rest
+#         cur.execute("SELECT user_id, key, value FROM user_settings")
+#         for uid, k, v in cur.fetchall():
+#             if v and _is_sensitive_key(k) and not str(v).startswith(ENC_PREFIX):
+#                 cur.execute(
+#                     "UPDATE user_settings SET value = ? WHERE user_id = ? AND key = ?",
+#                     (encrypt_secret(v), uid, k),
+#                 )
+
+#         cur.execute("SELECT key, value FROM server_oauth_config")
+#         for k, v in cur.fetchall():
+#             if v and _is_sensitive_key(k) and not str(v).startswith(ENC_PREFIX):
+#                 cur.execute(
+#                     "UPDATE server_oauth_config SET value = ? WHERE key = ?",
+#                     (encrypt_secret(v), k),
+#                 )
+
+#         # 12. Migrate any legacy 'kdrama' items into 'tv' while preserving 'K-Drama' in genres
+#         cur.execute("SELECT user_id, id, genres FROM media WHERE type = 'kdrama'")
+#         for uid, iid, g_raw in cur.fetchall():
+#             g_list = _parse_json_list(g_raw)
+#             if "K-Drama" not in g_list:
+#                 g_list.insert(0, "K-Drama")
+#             cur.execute(
+#                 "UPDATE media SET type = 'tv', genres = ? WHERE user_id = ? AND id = ?",
+#                 (json.dumps(g_list), uid, iid),
+#             )
+
+#         cur.execute("SELECT catalog_key, genres FROM catalog_cache WHERE type = 'kdrama'")
+#         for ckey, g_raw in cur.fetchall():
+#             g_list = _parse_json_list(g_raw)
+#             if "K-Drama" not in g_list:
+#                 g_list.insert(0, "K-Drama")
+#             cur.execute(
+#                 "UPDATE catalog_cache SET type = 'tv', genres = ? WHERE catalog_key = ?",
+#                 (json.dumps(g_list), ckey),
+#             )
+
+#         cur.execute(
+#             "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES ('6.0', ?)",
+#             (datetime.now(timezone.utc).isoformat(),),
+#         )
+#         conn.commit()
+#         conn.close()
+
 # ==============================================================================
-# MediaVault Pro v5.3 — Complete Multi-User SQLite Layer, Undo, Provenance & Health
+# MediaVault Pro v6.0 — SQLite WAL Repository, Migrations, Indexes & Vault CRUD
 # ==============================================================================
 # [DEV NOTE - Architecture]:
-# This file is your Data Access Layer (DAL). In v5.3, it enforces data safety:
-#   1. Per-Title Sync Ownership (sync_locked / local_only) & Field Provenance.
-#   2. Optimistic Undo Snapshots (undo_snapshots) for instant 1-click rollback.
-#   3. Activity & Change History (activity_history) recording who changed what.
-#   4. Backup Verification (PRAGMA integrity_check) & Safe Restore.
-#   5. Configurable Progress Units, Seasonal Sorting, Archive/Snooze & Soft Trash.
+# This module manages schema initialization, non-destructive migrations,
+# foreign-key table rebuilds for pre-v6.0 databases, B-tree indexes, media CRUD,
+# provenance tracking, undo snapshots, import conflict resolution, library
+# consistency checks, and the local catalog cache.
+# Authentication, Argon2id hashing, cookie sessions, CSRF, persistent OAuth state,
+# and encrypted backups are handled in db_security.py and re-exported here so
+# all existing imports continue working without breaking changes.
 # ==============================================================================
 
 import os
 import re
-import glob
 import json
 import time
-import shutil
 import sqlite3
 import secrets
-import hashlib
-import threading
-import traceback
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
-DB_FILE = "mediavault.db"
-BACKUP_DIR = "backups"
-LOG_DIR = "logs"
-ERROR_LOG_FILE = os.path.join(LOG_DIR, "mediavault_errors.log")
-MAX_FAILED_LOGINS = 5
+import config
+from config import (
+    DB_FILE,
+    BACKUP_DIR,
+    LOG_DIR,
+    ENC_PREFIX,
+    encrypt_secret,
+    decrypt_secret,
+)
+from db_security import (
+    ERROR_LOG_FILE,
+    DB_LOCK,
+    SESSION_CACHE,
+    DEFAULT_MAL_CLIENT_ID,
+    DEFAULT_SERVER_OAUTH,
+    _is_sensitive_key,
+    get_db_connection,
+    hash_password,
+    redact_secrets,
+    log_error,
+    get_error_logs,
+    clear_error_logs,
+    log_security_event,
+    get_security_logs,
+    verify_sqlite_file,
+    create_rolling_backup,
+    list_verified_backups,
+    get_backup_bytes_for_download,
+    restore_backup_file,
+    is_first_run_setup_required,
+    create_first_admin_user,
+    authenticate_user,
+    get_user_by_session,
+    verify_csrf_token,
+    revoke_session,
+    revoke_all_user_sessions,
+    invalidate_session_cache,
+    create_oauth_state,
+    consume_oauth_state,
+    get_server_oauth_config,
+    get_server_oauth_config_public,
+    update_server_oauth_config,
+    get_user_settings,
+    get_user_settings_public,
+    update_user_settings,
+    delete_user_setting,
+    rotate_all_encrypted_db_secrets,
+    list_all_users_for_admin,
+    list_shared_users,
+)
 
-# Re-entrant lock prevents deadlocks when one DB function calls another DB helper
-DB_LOCK = threading.RLock()
 
-# In-Memory Session Cache (5-minute TTL, strictly isolated per token/user)
-SESSION_CACHE = {}
-SESSION_CACHE_TTL = 300  # seconds
-
-DEFAULT_MAL_CLIENT_ID = "REDACTED_MAL_CLIENT_ID"
-
-DEFAULT_SERVER_OAUTH = {
-    "mal_client_id": os.getenv("MAL_CLIENT_ID", DEFAULT_MAL_CLIENT_ID),
-    "mal_client_secret": os.getenv("MAL_CLIENT_SECRET", ""),
-    "anilist_client_id": os.getenv("ANILIST_CLIENT_ID", ""),
-    "anilist_client_secret": os.getenv("ANILIST_CLIENT_SECRET", ""),
-    "simkl_client_id": os.getenv("SIMKL_CLIENT_ID", ""),
-    "simkl_client_secret": os.getenv("SIMKL_CLIENT_SECRET", ""),
-    "trakt_client_id": os.getenv("TRAKT_CLIENT_ID", ""),
-    "trakt_client_secret": os.getenv("TRAKT_CLIENT_SECRET", ""),
+# ==============================================================================
+# SAFE TABLE-REBUILD DEFINITIONS FOR PRE-v6.0 FOREIGN KEY MIGRATION
+# ==============================================================================
+_V6_USER_FK_TABLE_SCHEMAS = {
+    "sessions": """
+        CREATE TABLE sessions__v6_new (
+            token TEXT PRIMARY KEY,
+            csrf_token TEXT DEFAULT '',
+            user_id TEXT NOT NULL,
+            created_at TEXT DEFAULT '',
+            last_active_at TEXT DEFAULT '',
+            expires_at TEXT NOT NULL,
+            ip_addr TEXT DEFAULT '',
+            user_agent TEXT DEFAULT '',
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """,
+    "oauth_states": """
+        CREATE TABLE oauth_states__v6_new (
+            state TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            verifier TEXT NOT NULL,
+            redirect_uri TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            used INTEGER DEFAULT 0,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """,
+    "user_settings": """
+        CREATE TABLE user_settings__v6_new (
+            user_id TEXT NOT NULL,
+            key TEXT NOT NULL,
+            value TEXT,
+            PRIMARY KEY (user_id, key),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """,
+    "media": """
+        CREATE TABLE media__v6_new (
+            user_id TEXT NOT NULL,
+            id TEXT NOT NULL,
+            type TEXT,
+            anilistId INTEGER,
+            malId INTEGER,
+            simklId INTEGER,
+            traktId INTEGER,
+            tmdbId INTEGER,
+            imdbId TEXT,
+            title TEXT,
+            altTitles TEXT,
+            thumbnail TEXT,
+            status TEXT,
+            progress INTEGER DEFAULT 0,
+            total INTEGER DEFAULT 0,
+            progress_unit TEXT DEFAULT '',
+            score INTEGER DEFAULT 0,
+            notes TEXT DEFAULT '',
+            genres TEXT,
+            custom_tags TEXT,
+            links TEXT,
+            description TEXT,
+            is_shared INTEGER DEFAULT 0,
+            release_status TEXT DEFAULT '',
+            next_airing_ep INTEGER DEFAULT 0,
+            next_airing_at INTEGER DEFAULT 0,
+            airing_day TEXT DEFAULT '',
+            release_season TEXT DEFAULT '',
+            season_year INTEGER DEFAULT 0,
+            sequel_alert TEXT DEFAULT '',
+            rewatch_count INTEGER DEFAULT 0,
+            started_at TEXT DEFAULT '',
+            completed_at TEXT DEFAULT '',
+            last_consumed_at TEXT DEFAULT '',
+            drop_reason TEXT DEFAULT '',
+            adaptation_note TEXT DEFAULT '',
+            source_credit TEXT DEFAULT '',
+            sync_locked INTEGER DEFAULT 0,
+            local_only INTEGER DEFAULT 0,
+            is_archived INTEGER DEFAULT 0,
+            is_trashed INTEGER DEFAULT 0,
+            provenance_json TEXT DEFAULT '{}',
+            updated_at TEXT DEFAULT '',
+            PRIMARY KEY (user_id, id),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """,
+    "user_notifications": """
+        CREATE TABLE user_notifications__v6_new (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            badge TEXT DEFAULT 'SYNC',
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            thumbnail TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """,
+    "dismissed_reminders": """
+        CREATE TABLE dismissed_reminders__v6_new (
+            user_id TEXT NOT NULL,
+            reminder_key TEXT NOT NULL,
+            action TEXT DEFAULT 'checked',
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, reminder_key),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """,
+    "activity_history": """
+        CREATE TABLE activity_history__v6_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            action TEXT NOT NULL,
+            item_id TEXT DEFAULT '',
+            item_title TEXT DEFAULT '',
+            details TEXT DEFAULT '',
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """,
+    "undo_snapshots": """
+        CREATE TABLE undo_snapshots__v6_new (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            label TEXT NOT NULL,
+            snapshot_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """,
 }
 
 
-# ==============================================================================
-# SECRET REDACTION & SILENT ERROR LOGGING (NO CONSOLE KEY LEAKS)
-# ==============================================================================
-_SECRET_PATTERNS = [
-    re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE),
-    re.compile(r'("(?:access_token|refresh_token|client_secret|password|token|secret)"\s*:\s*")[^"]+(")', re.IGNORECASE),
-    re.compile(r"((?:access_token|refresh_token|client_secret|password|session)=)[^&\s]+", re.IGNORECASE),
-]
+def _rebuild_v5_tables_without_foreign_keys(conn: sqlite3.Connection) -> list:
+    cur = conn.cursor()
+    rebuilt_tables = []
 
+    for tbl_name in _V6_USER_FK_TABLE_SCHEMAS:
+        cur.execute(f"PRAGMA foreign_key_list({tbl_name})")
+        fks = cur.fetchall()
+        has_users_fk = any(
+            str(fk[2]).lower() == "users" and str(fk[3]).lower() == "user_id"
+            for fk in fks
+        )
+        if has_users_fk:
+            continue
 
-def redact_secrets(text):
-    """Strips OAuth tokens, passwords, and API secrets from any log string."""
-    if not text:
-        return ""
-    cleaned = str(text)
-    cleaned = _SECRET_PATTERNS[0].sub(r"\1[REDACTED_TOKEN]", cleaned)
-    cleaned = _SECRET_PATTERNS[1].sub(r"\1[REDACTED]\2", cleaned)
-    cleaned = _SECRET_PATTERNS[2].sub(r"\1[REDACTED]", cleaned)
-    return cleaned
-
-
-def log_error(source, message, details="", user_id=""):
-    """
-    Silently records errors to ./logs/mediavault_errors.log and the SQLite
-    error_logs table with automatic secret redaction, avoiding console dumps.
-    """
-    safe_source = redact_secrets(source)[:120]
-    safe_msg = redact_secrets(message)[:500]
-    safe_details = redact_secrets(details or traceback.format_exc())[:2000]
-    if "NoneType: None" in safe_details:
-        safe_details = ""
-    now_iso = datetime.now(timezone.utc).isoformat()
-
-    try:
-        os.makedirs(LOG_DIR, exist_ok=True)
-        with open(ERROR_LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(f"[{now_iso}] [{safe_source}] (user={user_id or 'system'}) {safe_msg}\n")
-            if safe_details:
-                f.write(f"    Details: {safe_details.strip()}\n")
-    except Exception:
-        pass
-
-    with DB_LOCK:
-        try:
-            conn = get_db_connection()
-            cur = conn.cursor()
+        cur.execute(f"""
+            SELECT DISTINCT user_id FROM {tbl_name}
+            WHERE user_id IS NOT NULL AND user_id != ''
+              AND user_id NOT IN (SELECT id FROM users)
+        """)
+        missing_uids = [r[0] for r in cur.fetchall()]
+        for m_uid in missing_uids:
+            placeholder_pw, placeholder_salt = hash_password(secrets.token_urlsafe(24))
             cur.execute("""
-                INSERT INTO error_logs (timestamp, user_id, source, message, details)
-                VALUES (?, ?, ?, ?, ?)
-            """, (now_iso, user_id or "", safe_source, safe_msg, safe_details))
-            cur.execute("""
-                DELETE FROM error_logs WHERE id NOT IN (
-                    SELECT id FROM error_logs ORDER BY id DESC LIMIT 300
-                )
-            """)
-            conn.commit()
-            conn.close()
-        except Exception:
-            pass
+                INSERT OR IGNORE INTO users (id, username, password_hash, salt, role, is_locked, failed_attempts, locked_until, share_list, created_at)
+                VALUES (?, ?, ?, ?, 'user', 1, 0, '', 0, ?)
+            """, (m_uid, f"recovered_{m_uid}", placeholder_pw, placeholder_salt, datetime.now(timezone.utc).isoformat()))
 
+        rebuilt_tables.append(tbl_name)
 
-def get_error_logs(limit=50):
-    with DB_LOCK:
-        conn = get_db_connection()
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        cur.execute("SELECT * FROM error_logs ORDER BY id DESC LIMIT ?", (int(limit),))
-        rows = [dict(r) for r in cur.fetchall()]
-        conn.close()
-    return rows
-
-
-def clear_error_logs():
-    with DB_LOCK:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("DELETE FROM error_logs")
+    if rebuilt_tables:
         conn.commit()
-        conn.close()
-    try:
-        if os.path.exists(ERROR_LOG_FILE):
-            open(ERROR_LOG_FILE, "w", encoding="utf-8").close()
-    except Exception:
-        pass
-
-
-# ==============================================================================
-# CORE SQLITE CONNECTION, VERIFIED BACKUPS & RESTORE
-# ==============================================================================
-def get_db_connection():
-    """Opens a SQLite connection with WAL mode and a 15-second busy timeout."""
-    conn = sqlite3.connect(DB_FILE, timeout=15.0)
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute("PRAGMA synchronous=NORMAL;")
-    conn.execute("PRAGMA busy_timeout=15000;")
-    return conn
-
-
-def hash_password(password, salt=None):
-    """Salted PBKDF2-HMAC-SHA256 (100,000 iterations)."""
-    if not salt:
-        salt = secrets.token_hex(16)
-    pw_hash = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt.encode("utf-8"), 100000
-    ).hex()
-    return pw_hash, salt
-
-
-def verify_sqlite_file(db_path):
-    """
-    [DEV NOTE - Backup Integrity Verification]:
-    Runs SQLite's built-in 'PRAGMA integrity_check' on a backup file to verify
-    that no pages or indices are corrupted before listing or restoring it.
-    """
-    if not os.path.isfile(db_path):
-        return False, "File does not exist"
-    try:
-        conn = sqlite3.connect(db_path, timeout=5.0)
-        cur = conn.cursor()
-        cur.execute("PRAGMA integrity_check;")
-        res = cur.fetchone()
-        conn.close()
-        ok = bool(res and res[0] == "ok")
-        return ok, (res[0] if res else "Unknown")
-    except Exception as e:
-        return False, str(e)
-
-
-def create_rolling_backup(max_backups=8, label="auto"):
-    """Snapshots mediavault.db into ./backups/ and verifies integrity."""
-    if not os.path.exists(DB_FILE):
-        return None
-    try:
-        os.makedirs(BACKUP_DIR, exist_ok=True)
-        safe_label = re.sub(r"[^a-zA-Z0-9_-]", "", str(label))[:16] or "auto"
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup_path = os.path.join(BACKUP_DIR, f"mediavault_{stamp}_{safe_label}.db")
-        with get_db_connection() as src_conn:
-            dst_conn = sqlite3.connect(backup_path)
-            with dst_conn:
-                src_conn.backup(dst_conn)
-            dst_conn.close()
-
-        backups = sorted(glob.glob(os.path.join(BACKUP_DIR, "mediavault_*.db")))
-        while len(backups) > max_backups:
-            oldest = backups.pop(0)
-            try:
-                os.remove(oldest)
-            except OSError:
-                pass
-        return os.path.abspath(backup_path)
-    except Exception as e:
-        log_error("DB_BACKUP", "Could not create rolling backup", str(e))
-        return None
-
-
-def list_verified_backups():
-    """Returns all backup snapshots in ./backups/ with file size and integrity status."""
-    os.makedirs(BACKUP_DIR, exist_ok=True)
-    files = sorted(glob.glob(os.path.join(BACKUP_DIR, "mediavault_*.db")), reverse=True)
-    out = []
-    for fpath in files:
-        fname = os.path.basename(fpath)
-        size_kb = round(os.path.getsize(fpath) / 1024.0, 1)
-        mtime = datetime.fromtimestamp(os.path.getmtime(fpath)).strftime("%Y-%m-%d %H:%M:%S")
-        ok, status_msg = verify_sqlite_file(fpath)
-        out.append({
-            "filename": fname,
-            "size_kb": size_kb,
-            "created_at": mtime,
-            "verified": ok,
-            "integrity": status_msg,
-        })
-    return out
-
-
-def restore_backup_file(backup_filename):
-    """
-    Safely restores a verified backup from ./backups/ after taking a pre-restore
-    safety snapshot of the current database first.
-    """
-    safe_name = os.path.basename(str(backup_filename or ""))
-    target_path = os.path.join(BACKUP_DIR, safe_name)
-    if not safe_name.startswith("mediavault_") or not os.path.isfile(target_path):
-        return False, "Backup file not found."
-
-    ok, msg = verify_sqlite_file(target_path)
-    if not ok:
-        return False, f"Backup failed integrity check: {msg}"
-
-    with DB_LOCK:
+        conn.execute("PRAGMA foreign_keys=OFF;")
         try:
-            create_rolling_backup(max_backups=10, label="prerestore")
-            src_conn = sqlite3.connect(target_path)
-            with get_db_connection() as dst_conn:
-                src_conn.backup(dst_conn)
-            src_conn.close()
-            # Run init_sqlite_db() in case the older backup needs v5.3 column migrations
-            init_sqlite_db()
-            SESSION_CACHE.clear()
-            return True, f"Successfully restored {safe_name} (pre-restore safety backup created)."
-        except Exception as e:
-            log_error("DB_RESTORE", f"Failed restoring {safe_name}", str(e))
-            return False, str(e)
+            conn.execute("BEGIN IMMEDIATE;")
+            for tbl_name in rebuilt_tables:
+                create_new_sql = _V6_USER_FK_TABLE_SCHEMAS[tbl_name]
+                new_tbl = f"{tbl_name}__v6_new"
+                cur.execute(f"DROP TABLE IF EXISTS {new_tbl}")
+                cur.execute(create_new_sql)
+
+                cur.execute(f"PRAGMA table_info({tbl_name})")
+                old_cols = [r[1] for r in cur.fetchall()]
+                cur.execute(f"PRAGMA table_info({new_tbl})")
+                new_cols = [r[1] for r in cur.fetchall()]
+                common_cols = [c for c in new_cols if c in old_cols]
+                cols_csv = ", ".join(common_cols)
+
+                cur.execute(f"INSERT INTO {new_tbl} ({cols_csv}) SELECT {cols_csv} FROM {tbl_name}")
+                cur.execute(f"DROP TABLE {tbl_name}")
+                cur.execute(f"ALTER TABLE {new_tbl} RENAME TO {tbl_name}")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys=ON;")
+
+    cur.execute("PRAGMA foreign_key_check;")
+    fk_violations = cur.fetchall()
+    if fk_violations:
+        raise RuntimeError(f"PRAGMA foreign_key_check failed with violations: {fk_violations}")
+    return fk_violations
 
 
 # ==============================================================================
-# DATABASE INITIALIZATION & NON-DESTRUCTIVE v5.3 SCHEMA MIGRATION
+# DATABASE INITIALIZATION, SAFE MIGRATIONS & B-TREE INDEXES
 # ==============================================================================
 def init_sqlite_db():
     with DB_LOCK:
-        conn = get_db_connection()
+        target_db = config.resolve_project_path(config.DB_FILE)
+        db_existed = os.path.isfile(target_db) and os.path.getsize(target_db) > 0
+        conn = get_db_connection(target_db)
         cur = conn.cursor()
 
-        # 1. Users Table
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'")
+        has_v6_migration = bool(cur.fetchone())
+        conn.close()
+
+        if db_existed and not has_v6_migration:
+            create_rolling_backup(max_backups=10, label="pre_v6_upgrade", encrypt=True)
+
+        conn = get_db_connection(target_db)
+        cur = conn.cursor()
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version TEXT PRIMARY KEY,
+                applied_at TEXT NOT NULL
+            )
+        """)
+
         cur.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 id TEXT PRIMARY KEY,
                 username TEXT UNIQUE NOT NULL,
                 password_hash TEXT NOT NULL,
-                salt TEXT NOT NULL,
+                salt TEXT DEFAULT '',
                 role TEXT DEFAULT 'user',
                 is_locked INTEGER DEFAULT 0,
                 failed_attempts INTEGER DEFAULT 0,
+                locked_until TEXT DEFAULT '',
                 share_list INTEGER DEFAULT 0,
                 created_at TEXT
             )
         """)
+        cur.execute("PRAGMA table_info(users)")
+        user_cols = [r[1] for r in cur.fetchall()]
+        if "locked_until" not in user_cols:
+            cur.execute("ALTER TABLE users ADD COLUMN locked_until TEXT DEFAULT ''")
 
-        # 2. Sessions Table
         cur.execute("""
             CREATE TABLE IF NOT EXISTS sessions (
                 token TEXT PRIMARY KEY,
+                csrf_token TEXT DEFAULT '',
                 user_id TEXT NOT NULL,
-                expires_at TEXT NOT NULL
+                created_at TEXT DEFAULT '',
+                last_active_at TEXT DEFAULT '',
+                expires_at TEXT NOT NULL,
+                ip_addr TEXT DEFAULT '',
+                user_agent TEXT DEFAULT '',
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+        """)
+        cur.execute("PRAGMA table_info(sessions)")
+        sess_cols = [r[1] for r in cur.fetchall()]
+        for scol, stype in [
+            ("csrf_token", "TEXT DEFAULT ''"),
+            ("created_at", "TEXT DEFAULT ''"),
+            ("last_active_at", "TEXT DEFAULT ''"),
+            ("ip_addr", "TEXT DEFAULT ''"),
+            ("user_agent", "TEXT DEFAULT ''"),
+        ]:
+            if scol not in sess_cols:
+                cur.execute(f"ALTER TABLE sessions ADD COLUMN {scol} {stype}")
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS login_throttles (
+                throttle_key TEXT PRIMARY KEY,
+                attempts INTEGER DEFAULT 0,
+                locked_until_ts REAL DEFAULT 0,
+                updated_at TEXT
             )
         """)
 
-        # 3. Per-User Settings Table
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS oauth_states (
+                state TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                verifier TEXT NOT NULL,
+                redirect_uri TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                used INTEGER DEFAULT 0,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+        """)
+
         cur.execute("""
             CREATE TABLE IF NOT EXISTS user_settings (
                 user_id TEXT NOT NULL,
                 key TEXT NOT NULL,
                 value TEXT,
-                PRIMARY KEY (user_id, key)
+                PRIMARY KEY (user_id, key),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
         """)
 
-        # 4. Server-Wide OAuth App Config Table
         cur.execute("""
             CREATE TABLE IF NOT EXISTS server_oauth_config (
                 key TEXT PRIMARY KEY,
@@ -306,22 +829,12 @@ def init_sqlite_db():
             )
         """)
         for k, v in DEFAULT_SERVER_OAUTH.items():
+            stored_v = encrypt_secret(v) if (_is_sensitive_key(k) and v) else v
             cur.execute(
                 "INSERT OR IGNORE INTO server_oauth_config (key, value) VALUES (?, ?)",
-                (k, v),
+                (k, stored_v),
             )
 
-        # Ensure at least one 'admin' role account exists
-        cur.execute("SELECT id FROM users WHERE role = 'admin' OR id = 'user-admin' LIMIT 1")
-        if not cur.fetchone():
-            pw_hash, salt = hash_password("admin123")
-            cur.execute("""
-                INSERT INTO users (id, username, password_hash, salt, role, is_locked, failed_attempts, share_list, created_at)
-                VALUES (?, ?, ?, ?, 'admin', 0, 0, 0, ?)
-            """, ("user-admin", "admin", pw_hash, salt, datetime.now(timezone.utc).isoformat()))
-            print("[Multi-User Init] Created initial admin user -> username: admin | password: admin123")
-
-        # 5. Media Table & Non-Destructive Schema Migrations (v5.3 Complete Fields)
         cur.execute("""
             CREATE TABLE IF NOT EXISTS media (
                 user_id TEXT NOT NULL,
@@ -367,7 +880,8 @@ def init_sqlite_db():
                 is_trashed INTEGER DEFAULT 0,
                 provenance_json TEXT DEFAULT '{}',
                 updated_at TEXT DEFAULT '',
-                PRIMARY KEY (user_id, id)
+                PRIMARY KEY (user_id, id),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
         """)
 
@@ -408,7 +922,6 @@ def init_sqlite_db():
             if col_name not in existing_cols:
                 cur.execute(f"ALTER TABLE media ADD COLUMN {col_name} {col_type}")
 
-        # 6. Centralized Local Metadata Catalog Table
         cur.execute("""
             CREATE TABLE IF NOT EXISTS catalog_cache (
                 catalog_key TEXT PRIMARY KEY,
@@ -441,7 +954,6 @@ def init_sqlite_db():
         if "release_season" not in cat_cols:
             cur.execute("ALTER TABLE catalog_cache ADD COLUMN release_season TEXT DEFAULT ''")
 
-        # 7. Security & Audit Logs Table
         cur.execute("""
             CREATE TABLE IF NOT EXISTS security_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -453,8 +965,6 @@ def init_sqlite_db():
                 details TEXT
             )
         """)
-
-        # 8. Redacted Application Error Logs Table
         cur.execute("""
             CREATE TABLE IF NOT EXISTS error_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -465,8 +975,6 @@ def init_sqlite_db():
                 details TEXT
             )
         """)
-
-        # 9. Per-User Perishable App & Sync Notifications Table
         cur.execute("""
             CREATE TABLE IF NOT EXISTS user_notifications (
                 id TEXT PRIMARY KEY,
@@ -475,22 +983,20 @@ def init_sqlite_db():
                 title TEXT NOT NULL,
                 message TEXT NOT NULL,
                 thumbnail TEXT DEFAULT '',
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
         """)
-
-        # 10. Per-User Checked / Dismissed Season Reminders Table
         cur.execute("""
             CREATE TABLE IF NOT EXISTS dismissed_reminders (
                 user_id TEXT NOT NULL,
                 reminder_key TEXT NOT NULL,
                 action TEXT DEFAULT 'checked',
                 updated_at TEXT NOT NULL,
-                PRIMARY KEY (user_id, reminder_key)
+                PRIMARY KEY (user_id, reminder_key),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
         """)
-
-        # 11. Per-User Activity & Change History Log Table
         cur.execute("""
             CREATE TABLE IF NOT EXISTS activity_history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -499,30 +1005,109 @@ def init_sqlite_db():
                 action TEXT NOT NULL,
                 item_id TEXT DEFAULT '',
                 item_title TEXT DEFAULT '',
-                details TEXT DEFAULT ''
+                details TEXT DEFAULT '',
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
         """)
-
-        # 12. Per-User Undo & Sync Rollback Snapshots Table
         cur.execute("""
             CREATE TABLE IF NOT EXISTS undo_snapshots (
                 id TEXT PRIMARY KEY,
                 user_id TEXT NOT NULL,
                 label TEXT NOT NULL,
                 snapshot_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
         """)
 
+        _rebuild_v5_tables_without_foreign_keys(conn)
+        cur = conn.cursor()
+
+        indexes = [
+            "CREATE INDEX IF NOT EXISTS idx_media_user_type_status ON media (user_id, type, is_trashed, is_archived, status)",
+            "CREATE INDEX IF NOT EXISTS idx_media_user_shared ON media (user_id, is_shared, is_trashed)",
+            "CREATE INDEX IF NOT EXISTS idx_media_anilist ON media (user_id, anilistId)",
+            "CREATE INDEX IF NOT EXISTS idx_media_mal ON media (user_id, malId)",
+            "CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)",
+            "CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at)",
+            "CREATE INDEX IF NOT EXISTS idx_notif_user_created ON user_notifications (user_id, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_history_user_id ON activity_history (user_id, id DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_undo_user_created ON undo_snapshots (user_id, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_catalog_type_score ON catalog_cache (type, next_airing_at DESC, mean_score DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_oauth_states_expires ON oauth_states (expires_at)",
+        ]
+        for idx_sql in indexes:
+            cur.execute(idx_sql)
+
+        cur.execute("SELECT user_id, key, value FROM user_settings")
+        for uid, k, v in cur.fetchall():
+            if v and _is_sensitive_key(k) and not str(v).startswith(ENC_PREFIX):
+                cur.execute(
+                    "UPDATE user_settings SET value = ? WHERE user_id = ? AND key = ?",
+                    (encrypt_secret(v), uid, k),
+                )
+
+        cur.execute("SELECT key, value FROM server_oauth_config")
+        for k, v in cur.fetchall():
+            if v and _is_sensitive_key(k) and not str(v).startswith(ENC_PREFIX):
+                cur.execute(
+                    "UPDATE server_oauth_config SET value = ? WHERE key = ?",
+                    (encrypt_secret(v), k),
+                )
+
+        cur.execute("SELECT user_id, id, genres FROM media WHERE type = 'kdrama'")
+        for uid, iid, g_raw in cur.fetchall():
+            g_list = _parse_json_list(g_raw)
+            if "K-Drama" not in g_list:
+                g_list.insert(0, "K-Drama")
+            cur.execute(
+                "UPDATE media SET type = 'tv', genres = ? WHERE user_id = ? AND id = ?",
+                (json.dumps(g_list), uid, iid),
+            )
+
+        cur.execute("SELECT catalog_key, genres FROM catalog_cache WHERE type = 'kdrama'")
+        for ckey, g_raw in cur.fetchall():
+            g_list = _parse_json_list(g_raw)
+            if "K-Drama" not in g_list:
+                g_list.insert(0, "K-Drama")
+            cur.execute(
+                "UPDATE catalog_cache SET type = 'tv', genres = ? WHERE catalog_key = ?",
+                (json.dumps(g_list), ckey),
+            )
+
+        cur.execute(
+            "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES ('6.0', ?)",
+            (datetime.now(timezone.utc).isoformat(),),
+        )
         conn.commit()
         conn.close()
+
+def explain_query_plans():
+    """
+    Validates that SQLite uses our composite B-tree indexes for primary queries.
+    Returns a dictionary of query plans for automated testing.
+    """
+    plans = {}
+    with DB_LOCK:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        queries = {
+            "vault_filter": "EXPLAIN QUERY PLAN SELECT * FROM media WHERE user_id = 'u1' AND type = 'anime' AND is_trashed = 0 AND is_archived = 0",
+            "shared_vault": "EXPLAIN QUERY PLAN SELECT * FROM media WHERE user_id = 'u1' AND is_shared = 1 AND is_trashed = 0",
+            "session_lookup": "EXPLAIN QUERY PLAN SELECT * FROM sessions WHERE user_id = 'u1'",
+            "notifications": "EXPLAIN QUERY PLAN SELECT * FROM user_notifications WHERE user_id = 'u1' ORDER BY created_at DESC LIMIT 50",
+        }
+        for name, q in queries.items():
+            cur.execute(q)
+            plans[name] = [tuple(r) for r in cur.fetchall()]
+        conn.close()
+    return plans
 
 
 # ==============================================================================
 # ACTIVITY CHANGE HISTORY & INSTANT UNDO / SYNC ROLLBACK SNAPSHOTS
 # ==============================================================================
 def log_activity_change(user_id, action, item_id="", item_title="", details=""):
-    """Records status, progress, rating, sync, bulk, or restore events per user."""
     if not user_id:
         return
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -533,7 +1118,7 @@ def log_activity_change(user_id, action, item_id="", item_title="", details=""):
             cur.execute("""
                 INSERT INTO activity_history (user_id, timestamp, action, item_id, item_title, details)
                 VALUES (?, ?, ?, ?, ?, ?)
-            """, (user_id, now_str, str(action)[:60], str(item_id or ""), str(item_title or "")[:140], str(details or "")[:400]))
+            """, (user_id, now_str, str(action)[:60], str(item_id or ""), str(item_title or "")[:140], redact_secrets(str(details or ""))[:400]))
             cur.execute("""
                 DELETE FROM activity_history
                 WHERE user_id = ? AND id NOT IN (
@@ -547,29 +1132,22 @@ def log_activity_change(user_id, action, item_id="", item_title="", details=""):
 
 
 def get_activity_history(user_id, limit=60):
-    with DB_LOCK:
-        conn = get_db_connection()
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT id, timestamp, action, item_id, item_title, details
-            FROM activity_history
-            WHERE user_id = ?
-            ORDER BY id DESC
-            LIMIT ?
-        """, (user_id, int(limit)))
-        rows = [dict(r) for r in cur.fetchall()]
-        conn.close()
+    conn = get_db_connection()
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT id, timestamp, action, item_id, item_title, details
+        FROM activity_history
+        WHERE user_id = ?
+        ORDER BY id DESC
+        LIMIT ?
+    """, (user_id, int(limit)))
+    rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
     return rows
 
 
 def create_undo_snapshot(user_id, label="Pre-Change Snapshot", item_ids=None):
-    """
-    [DEV NOTE - Batch & Sync Rollback]:
-    Saves a JSON snapshot of the user's vault (or affected subset of items) into
-    undo_snapshots before executing a Sync Pull, Import, Bulk Edit, or Delete.
-    Returns snapshot_id so the UI Toast or Sync Modal can roll it back in 1 click!
-    """
     if not user_id:
         return None
     snap_id = f"snap-{int(time.time() * 1000)}-{secrets.token_hex(3)}"
@@ -607,24 +1185,22 @@ def create_undo_snapshot(user_id, label="Pre-Change Snapshot", item_ids=None):
 
 
 def list_undo_snapshots(user_id):
-    with DB_LOCK:
-        conn = get_db_connection()
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT id, label, created_at
-            FROM undo_snapshots
-            WHERE user_id = ?
-            ORDER BY created_at DESC
-            LIMIT 10
-        """, (user_id,))
-        rows = [dict(r) for r in cur.fetchall()]
-        conn.close()
+    conn = get_db_connection()
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT id, label, created_at
+        FROM undo_snapshots
+        WHERE user_id = ?
+        ORDER BY created_at DESC
+        LIMIT 10
+    """, (user_id,))
+    rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
     return rows
 
 
 def restore_undo_snapshot(user_id, snapshot_id=None):
-    """Restores the specified (or most recent) undo snapshot for user_id."""
     with DB_LOCK:
         conn = get_db_connection()
         conn.row_factory = sqlite3.Row
@@ -687,19 +1263,18 @@ def add_user_notification(user_id, title, message, badge="SYNC", thumbnail=""):
 
 
 def get_user_notifications(user_id, limit=50):
-    with DB_LOCK:
-        conn = get_db_connection()
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT id, badge, title, message, thumbnail, created_at AS timestamp
-            FROM user_notifications
-            WHERE user_id = ?
-            ORDER BY created_at DESC
-            LIMIT ?
-        """, (user_id, int(limit)))
-        rows = [dict(r) for r in cur.fetchall()]
-        conn.close()
+    conn = get_db_connection()
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT id, badge, title, message, thumbnail, created_at AS timestamp
+        FROM user_notifications
+        WHERE user_id = ?
+        ORDER BY created_at DESC
+        LIMIT ?
+    """, (user_id, int(limit)))
+    rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
     return rows
 
 
@@ -740,261 +1315,12 @@ def mark_reminder_action(user_id, reminder_key, action="checked"):
 
 
 def get_user_reminder_states(user_id):
-    with DB_LOCK:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT reminder_key, action FROM dismissed_reminders WHERE user_id = ?", (user_id,))
-        res = {r[0]: r[1] for r in cur.fetchall()}
-        conn.close()
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT reminder_key, action FROM dismissed_reminders WHERE user_id = ?", (user_id,))
+    res = {r[0]: r[1] for r in cur.fetchall()}
+    conn.close()
     return res
-
-
-# ==============================================================================
-# SECURITY AUDIT LOGGING & SERVER OAUTH CONFIG
-# ==============================================================================
-def log_security_event(user_id, username, action, ip_addr="127.0.0.1", details=""):
-    with DB_LOCK:
-        try:
-            conn = get_db_connection()
-            cur = conn.cursor()
-            cur.execute("""
-                INSERT INTO security_logs (timestamp, user_id, username, action, ip_addr, details)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (datetime.now(timezone.utc).isoformat(), user_id or "", username or "", action, ip_addr, redact_secrets(details)))
-            cur.execute("""
-                DELETE FROM security_logs WHERE id NOT IN (
-                    SELECT id FROM security_logs ORDER BY id DESC LIMIT 500
-                )
-            """)
-            conn.commit()
-            conn.close()
-        except Exception:
-            pass
-
-
-def get_security_logs(limit=40):
-    with DB_LOCK:
-        conn = get_db_connection()
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        cur.execute("SELECT * FROM security_logs ORDER BY id DESC LIMIT ?", (int(limit),))
-        rows = [dict(r) for r in cur.fetchall()]
-        cur.execute("SELECT COUNT(*) FROM sessions")
-        active_sessions = cur.fetchone()[0]
-        conn.close()
-    return {
-        "logs": rows,
-        "active_sessions": active_sessions,
-        "cached_sessions": len(SESSION_CACHE),
-    }
-
-
-def get_server_oauth_config():
-    with DB_LOCK:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT key, value FROM server_oauth_config")
-        res = {k: v for k, v in cur.fetchall()}
-        conn.close()
-    for k, v in DEFAULT_SERVER_OAUTH.items():
-        if not res.get(k) and v:
-            res[k] = v
-    return res
-
-
-def update_server_oauth_config(data):
-    with DB_LOCK:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        for k, v in data.items():
-            if k in DEFAULT_SERVER_OAUTH and v is not None:
-                cur.execute(
-                    "INSERT OR REPLACE INTO server_oauth_config (key, value) VALUES (?, ?)",
-                    (k, str(v).strip()),
-                )
-        conn.commit()
-        conn.close()
-
-
-# ==============================================================================
-# USER AUTHENTICATION, IN-MEMORY SESSION CACHING & SHARING QUERIES
-# ==============================================================================
-def invalidate_session_cache(user_id=None, token=None):
-    with DB_LOCK:
-        if token:
-            SESSION_CACHE.pop(token, None)
-        if user_id:
-            to_remove = [t for t, v in SESSION_CACHE.items() if v.get("user", {}).get("id") == user_id]
-            for t in to_remove:
-                SESSION_CACHE.pop(t, None)
-
-
-def authenticate_user(username, password, ip_addr="127.0.0.1"):
-    with DB_LOCK:
-        conn = get_db_connection()
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        cur.execute("SELECT * FROM users WHERE LOWER(username) = LOWER(?)", (username.strip(),))
-        user = cur.fetchone()
-        if not user:
-            conn.close()
-            log_security_event("", username, "LOGIN_FAILED", ip_addr, "Unknown username")
-            return None, "Invalid username or password."
-
-        if user["is_locked"]:
-            conn.close()
-            log_security_event(user["id"], user["username"], "LOGIN_BLOCKED_LOCKED", ip_addr, "Account locked")
-            return None, "This account is locked. Please contact an administrator to unlock it."
-
-        pw_hash, _ = hash_password(password, user["salt"])
-        if not secrets.compare_digest(pw_hash, user["password_hash"]):
-            attempts = int(user["failed_attempts"] or 0) + 1
-            lock_now = 1 if (attempts >= MAX_FAILED_LOGINS and user["role"] != "admin") else int(user["is_locked"])
-            cur.execute(
-                "UPDATE users SET failed_attempts = ?, is_locked = ? WHERE id = ?",
-                (attempts, lock_now, user["id"]),
-            )
-            conn.commit()
-            conn.close()
-            log_security_event(user["id"], user["username"], "LOGIN_FAILED", ip_addr, f"Attempt {attempts}")
-            if lock_now:
-                invalidate_session_cache(user_id=user["id"])
-                return None, f"Account locked after {MAX_FAILED_LOGINS} failed attempts. Ask admin to unlock."
-            remaining = max(1, MAX_FAILED_LOGINS - attempts)
-            return None, f"Invalid password ({remaining} attempt(s) left before lock)."
-
-        cur.execute("UPDATE users SET failed_attempts = 0 WHERE id = ?", (user["id"],))
-        now_iso = datetime.now(timezone.utc).isoformat()
-        cur.execute("DELETE FROM sessions WHERE expires_at < ?", (now_iso,))
-
-        token = secrets.token_urlsafe(32)
-        expires = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
-        cur.execute(
-            "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
-            (token, user["id"], expires),
-        )
-        conn.commit()
-        user_dict = {
-            "id": user["id"],
-            "username": user["username"],
-            "role": user["role"],
-            "is_locked": bool(user["is_locked"]),
-            "share_list": bool(user["share_list"]),
-        }
-        conn.close()
-
-        SESSION_CACHE[token] = {
-            "user": dict(user_dict),
-            "expires_at": expires,
-            "cached_at": time.time(),
-        }
-        log_security_event(user_dict["id"], user_dict["username"], "LOGIN_SUCCESS", ip_addr, "Session started & cached")
-        return {"token": token, "user": user_dict}, None
-
-
-def get_user_by_session(token):
-    if not token:
-        return None
-
-    now_ts = time.time()
-    with DB_LOCK:
-        cached = SESSION_CACHE.get(token)
-        if cached and (now_ts - cached.get("cached_at", 0)) < SESSION_CACHE_TTL:
-            return dict(cached["user"])
-
-        conn = get_db_connection()
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT u.id, u.username, u.role, u.is_locked, u.share_list, s.expires_at
-            FROM sessions s
-            JOIN users u ON u.id = s.user_id
-            WHERE s.token = ?
-        """, (token,))
-        row = cur.fetchone()
-        if not row:
-            conn.close()
-            SESSION_CACHE.pop(token, None)
-            return None
-        if row["is_locked"]:
-            cur.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
-            conn.commit()
-            conn.close()
-            invalidate_session_cache(user_id=row["id"])
-            return None
-        try:
-            if datetime.fromisoformat(row["expires_at"]) < datetime.now(timezone.utc):
-                cur.execute("DELETE FROM sessions WHERE token = ?", (token,))
-                conn.commit()
-                conn.close()
-                SESSION_CACHE.pop(token, None)
-                return None
-        except Exception:
-            pass
-        res = {
-            "id": row["id"],
-            "username": row["username"],
-            "role": row["role"],
-            "is_locked": bool(row["is_locked"]),
-            "share_list": bool(row["share_list"]),
-        }
-        conn.close()
-        SESSION_CACHE[token] = {
-            "user": dict(res),
-            "expires_at": row["expires_at"],
-            "cached_at": now_ts,
-        }
-        return res
-
-
-def revoke_session(token):
-    if not token:
-        return
-    with DB_LOCK:
-        SESSION_CACHE.pop(token, None)
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("DELETE FROM sessions WHERE token = ?", (token,))
-        conn.commit()
-        conn.close()
-
-
-def list_all_users_for_admin():
-    with DB_LOCK:
-        conn = get_db_connection()
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT u.id, u.username, u.role, u.is_locked, u.failed_attempts, u.share_list, u.created_at,
-                   COUNT(m.id) AS item_count,
-                   COALESCE(SUM(CASE WHEN m.is_shared = 1 AND m.is_trashed = 0 THEN 1 ELSE 0 END), 0) AS shared_item_count
-            FROM users u
-            LEFT JOIN media m ON m.user_id = u.id
-            GROUP BY u.id
-            ORDER BY u.created_at ASC
-        """)
-        rows = [dict(r) for r in cur.fetchall()]
-        conn.close()
-    return rows
-
-
-def list_shared_users(exclude_user_id):
-    with DB_LOCK:
-        conn = get_db_connection()
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT u.id, u.username,
-                   COALESCE(SUM(CASE WHEN m.is_shared = 1 AND m.is_trashed = 0 THEN 1 ELSE 0 END), 0) AS item_count
-            FROM users u
-            LEFT JOIN media m ON m.user_id = u.id
-            WHERE u.share_list = 1 AND u.is_locked = 0 AND u.id != ?
-            GROUP BY u.id
-            ORDER BY u.username ASC
-        """, (exclude_user_id,))
-        rows = [dict(r) for r in cur.fetchall()]
-        conn.close()
-    return rows
 
 
 # ==============================================================================
@@ -1031,29 +1357,45 @@ def _parse_json_dict(raw_val):
 
 
 def _default_progress_unit(mtype):
-    if mtype == "novel":
-        return "chapters"
-    if mtype == "manga":
+    if mtype in ("novel", "manga"):
         return "chapters"
     return "episodes"
 
 
+def _normalize_category_and_genres(mtype: str, genres_list: list):
+    """
+    Normalizes any legacy 'kdrama' category into 'tv' while adding 'K-Drama'
+    to its genres list so K-Dramas appear seamlessly inside TV Shows.
+    """
+    clean_type = str(mtype or "anime").lower().strip()
+    g_out = list(genres_list or [])
+    if clean_type == "kdrama":
+        clean_type = "tv"
+        if "K-Drama" not in g_out:
+            g_out.insert(0, "K-Drama")
+    if clean_type not in ("anime", "manga", "novel", "movie", "tv"):
+        clean_type = "anime"
+    return clean_type, g_out
+
+
 def get_all_items(user_id, shared_only=False, include_archived=True, include_trashed=True):
-    with DB_LOCK:
-        conn = get_db_connection()
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        if shared_only:
-            cur.execute("SELECT * FROM media WHERE user_id = ? AND is_shared = 1 AND is_trashed = 0", (user_id,))
-        else:
-            cur.execute("SELECT * FROM media WHERE user_id = ?", (user_id,))
-        rows = cur.fetchall()
-        conn.close()
+    conn = get_db_connection()
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    if shared_only:
+        cur.execute("SELECT * FROM media WHERE user_id = ? AND is_shared = 1 AND is_trashed = 0", (user_id,))
+    else:
+        cur.execute("SELECT * FROM media WHERE user_id = ?", (user_id,))
+    rows = cur.fetchall()
+    conn.close()
 
     items = []
     for r in rows:
         d = dict(r)
-        d["genres"] = _parse_json_list(d.get("genres"))
+        raw_genres = _parse_json_list(d.get("genres"))
+        norm_type, norm_genres = _normalize_category_and_genres(d.get("type"), raw_genres)
+        d["type"] = norm_type
+        d["genres"] = norm_genres
         d["custom_tags"] = _parse_json_list(d.get("custom_tags"))
         d["provenance"] = _parse_json_dict(d.get("provenance_json"))
         d["is_shared"] = bool(d.get("is_shared", 0))
@@ -1064,7 +1406,7 @@ def get_all_items(user_id, shared_only=False, include_archived=True, include_tra
         d["score"] = int(d.get("score") or 0)
         d["rewatch_count"] = int(d.get("rewatch_count") or 0)
         d["notes"] = d.get("notes") or ""
-        d["progress_unit"] = d.get("progress_unit") or _default_progress_unit(d.get("type"))
+        d["progress_unit"] = d.get("progress_unit") or _default_progress_unit(norm_type)
         d["release_season"] = (d.get("release_season") or "").upper()
         if not include_archived and d["is_archived"]:
             continue
@@ -1089,7 +1431,7 @@ def save_items_batch(user_id, items, source="api", snapshot_label="Pre-Sync Snap
         return None
     snap_id = create_undo_snapshot(user_id, label=snapshot_label)
     with DB_LOCK:
-        create_rolling_backup(label=source)
+        create_rolling_backup(label=source, encrypt=True)
         conn = get_db_connection()
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
@@ -1102,15 +1444,6 @@ def save_items_batch(user_id, items, source="api", snapshot_label="Pre-Sync Snap
 
 
 def _upsert_item_cursor(cur, user_id, item, source="manual"):
-    """
-    [DEV NOTE - Per-Title Sync Ownership & Field Provenance]:
-    1. Checks if the item already exists in SQLite.
-    2. If source == 'api' and existing row has sync_locked=1 or local_only=1,
-       user-owned fields (title, status, progress, score, notes, tags) are protected!
-    3. Automatically stamps started_at, completed_at, and last_consumed_at when
-       progress or status advances.
-    4. Tracks field provenance (manual vs api + date) in provenance_json.
-    """
     item_id = str(item.get("id") or f"item-{secrets.token_hex(4)}")
     cur.execute("SELECT * FROM media WHERE user_id = ? AND id = ?", (user_id, item_id))
     existing_row = cur.fetchone()
@@ -1125,21 +1458,22 @@ def _upsert_item_cursor(cur, user_id, item, source="manual"):
     local_only_val = 1 if (item.get("local_only") if source == "manual" else existing.get("local_only", 0)) else 0
     sync_locked_val = 1 if (item.get("sync_locked") if source == "manual" else existing.get("sync_locked", 0)) else 0
 
-    # Protect locked items during external API pulls
     if source == "api" and existing and is_locked:
         for protected_key in ["title", "type", "status", "progress", "score", "notes", "custom_tags", "progress_unit", "is_archived", "is_trashed"]:
             if existing.get(protected_key) not in (None, ""):
                 item[protected_key] = existing[protected_key]
 
-    mtype = item.get("type") or existing.get("type") or "anime"
+    raw_type = item.get("type") or existing.get("type") or "anime"
+    raw_genres = _parse_json_list(item.get("genres") if "genres" in item else existing.get("genres"))
+    mtype, norm_genres = _normalize_category_and_genres(raw_type, raw_genres)
+
     status = item.get("status") or existing.get("status") or ("Reading" if mtype in ("manga", "novel") else "Watching")
-    prog = int(item.get("progress") if item.get("progress") is not None else (existing.get("progress") or 0))
-    tot = int(item.get("total") if item.get("total") is not None else (existing.get("total") or 0))
-    score = int(item.get("score") if item.get("score") is not None else (existing.get("score") or 0))
-    rewatch_cnt = int(item.get("rewatch_count") if item.get("rewatch_count") is not None else (existing.get("rewatch_count") or 0))
+    prog = max(0, int(item.get("progress") if item.get("progress") is not None else (existing.get("progress") or 0)))
+    tot = max(0, int(item.get("total") if item.get("total") is not None else (existing.get("total") or 0)))
+    score = max(0, min(10, int(item.get("score") if item.get("score") is not None else (existing.get("score") or 0))))
+    rewatch_cnt = max(0, int(item.get("rewatch_count") if item.get("rewatch_count") is not None else (existing.get("rewatch_count") or 0)))
     prog_unit = item.get("progress_unit") or existing.get("progress_unit") or _default_progress_unit(mtype)
 
-    # Auto-stamp started_at, completed_at, and last_consumed_at
     started_at = item.get("started_at") if item.get("started_at") is not None else (existing.get("started_at") or "")
     completed_at = item.get("completed_at") if item.get("completed_at") is not None else (existing.get("completed_at") or "")
     last_consumed = item.get("last_consumed_at") if item.get("last_consumed_at") is not None else (existing.get("last_consumed_at") or "")
@@ -1156,7 +1490,6 @@ def _upsert_item_cursor(cur, user_id, item, source="manual"):
     elif not last_consumed and existing.get("updated_at"):
         last_consumed = str(existing["updated_at"])[:10]
 
-    # Provenance tracking
     prov = _parse_json_dict(existing.get("provenance_json"))
     for tracked_field in ["title", "status", "progress", "score", "notes", "thumbnail", "description"]:
         new_v = item.get(tracked_field)
@@ -1164,7 +1497,7 @@ def _upsert_item_cursor(cur, user_id, item, source="manual"):
         if new_v is not None and str(new_v) != str(old_v or ""):
             prov[tracked_field] = {"source": source, "at": today_ymd}
 
-    genres_json = json.dumps(_parse_json_list(item.get("genres") if "genres" in item else existing.get("genres")))
+    genres_json = json.dumps(norm_genres)
     tags_json = json.dumps(_parse_json_list(item.get("custom_tags") if "custom_tags" in item else existing.get("custom_tags")))
     is_shared_val = 1 if (item.get("is_shared") if "is_shared" in item else existing.get("is_shared", 0)) else 0
     is_archived_val = 1 if (item.get("is_archived") if "is_archived" in item else existing.get("is_archived", 0)) else 0
@@ -1208,19 +1541,19 @@ def _upsert_item_cursor(cur, user_id, item, source="manual"):
         int(item["traktId"]) if item.get("traktId") else (existing.get("traktId") if existing else None),
         int(item["tmdbId"]) if item.get("tmdbId") else (existing.get("tmdbId") if existing else None),
         str(item["imdbId"]).strip() if item.get("imdbId") else (existing.get("imdbId") if existing else None),
-        item.get("title") if item.get("title") is not None else existing.get("title", ""),
-        item.get("altTitles") if item.get("altTitles") is not None else existing.get("altTitles", ""),
-        item.get("thumbnail") if item.get("thumbnail") is not None else existing.get("thumbnail", ""),
+        str(item.get("title") if item.get("title") is not None else existing.get("title", ""))[:300],
+        str(item.get("altTitles") if item.get("altTitles") is not None else existing.get("altTitles", ""))[:500],
+        str(item.get("thumbnail") if item.get("thumbnail") is not None else existing.get("thumbnail", ""))[:600],
         status,
         prog,
         tot,
         prog_unit,
         score,
-        str(item.get("notes") if item.get("notes") is not None else existing.get("notes", "")),
+        str(item.get("notes") if item.get("notes") is not None else existing.get("notes", ""))[:2000],
         genres_json,
         tags_json,
-        item.get("links") if item.get("links") is not None else existing.get("links", ""),
-        item.get("description") if item.get("description") is not None else existing.get("description", ""),
+        str(item.get("links") if item.get("links") is not None else existing.get("links", ""))[:2000],
+        str(item.get("description") if item.get("description") is not None else existing.get("description", ""))[:5000],
         is_shared_val,
         item.get("release_status") or existing.get("release_status") or "",
         next_ep,
@@ -1246,11 +1579,6 @@ def _upsert_item_cursor(cur, user_id, item, source="manual"):
 
 
 def atomic_bulk_update(user_id, item_ids, updates_dict):
-    """
-    [DEV NOTE - Transactional Bulk Edit with Batch Undo]:
-    Takes an automatic undo snapshot of the selected items first, then applies
-    status, tag, archive, trash, or sync_locked changes inside a single transaction.
-    """
     if not user_id or not item_ids or not isinstance(updates_dict, dict):
         return 0, None
     snap_id = create_undo_snapshot(user_id, label=f"Bulk Edit ({len(item_ids)} items)", item_ids=item_ids)
@@ -1283,11 +1611,6 @@ def atomic_bulk_update(user_id, item_ids, updates_dict):
 
 
 def reset_field_to_catalog_default(user_id, item_id, field_name):
-    """
-    [DEV NOTE - Field Provenance Restoration]:
-    Restores an individual field (title, thumbnail, description, total, genres)
-    back to the cached API value stored in catalog_cache.
-    """
     allowed_fields = {"title", "thumbnail", "description", "total", "genres"}
     if field_name not in allowed_fields:
         return False, f"Field '{field_name}' cannot be restored."
@@ -1325,11 +1648,6 @@ def reset_field_to_catalog_default(user_id, item_id, field_name):
 
 
 def delete_item(user_id, item_id, permanent=False):
-    """
-    [DEV NOTE - Soft Delete Trash vs. Permanent Delete]:
-    By default, deleting an item moves it to Trash (is_trashed = 1) and creates
-    an undo snapshot. If it is already in Trash (or permanent=True), it deletes the row.
-    """
     snap_id = create_undo_snapshot(user_id, label="Delete Item", item_ids=[item_id])
     with DB_LOCK:
         conn = get_db_connection()
@@ -1344,8 +1662,10 @@ def delete_item(user_id, item_id, permanent=False):
             cur.execute("DELETE FROM media WHERE user_id = ? AND id = ?", (user_id, item_id))
             action_lbl = "PERMANENT_DELETE"
         else:
-            cur.execute("UPDATE media SET is_trashed = 1, updated_at = ? WHERE user_id = ? AND id = ?",
-                        (datetime.now(timezone.utc).isoformat(), user_id, item_id))
+            cur.execute(
+                "UPDATE media SET is_trashed = 1, updated_at = ? WHERE user_id = ? AND id = ?",
+                (datetime.now(timezone.utc).isoformat(), user_id, item_id),
+            )
             action_lbl = "MOVED_TO_TRASH"
         conn.commit()
         conn.close()
@@ -1357,14 +1677,6 @@ def delete_item(user_id, item_id, permanent=False):
 # IMPORT PREVIEW, CONFLICT RESOLUTION & LIBRARY CONSISTENCY CHECKER
 # ==============================================================================
 def preview_import_batch(user_id, incoming_items):
-    """
-    [DEV NOTE - Import Preview & Conflict Detection]:
-    Analyzes an uploaded JSON/Excel list before writing to SQLite. Categorizes rows into:
-      - added: brand new titles not in your vault
-      - updated: existing titles where progress/status changed (no personal note/score conflict)
-      - conflicts: existing titles where incoming data would overwrite your non-empty local notes or score
-      - unchanged: identical entries
-    """
     existing = get_all_items(user_id, include_archived=True, include_trashed=True)
     by_id = {str(i["id"]): i for i in existing}
     by_norm = {(i.get("type", "anime"), _normalize_title(i.get("title"))): i for i in existing if i.get("title")}
@@ -1373,7 +1685,7 @@ def preview_import_batch(user_id, incoming_items):
     for inc in incoming_items or []:
         if not isinstance(inc, dict) or not inc.get("title"):
             continue
-        inc_type = (inc.get("type") or "anime").lower()
+        inc_type, _ = _normalize_category_and_genres(inc.get("type"), inc.get("genres"))
         match = by_id.get(str(inc.get("id"))) or by_norm.get((inc_type, _normalize_title(inc.get("title"))))
         if not match:
             added.append({"title": inc.get("title"), "type": inc_type, "status": inc.get("status", "Plan to Watch")})
@@ -1405,13 +1717,6 @@ def preview_import_batch(user_id, incoming_items):
 
 
 def apply_import_batch(user_id, incoming_items, conflict_mode="preserve_local"):
-    """
-    Applies an imported batch with an automatic Undo Snapshot.
-    conflict_mode:
-      - 'preserve_local': never overwrites existing non-empty local notes or scores (Default)
-      - 'overwrite': incoming file values overwrite local values
-      - 'skip_existing': only imports brand-new titles
-    """
     existing = get_all_items(user_id, include_archived=True, include_trashed=True)
     by_id = {str(i["id"]): i for i in existing}
     by_norm = {(i.get("type", "anime"), _normalize_title(i.get("title"))): i for i in existing if i.get("title")}
@@ -1420,7 +1725,10 @@ def apply_import_batch(user_id, incoming_items, conflict_mode="preserve_local"):
     for inc in incoming_items or []:
         if not isinstance(inc, dict) or not inc.get("title"):
             continue
-        inc_type = (inc.get("type") or "anime").lower()
+        inc_type, norm_g = _normalize_category_and_genres(inc.get("type"), _parse_json_list(inc.get("genres")))
+        inc = dict(inc)
+        inc["type"] = inc_type
+        inc["genres"] = norm_g
         match = by_id.get(str(inc.get("id"))) or by_norm.get((inc_type, _normalize_title(inc.get("title"))))
         if not match:
             to_write.append(inc)
@@ -1447,15 +1755,6 @@ def deduplicate_user_vault(user_id):
 
 
 def run_library_consistency_check(user_id, auto_repair=True):
-    """
-    [DEV NOTE - Library Health & Consistency Checker]:
-    Scans the user's vault for:
-      1. Misclassified Anime sitting in TV Shows.
-      2. Progress exceeding Total (e.g., 15 / 12) or Completed items with 0 progress.
-      3. Duplicate entries across providers (AniList, MAL, Simkl, Trakt).
-      4. Missing covers or external IDs.
-    If auto_repair=True, takes an undo snapshot and fixes issues transactionally.
-    """
     items = get_all_items(user_id, include_archived=True, include_trashed=True)
     if not items:
         return {"total_repairs": 0, "merged_duplicates": 0, "repaired_types": 0, "fixed_progress": 0, "missing_covers": 0}
@@ -1588,39 +1887,6 @@ def update_items_sharing(user_id, mode, status_filter=None, item_id=None, is_sha
         conn.close()
 
 
-def get_user_settings(user_id):
-    with DB_LOCK:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT key, value FROM user_settings WHERE user_id = ?", (user_id,))
-        res = {k: v for k, v in cur.fetchall()}
-        conn.close()
-    return res
-
-
-def update_user_settings(user_id, data):
-    with DB_LOCK:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        for k, v in data.items():
-            if v is not None:
-                cur.execute(
-                    "INSERT OR REPLACE INTO user_settings (user_id, key, value) VALUES (?, ?, ?)",
-                    (user_id, str(k), str(v)),
-                )
-        conn.commit()
-        conn.close()
-
-
-def delete_user_setting(user_id, key):
-    with DB_LOCK:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("DELETE FROM user_settings WHERE user_id = ? AND key = ?", (user_id, key))
-        conn.commit()
-        conn.close()
-
-
 # ==============================================================================
 # CENTRALIZED LOCAL METADATA CATALOG CACHE (WITH SEASONAL METADATA)
 # ==============================================================================
@@ -1633,16 +1899,17 @@ def upsert_catalog_items(items_list):
         cur = conn.cursor()
         count = 0
         for it in items_list:
+            norm_type, norm_genres = _normalize_category_and_genres(it.get("type", "anime"), _parse_json_list(it.get("genres")))
             ckey = it.get("catalog_key")
             if not ckey:
                 if it.get("anilistId"):
-                    ckey = f"anilist-{it.get('type', 'anime')}-{it['anilistId']}"
+                    ckey = f"anilist-{norm_type}-{it['anilistId']}"
                 elif it.get("malId"):
-                    ckey = f"mal-{it.get('type', 'anime')}-{it['malId']}"
+                    ckey = f"mal-{norm_type}-{it['malId']}"
                 elif it.get("simklId"):
-                    ckey = f"simkl-{it.get('type', 'movie')}-{it['simklId']}"
+                    ckey = f"simkl-{norm_type}-{it['simklId']}"
                 else:
-                    ckey = f"cat-{it.get('type', 'anime')}-{_normalize_title(it.get('title'))[:40]}"
+                    ckey = f"cat-{norm_type}-{_normalize_title(it.get('title'))[:40]}"
             next_at = int(it.get("next_airing_at") or 0)
             airing_day = it.get("airing_day") or ""
             if next_at > 0 and not airing_day:
@@ -1660,7 +1927,7 @@ def upsert_catalog_items(items_list):
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 ckey,
-                it.get("type", "anime"),
+                norm_type,
                 int(it["anilistId"]) if it.get("anilistId") else None,
                 int(it["malId"]) if it.get("malId") else None,
                 int(it["simklId"]) if it.get("simklId") else None,
@@ -1671,7 +1938,7 @@ def upsert_catalog_items(items_list):
                 it.get("altTitles", ""),
                 it.get("thumbnail", ""),
                 int(it.get("total") or 0),
-                json.dumps(_parse_json_list(it.get("genres"))),
+                json.dumps(norm_genres),
                 it.get("description", ""),
                 it.get("release_status", ""),
                 int(it.get("next_airing_ep") or 0),
@@ -1703,24 +1970,24 @@ def search_local_catalog(query_str="", media_type=None, limit=24, exclude_user_i
             if ui.get("title"):
                 owned_titles.add(_normalize_title(ui["title"]))
 
-    with DB_LOCK:
-        conn = get_db_connection()
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        sql = "SELECT * FROM catalog_cache WHERE 1=1"
-        params = []
-        if media_type and media_type != "all":
-            sql += " AND type = ?"
-            params.append(media_type)
-        if query_str and query_str.strip():
-            q_like = f"%{query_str.strip().lower()}%"
-            sql += " AND (LOWER(title) LIKE ? OR LOWER(altTitles) LIKE ? OR LOWER(genres) LIKE ?)"
-            params.extend([q_like, q_like, q_like])
-        sql += " ORDER BY CASE WHEN next_airing_at > 0 THEN 0 ELSE 1 END, mean_score DESC, season_year DESC LIMIT ?"
-        params.append(int(limit) * 4 if exclude_user_id else int(limit))
-        cur.execute(sql, tuple(params))
-        rows = cur.fetchall()
-        conn.close()
+    conn = get_db_connection()
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    sql = "SELECT * FROM catalog_cache WHERE 1=1"
+    params = []
+    if media_type and media_type != "all":
+        norm_t = "tv" if media_type == "kdrama" else media_type
+        sql += " AND type = ?"
+        params.append(norm_t)
+    if query_str and query_str.strip():
+        q_like = f"%{query_str.strip().lower()}%"
+        sql += " AND (LOWER(title) LIKE ? OR LOWER(altTitles) LIKE ? OR LOWER(genres) LIKE ?)"
+        params.extend([q_like, q_like, q_like])
+    sql += " ORDER BY CASE WHEN next_airing_at > 0 THEN 0 ELSE 1 END, mean_score DESC, season_year DESC LIMIT ?"
+    params.append(int(limit) * 4 if exclude_user_id else int(limit))
+    cur.execute(sql, tuple(params))
+    rows = cur.fetchall()
+    conn.close()
 
     res = []
     for r in rows:
@@ -1743,14 +2010,13 @@ def search_local_catalog(query_str="", media_type=None, limit=24, exclude_user_i
 
 
 def get_catalog_stats():
-    with DB_LOCK:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT type, COUNT(*) FROM catalog_cache GROUP BY type")
-        by_type = {r[0]: r[1] for r in cur.fetchall()}
-        cur.execute("SELECT MAX(cached_at) FROM catalog_cache")
-        last_sync = cur.fetchone()[0]
-        conn.close()
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT type, COUNT(*) FROM catalog_cache GROUP BY type")
+    by_type = {r[0]: r[1] for r in cur.fetchall()}
+    cur.execute("SELECT MAX(cached_at) FROM catalog_cache")
+    last_sync = cur.fetchone()[0]
+    conn.close()
     return {
         "total": sum(by_type.values()),
         "by_type": by_type,

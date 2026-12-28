@@ -1,13 +1,14 @@
 # ==============================================================================
-# MediaVault Pro v5.3 — OAuth 2.0 PKCE, Dry-Run Sync, Seasons & Stalled Nudges
+# MediaVault Pro v6.0 — Persistent OAuth 2.0 PKCE, Dry-Run Sync & Reminder Engine
 # ==============================================================================
-# [DEV NOTE - Architecture]:
-# This module handles all external API communication (AniList, MAL, Simkl, Trakt,
-# iTunes, TVMaze). In v5.3, every Pull and Push supports:
-#   - Per-Title Sync Ownership (skips local_only on push; protects sync_locked on pull)
-#   - Sync Dry-Run Preview (dry_run=True calculates diffs without touching SQLite)
-#   - Pre-Sync Rollback Snapshots (returns snapshot_id for 1-click undo)
-#   - Seasonal Metadata (WINTER, SPRING, SUMMER, FALL) + Stalled Item Nudges
+# [DEV NOTE - Security & Concurrency Upgrades in v6.0]:
+# 1. Persistent Single-Use OAuth State: Replaces in-memory dictionaries and
+#    global user fallbacks with SQLite-backed create_oauth_state() and
+#    consume_oauth_state(), preventing OAuth CSRF and cross-user account binding.
+# 2. Short Database Transactions: All external HTTP/GraphQL calls happen outside
+#    SQLite transactions; database locks are held only during fast local writes.
+# 3. 5-Category Normalization: Korean dramas from Simkl, Trakt, and TVMaze are
+#    classified under 'tv' with 'K-Drama' added to their genres list.
 # ==============================================================================
 
 import time
@@ -15,7 +16,6 @@ import json
 import socket
 import base64
 import hashlib
-import secrets
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -35,15 +35,11 @@ from db import (
     log_error,
     add_user_notification,
     get_user_reminder_states,
+    create_oauth_state,
+    consume_oauth_state,
     _normalize_title,
     DEFAULT_MAL_CLIENT_ID,
 )
-
-PENDING_OAUTH_STATES = {}
-COMPLETED_OAUTH_CODES = {}
-FALLBACK_PKCE_VERIFIER = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("utf-8")
-LAST_OAUTH_USER_ID = "user-admin"
-LAST_OAUTH_PROVIDER = "mal"
 
 
 def http_json_request(
@@ -57,13 +53,12 @@ def http_json_request(
     max_retries=2,
 ):
     """
-    [DEV NOTE - Resilient HTTP Client with HTTP 429 & Timeout Backoff]:
-    Automatically catches HTTP 429 (Too Many Requests) and socket timeouts,
-    waits using Retry-After or exponential backoff, and retries cleanly.
+    Resilient HTTP client with automatic HTTP 429 & socket timeout backoff.
+    Executes outside database transactions so network latency never blocks SQLite.
     """
     req_headers = {
         "Accept": "application/json",
-        "User-Agent": "MediaVaultPro/5.3 (Self-Hosted Local Tracker)",
+        "User-Agent": "MediaVaultPro/6.0 (Self-Hosted Local Tracker)",
         **(headers or {}),
     }
     data = None
@@ -120,6 +115,9 @@ def http_json_request(
 
 
 def get_effective_oauth_creds(user_id, provider):
+    """
+    Retrieves decrypted OAuth Client ID and Client Secret for the provider.
+    """
     srv = get_server_oauth_config()
     usr = get_user_settings(user_id)
     cid_key = f"{provider}_client_id"
@@ -142,12 +140,6 @@ def _resolve_active_token(user_id, provider, override_token=None):
 # SYNC DRY-RUN DIFF CALCULATOR (PREVIEW BEFORE COMMITTING)
 # ==============================================================================
 def _compute_pull_dry_run(existing_items, incoming_batch, provider_label):
-    """
-    [DEV NOTE - Sync Dry-Run Preview]:
-    Compares incoming items fetched from an external provider against your local
-    SQLite vault without writing to disk. Reports how many items would be added,
-    updated, skipped due to sync_locked/local_only, or left unchanged.
-    """
     by_id = {str(i["id"]): i for i in existing_items}
     to_add, to_update, locked_skipped, unchanged = [], [], [], []
 
@@ -195,10 +187,6 @@ def _compute_pull_dry_run(existing_items, incoming_batch, provider_label):
 
 
 def _preserve_caught_up_status(match, mapped_st, remote_prog):
-    """
-    If a user marked an ongoing series as 'Caught Up' locally, keep it as 'Caught Up'
-    during API pulls unless it finished completely on the remote tracker.
-    """
     if not match:
         return mapped_st
     if match.get("status") == "Caught Up" and mapped_st in ("Watching", "Reading"):
@@ -207,34 +195,30 @@ def _preserve_caught_up_status(match, mapped_st, remote_prog):
 
 
 # ==============================================================================
-# OAUTH 2.0 START & CALLBACK (WITH PKCE)
+# OAUTH 2.0 START & CALLBACK (PERSISTENT SINGLE-USE STATE + VERIFIED PKCE)
 # ==============================================================================
 def build_oauth_authorize_url(user_id, provider, base_url):
-    global LAST_OAUTH_USER_ID, LAST_OAUTH_PROVIDER
-    LAST_OAUTH_USER_ID = user_id
-    LAST_OAUTH_PROVIDER = provider
+    """
+    Builds the provider OAuth 2.0 authorization URL and persists a single-use
+    state token + PKCE code_verifier in SQLite bound to user_id and provider.
+    """
+    provider = str(provider or "").lower().strip()
+    if provider not in ("mal", "anilist", "simkl", "trakt"):
+        return None, f"Unsupported OAuth provider: {provider}"
 
     client_id, _ = get_effective_oauth_creds(user_id, provider)
     if not client_id:
         return None, f"Missing {provider.upper()} Client ID. Ask Admin to set it once in OAuth App Setup."
-
-    state = f"{provider}_{secrets.token_urlsafe(16)}"
-    verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("utf-8")
 
     if provider == "mal":
         redirect_uri = f"{base_url}/index.html"
     else:
         redirect_uri = f"{base_url}/api/oauth/callback/{provider}"
 
-    PENDING_OAUTH_STATES[state] = {
-        "user_id": user_id,
-        "provider": provider,
-        "verifier": verifier,
-        "redirect_uri": redirect_uri,
-        "created_at": time.time(),
-    }
+    state, verifier = create_oauth_state(user_id, provider, redirect_uri, ttl_seconds=900)
 
     if provider == "mal":
+        # MyAnimeList's v1 OAuth2 server only supports PKCE 'plain' challenge method
         params = {
             "response_type": "code",
             "client_id": client_id,
@@ -246,6 +230,7 @@ def build_oauth_authorize_url(user_id, provider, base_url):
         return f"https://myanimelist.net/v1/oauth2/authorize?{urllib.parse.urlencode(params)}", None
 
     if provider == "anilist":
+        # AniList v2 OAuth supports standard Authorization Code + state (no PKCE extension)
         params = {
             "client_id": client_id,
             "redirect_uri": redirect_uri,
@@ -288,23 +273,29 @@ def build_oauth_authorize_url(user_id, provider, base_url):
     return None, f"Unsupported OAuth provider: {provider}"
 
 
-def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://localhost:8080"):
-    if code in COMPLETED_OAUTH_CODES:
-        cached = COMPLETED_OAUTH_CODES[code]
-        if time.time() - cached["ts"] < 60:
-            return True, cached["provider"], None
+def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://localhost:8080", current_user_id=None):
+    """
+    Validates and consumes the single-use OAuth state token from SQLite,
+    verifies that the initiating user matches the active session (if present),
+    and exchanges the authorization code for encrypted OAuth tokens.
+    """
+    if not code or not str(code).strip():
+        return False, (provider_hint or "oauth"), "Missing authorization code."
 
-    state_info = PENDING_OAUTH_STATES.get(state)
-    if state_info:
-        user_id = state_info["user_id"]
-        provider = state_info["provider"]
-        verifier = state_info["verifier"]
-        redirect_uri = state_info["redirect_uri"]
-    else:
-        user_id = LAST_OAUTH_USER_ID or "user-admin"
-        provider = provider_hint or LAST_OAUTH_PROVIDER or "mal"
-        verifier = FALLBACK_PKCE_VERIFIER
-        redirect_uri = f"{base_url}/index.html" if provider == "mal" else f"{base_url}/api/oauth/callback/{provider}"
+    state_info, state_err = consume_oauth_state(state, expected_provider=provider_hint)
+    if state_err or not state_info:
+        log_error("OAUTH_STATE_REJECTED", state_err or "Invalid state", f"provider_hint={provider_hint}", user_id=current_user_id or "")
+        return False, (provider_hint or "oauth"), (state_err or "Invalid or expired OAuth state.")
+
+    user_id = state_info["user_id"]
+    provider = state_info["provider"]
+    verifier = state_info["verifier"]
+    redirect_uri = state_info["redirect_uri"]
+
+    # Ensure an authenticated browser session cannot complete an OAuth flow started by a different user
+    if current_user_id and current_user_id != user_id:
+        log_security_event(current_user_id, "", "OAUTH_USER_MISMATCH_BLOCKED", "127.0.0.1", f"Expected {user_id} for {provider}")
+        return False, provider, "OAuth session mismatch: callback does not belong to the active user."
 
     client_id, client_secret = get_effective_oauth_creds(user_id, provider)
 
@@ -372,15 +363,13 @@ def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://l
             to_save[f"{provider}_refresh_token"] = token_data["refresh_token"].strip()
         update_user_settings(user_id, to_save)
 
-        COMPLETED_OAUTH_CODES[code] = {"provider": provider, "user_id": user_id, "ts": time.time()}
-        PENDING_OAUTH_STATES.pop(state, None)
-        log_security_event(user_id, "", f"OAUTH_CONNECTED_{provider.upper()}", "127.0.0.1", "Token saved")
+        log_security_event(user_id, "", f"OAUTH_CONNECTED_{provider.upper()}", "127.0.0.1", "Encrypted token saved")
         add_user_notification(user_id, f"{provider.upper()} Connected", f"Successfully linked your {provider.upper()} account via OAuth.", badge="OAUTH")
         return True, provider, None
 
     except Exception as e:
         log_error(f"OAUTH_{provider.upper()}", "OAuth callback token exchange failed", str(e), user_id=user_id)
-        return False, provider, str(e)
+        return False, provider, "Failed to exchange OAuth authorization code with provider."
 
 
 # ==============================================================================
@@ -738,7 +727,7 @@ def push_to_anilist(user_id, items, override_token=None, dry_run=False):
             continue
 
         st = item.get("status", "")
-        status_enum = "CURRENT"  # Maps Watching, Reading, and Caught Up to CURRENT
+        status_enum = "CURRENT"
         if st == "Completed":
             status_enum = "COMPLETED"
         elif st == "On Hold":
@@ -898,7 +887,7 @@ def pull_from_mal(user_id, override_token=None, dry_run=False):
     if not token:
         raise ValueError("Missing MAL Access Token. Click '1-Click Connect MAL' first.")
 
-    headers = {"Authorization": f"Bearer {token}", "User-Agent": "MediaVaultPro/5.3"}
+    headers = {"Authorization": f"Bearer {token}", "User-Agent": "MediaVaultPro/6.0"}
     existing_items = get_all_items(user_id, include_archived=True, include_trashed=True)
     user_anilist_ids = {i.get("anilistId") for i in existing_items if i.get("anilistId")}
     user_mal_ids = {i.get("malId") for i in existing_items if i.get("malId")}
@@ -1044,7 +1033,7 @@ def push_to_mal(user_id, items, override_token=None, dry_run=False):
 
     auth_headers = {
         "Authorization": f"Bearer {token}",
-        "User-Agent": "MediaVaultPro/5.3",
+        "User-Agent": "MediaVaultPro/6.0",
     }
     form_headers = {
         **auth_headers,
@@ -1204,7 +1193,7 @@ def push_to_mal(user_id, items, override_token=None, dry_run=False):
 
 
 # ==============================================================================
-# SIMKL PULL & PUSH (WITH DRY-RUN, LOCAL-ONLY & ANIME TYPE PROTECTION)
+# SIMKL PULL & PUSH (5-CATEGORY NORMALIZED: K-DRAMAS ROUTED TO 'tv' + GENRE)
 # ==============================================================================
 def pull_from_simkl(user_id, override_token=None, dry_run=False):
     token = _resolve_active_token(user_id, "simkl", override_token)
@@ -1242,7 +1231,7 @@ def pull_from_simkl(user_id, override_token=None, dry_run=False):
 
             title = media_obj.get("title", "Untitled")
             country = (media_obj.get("country") or "").upper()
-            genres = media_obj.get("genres") or []
+            genres = list(media_obj.get("genres") or [])
             genres_lower = [str(g).lower() for g in genres]
 
             if endpoint_type == "movies":
@@ -1250,7 +1239,9 @@ def pull_from_simkl(user_id, override_token=None, dry_run=False):
             elif endpoint_type == "anime" or ids.get("mal") or ids.get("anilist") or "anime" in genres_lower or (country in ("JP", "CN") and "animation" in genres_lower):
                 v_type = "anime"
             else:
-                v_type = "kdrama" if country == "KR" else "tv"
+                v_type = "tv"
+                if country == "KR" and "K-Drama" not in genres:
+                    genres.insert(0, "K-Drama")
 
             match = next(
                 (
@@ -1419,7 +1410,7 @@ def push_to_simkl(user_id, items, override_token=None, dry_run=False):
 
 
 # ==============================================================================
-# TRAKT.TV PULL & PUSH (WITH DRY-RUN, LOCAL-ONLY & ANIME TYPE PROTECTION)
+# TRAKT.TV PULL & PUSH (5-CATEGORY NORMALIZED)
 # ==============================================================================
 def _trakt_request_with_refresh(user_id, url, method="GET", token=None, client_id=None, json_body=None):
     headers = {
@@ -1476,8 +1467,6 @@ def _classify_trakt_show_type(media_obj, match=None):
     genres_lower = [str(g).lower() for g in (media_obj.get("genres") or [])]
     if "anime" in genres_lower or "donghua" in genres_lower or (country in ("jp", "cn") and "animation" in genres_lower):
         return "anime"
-    if country == "kr":
-        return "kdrama"
     return "tv"
 
 
@@ -1500,6 +1489,8 @@ def pull_from_trakt(user_id, override_token=None, dry_run=False):
                 continue
             title = show.get("title", "Untitled")
             genres = [g.title() for g in (show.get("genres") or [])]
+            if (show.get("country") or "").lower() == "kr" and "K-Drama" not in genres:
+                genres.insert(0, "K-Drama")
             match = next((i for i in existing_items if i.get("traktId") == trakt_id or i.get("title", "").lower() == title.lower()), None)
             v_type = _classify_trakt_show_type(show, match=match)
 
@@ -1541,6 +1532,9 @@ def pull_from_trakt(user_id, override_token=None, dry_run=False):
             title = media_obj.get("title", "Untitled")
             match = next((i for i in existing_items if i.get("traktId") == trakt_id or i.get("title", "").lower() == title.lower()), None)
             v_type = "movie" if mtype == "movie" else _classify_trakt_show_type(media_obj, match=match)
+            genres = [g.title() for g in (media_obj.get("genres") or [])]
+            if (media_obj.get("country") or "").lower() == "kr" and "K-Drama" not in genres:
+                genres.insert(0, "K-Drama")
 
             if not any(b.get("traktId") == trakt_id for b in batch):
                 batch.append({
@@ -1556,7 +1550,7 @@ def pull_from_trakt(user_id, override_token=None, dry_run=False):
                     "status": match.get("status") if match else "Plan to Watch",
                     "progress": int(match.get("progress") or 0) if match else 0,
                     "total": int(media_obj.get("aired_episodes") or (match.get("total") if match else 0) or 0),
-                    "genres": [g.title() for g in (media_obj.get("genres") or [])] or (match.get("genres", []) if match else []),
+                    "genres": genres or (match.get("genres", []) if match else []),
                     "description": media_obj.get("overview") or (match.get("description", "") if match else ""),
                     "is_shared": bool(match.get("is_shared", False)) if match else False,
                     "season_year": int(media_obj.get("year") or (match.get("season_year") if match else 0) or 0),
@@ -1839,6 +1833,7 @@ def prefetch_central_catalog(pages=2):
 
 
 def search_metadata(user_id, query_str, media_type):
+    media_type = "tv" if str(media_type or "").lower() == "kdrama" else str(media_type or "anime").lower()
     local_hits = search_local_catalog(query_str, media_type, limit=8, exclude_user_id=user_id)
     q_enc = urllib.parse.quote(query_str)
     results = list(local_hits)
@@ -1899,7 +1894,7 @@ def search_metadata(user_id, query_str, media_type):
             pass
 
     simkl_cid, _ = get_effective_oauth_creds(user_id, "simkl")
-    if simkl_cid and media_type in ("movie", "tv", "kdrama", "anime"):
+    if simkl_cid and media_type in ("movie", "tv", "anime"):
         simkl_type = "movies" if media_type == "movie" else ("anime" if media_type == "anime" else "tv")
         try:
             url = f"https://api.simkl.com/search/{simkl_type}?q={q_enc}&extended=full&client_id={simkl_cid}"
@@ -1967,11 +1962,11 @@ def search_metadata(user_id, query_str, media_type):
                 if country == "KR" and "K-Drama" not in genres:
                     genres.insert(0, "K-Drama")
                 fresh.append({
-                    "type": media_type,
+                    "type": "tv",
                     "title": show.get("name") or "Untitled",
                     "altTitles": f"{show.get('premiered', '')[:4]} • {country}".strip(" •"),
                     "thumbnail": img,
-                    "total": 16 if media_type == "kdrama" else 0,
+                    "total": 16 if country == "KR" else 0,
                     "genres": genres,
                     "description": summary,
                     "imdbId": (show.get("externals") or {}).get("imdb"),
