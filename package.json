@@ -1,8 +1,8 @@
 {
   "name": "mediavault-pro-fastapi",
-  "version": "6.2.0",
+  "version": "6.3.0",
   "private": true,
-  "description": "Local-First FastAPI Media Tracker (Tailwind CSS build config)",
+  "description": "Local-First FastAPI Media Tracker v6.3 (Tailwind CSS build config)",
   "scripts": {
     "build:css": "tailwindcss -i ./static/tailwind-input.css -o ./static/tailwind-built.css --minify",
     "watch:css": "tailwindcss -i ./static/tailwind-input.css -o ./static/tailwind-built.css --watch"

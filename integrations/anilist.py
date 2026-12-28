@@ -1,9 +1,11 @@
 # ==============================================================================
-# MediaVault Pro v6.2 — AniList GraphQL Pull, Smart Delta Push & Sequel Extractor
+# MediaVault Pro v6.3 — AniList GraphQL Pull, Smart Delta Push & Sequel Extractor
 # ==============================================================================
 # [STUDY NOTE]:
 # - Demonstrates GraphQL queries (`MediaListCollection`, `Viewer`) and mutations
 #   (`SaveMediaListEntry`) against `https://graphql.anilist.co`.
+# - Cross-matches local Main + Alternate titles against AniList English, Romaji,
+#   Native, and Synonym titles so scanlation-named manhwa sync reliably.
 # - Extracts `SEQUEL` edges to power automatic New Season & Airing alerts.
 # ==============================================================================
 
@@ -24,6 +26,68 @@ from database import (
 )
 from integrations.http_client import http_json_request, _resolve_active_token
 from services.sync_service import compute_pull_dry_run, preserve_caught_up_status
+
+
+def _split_alt_titles(alt_str) -> list:
+    if not alt_str:
+        return []
+    return [part.strip() for part in str(alt_str).split("|") if part and part.strip()]
+
+
+def _title_match_keys(titles) -> set:
+    """Builds normalized + raw lowercase match keys (guards against empty strings)."""
+    keys = set()
+    for t in titles or []:
+        raw = str(t or "").strip()
+        if not raw:
+            continue
+        norm = _normalize_title(raw)
+        if norm and len(norm) >= 2:
+            keys.add(norm)
+        low = raw.lower()
+        if len(low) >= 2:
+            keys.add(low)
+    return keys
+
+
+def _item_all_titles(item: dict) -> list:
+    out = []
+    seen = set()
+    for cand in [item.get("title"), *_split_alt_titles(item.get("altTitles"))]:
+        s = str(cand or "").strip()
+        if s and s.lower() not in seen:
+            seen.add(s.lower())
+            out.append(s)
+    return out
+
+
+def _anilist_media_titles(media_obj: dict) -> list:
+    t_obj = (media_obj or {}).get("title") or {}
+    syns = (media_obj or {}).get("synonyms") or []
+    raw_list = [
+        t_obj.get("english"),
+        t_obj.get("romaji"),
+        t_obj.get("native"),
+        *(syns if isinstance(syns, list) else []),
+    ]
+    out = []
+    seen = set()
+    for cand in raw_list:
+        s = str(cand or "").strip()
+        if s and s.lower() not in seen:
+            seen.add(s.lower())
+            out.append(s)
+    return out
+
+
+def _is_compatible_type(existing_type: str, incoming_type: str) -> bool:
+    ex = str(existing_type or "").lower()
+    inc = str(incoming_type or "").lower()
+    if inc == "anime":
+        return ex == "anime"
+    if inc in ("manga", "novel"):
+        return ex in ("manga", "novel")
+    return ex == inc
 
 
 def _extract_sequel_alert(rel_edges, user_anilist_ids, user_mal_ids, user_norm_titles):
@@ -102,6 +166,7 @@ def pull_from_anilist(user_id: str, override_token: str = None, dry_run: bool = 
                     media {
                         id idMal format
                         title { english romaji native }
+                        synonyms
                         coverImage { large }
                         episodes chapters volumes status season seasonYear meanScore genres description
                         nextAiringEpisode { episode airingAt }
@@ -124,7 +189,15 @@ def pull_from_anilist(user_id: str, override_token: str = None, dry_run: bool = 
     existing_items = get_all_items(user_id, include_archived=True, include_trashed=True)
     user_anilist_ids = {i.get("anilistId") for i in existing_items if i.get("anilistId")}
     user_mal_ids = {i.get("malId") for i in existing_items if i.get("malId")}
-    user_norm_titles = {_normalize_title(i.get("title")) for i in existing_items if i.get("title")}
+    user_norm_titles = set()
+    existing_item_keys = {}
+    for item in existing_items:
+        item_titles = _item_all_titles(item)
+        existing_item_keys[str(item.get("id"))] = _title_match_keys(item_titles)
+        for t in item_titles:
+            nt = _normalize_title(t)
+            if nt:
+                user_norm_titles.add(nt)
 
     raw_collections = {}
     for mtype in ["ANIME", "MANGA"]:
@@ -144,10 +217,10 @@ def pull_from_anilist(user_id: str, override_token: str = None, dry_run: bool = 
                     user_anilist_ids.add(m["id"])
                 if m.get("idMal"):
                     user_mal_ids.add(m["idMal"])
-                t_obj = m.get("title") or {}
-                for cand_t in [t_obj.get("english"), t_obj.get("romaji")]:
-                    if cand_t:
-                        user_norm_titles.add(_normalize_title(cand_t))
+                for cand_t in _anilist_media_titles(m):
+                    nt = _normalize_title(cand_t)
+                    if nt:
+                        user_norm_titles.add(nt)
 
     synced_batch = []
     catalog_batch = []
@@ -168,15 +241,29 @@ def pull_from_anilist(user_id: str, override_token: str = None, dry_run: bool = 
 
                 t_obj = m.get("title") or {}
                 primary = t_obj.get("english") or t_obj.get("romaji") or t_obj.get("native") or "Untitled"
+                remote_titles = _anilist_media_titles(m)
+                remote_keys = _title_match_keys(remote_titles)
+
+                # Priority 1: Exact external ID match (anilistId or malId)
                 match = next(
                     (
                         i for i in existing_items
                         if i.get("anilistId") == m.get("id")
                         or (m.get("idMal") and i.get("malId") == m.get("idMal"))
-                        or (i.get("type") in (item_type, "manga", "novel") and i.get("title", "").lower() == primary.lower())
                     ),
                     None,
                 )
+                # Priority 2: Cross-match local (Main + Alt Titles) <-> AniList (English + Romaji + Native + Synonyms)
+                if not match and remote_keys:
+                    match = next(
+                        (
+                            i for i in existing_items
+                            if _is_compatible_type(i.get("type"), item_type)
+                            and bool(existing_item_keys.get(str(i.get("id")), set()) & remote_keys)
+                        ),
+                        None,
+                    )
+
                 if match and match.get("type") == "novel" and mtype == "MANGA":
                     item_type = "novel"
 
@@ -184,12 +271,11 @@ def pull_from_anilist(user_id: str, override_token: str = None, dry_run: bool = 
 
                 alt_set = set()
                 if match and match.get("altTitles"):
-                    for part in match["altTitles"].split("|"):
-                        if part.strip():
-                            alt_set.add(part.strip())
-                for cand in [t_obj.get("romaji"), t_obj.get("native"), t_obj.get("english")]:
-                    if cand and cand.strip() and cand.strip().lower() != final_title.lower():
-                        alt_set.add(cand.strip())
+                    for part in _split_alt_titles(match["altTitles"]):
+                        alt_set.add(part)
+                for cand in remote_titles:
+                    if cand.lower() != final_title.lower():
+                        alt_set.add(cand)
 
                 is_reading_type = item_type in ("manga", "novel")
                 raw_st = e.get("status", "")
@@ -279,6 +365,70 @@ def pull_from_anilist(user_id: str, override_token: str = None, dry_run: bool = 
     return {"count": len(synced_batch), "snapshot_id": snap_id}
 
 
+def _resolve_anilist_id_for_item(user_id: str, item: dict, mtype: str):
+    """
+    Resolves a missing anilistId by trying Main Title + Alternate Titles
+    against local catalog_cache first, then AniList GraphQL (verifying title
+    overlap when full media titles are returned).
+    """
+    candidate_titles = _item_all_titles(item)
+    if not candidate_titles:
+        return None
+    item_keys = _title_match_keys(candidate_titles)
+
+    # 1. Local catalog_cache lookup across Main + Alt titles
+    for cand in candidate_titles:
+        cat_hits = search_local_catalog(cand, mtype, limit=5) or []
+        for hit in cat_hits:
+            if not hit.get("anilistId"):
+                continue
+            hit_titles = _item_all_titles(hit)
+            if not hit_titles or (_title_match_keys(hit_titles) & item_keys):
+                return int(hit["anilistId"])
+
+    # 2. Live AniList GraphQL lookup across Main + up to 4 Alt titles
+    search_query = """
+    query ($s: String, $t: MediaType) {
+        Media(search: $s, type: $t) {
+            id
+            title { english romaji native }
+            synonyms
+        }
+    }
+    """
+    ani_type = "ANIME" if mtype == "anime" else "MANGA"
+    fallback_first_id = None
+
+    for idx, cand in enumerate(candidate_titles[:5]):
+        try:
+            s_res = http_json_request(
+                "https://graphql.anilist.co",
+                "POST",
+                json_body={
+                    "query": search_query,
+                    "variables": {"s": cand[:60], "t": ani_type},
+                },
+                user_id=user_id,
+                timeout=10,
+            )
+            media = (s_res.get("data") or {}).get("Media") or {}
+            found_id = media.get("id")
+            if found_id:
+                remote_titles = _anilist_media_titles(media)
+                if not remote_titles:
+                    # Minimal mock/response without title metadata
+                    return int(found_id)
+                if _title_match_keys(remote_titles) & item_keys:
+                    return int(found_id)
+                if idx == 0 and fallback_first_id is None:
+                    fallback_first_id = int(found_id)
+            time.sleep(0.5)
+        except Exception:
+            pass
+
+    return fallback_first_id
+
+
 def push_to_anilist(user_id: str, items: list, override_token: str = None, dry_run: bool = False):
     token = _resolve_active_token(user_id, "anilist", override_token)
     if not token:
@@ -344,32 +494,12 @@ def push_to_anilist(user_id: str, items: list, override_token: str = None, dry_r
             continue
 
         target_id = item.get("anilistId")
-        if not target_id and item.get("title") and not dry_run:
-            cat_hits = search_local_catalog(item["title"], mtype, limit=1)
-            if cat_hits and cat_hits[0].get("anilistId"):
-                target_id = cat_hits[0]["anilistId"]
+        if not target_id and (item.get("title") or item.get("altTitles")) and not dry_run:
+            resolved_id = _resolve_anilist_id_for_item(user_id, item, mtype)
+            if resolved_id:
+                target_id = resolved_id
                 item["anilistId"] = target_id
                 save_item(user_id, item, source="api")
-            else:
-                try:
-                    s_res = http_json_request(
-                        "https://graphql.anilist.co",
-                        "POST",
-                        json_body={
-                            "query": "query ($s: String, $t: MediaType) { Media (search: $s, type: $t) { id } }",
-                            "variables": {"s": item["title"][:60], "t": "ANIME" if mtype == "anime" else "MANGA"},
-                        },
-                        user_id=user_id,
-                        timeout=10,
-                    )
-                    found_id = (s_res.get("data") or {}).get("Media", {}).get("id")
-                    if found_id:
-                        target_id = found_id
-                        item["anilistId"] = target_id
-                        save_item(user_id, item, source="api")
-                    time.sleep(0.5)
-                except Exception:
-                    pass
 
         if not target_id:
             skipped += 1

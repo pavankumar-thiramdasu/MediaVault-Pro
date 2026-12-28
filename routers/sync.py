@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.2 (FastAPI) — OAuth 2.0 Handshakes & Provider Sync Router
+# MediaVault Pro v6.3 (FastAPI) — OAuth 2.0 Handshakes & Provider Sync Router
 # ==============================================================================
 
 import urllib.parse
@@ -14,7 +14,11 @@ from dependencies import (
     render_oauth_popup_result_html,
 )
 from database import delete_user_setting, get_user_settings_public
-from integrations.oauth import build_oauth_authorize_url, handle_oauth_callback
+from integrations.oauth import (
+    build_oauth_authorize_url,
+    handle_oauth_callback,
+    revoke_oauth_provider_tokens,
+)
 from security.csrf import get_request_base_url
 from services.sync_service import execute_provider_sync
 
@@ -84,24 +88,39 @@ def api_oauth_disconnect(
     user: dict = Depends(get_current_user),
 ):
     provider = str(payload.provider or "").lower().strip()
-    if provider in ("mal", "anilist", "simkl", "trakt"):
+    if provider in ("mal", "anilist", "simkl", "trakt", "comick"):
+        revoke_oauth_provider_tokens(user["id"], provider)
         delete_user_setting(user["id"], f"{provider}_access_token")
         delete_user_setting(user["id"], f"{provider}_refresh_token")
+        if provider == "comick":
+            delete_user_setting(user["id"], "comick_scope")
+            delete_user_setting(user["id"], "comick_username")
     return {"success": True, "settings": get_user_settings_public(user["id"])}
 
 
-@router.post("/api/{provider}/{direction}")
-def api_provider_sync(
-    provider: str,
-    direction: str,
-    payload: ProviderSyncRequest = Body(default=ProviderSyncRequest()),
-    user: dict = Depends(get_current_user),
-):
-    ok, res, status_code = execute_provider_sync(
-        user_id=user["id"],
-        provider=provider,
-        direction=direction,
-        items=payload.items,
-        dry_run=bool(payload.dry_run),
+def _register_provider_sync_route(provider_name: str, direction_name: str):
+    def _endpoint(
+        payload: ProviderSyncRequest = Body(default=ProviderSyncRequest()),
+        user: dict = Depends(get_current_user),
+    ):
+        ok, res, status_code = execute_provider_sync(
+            user_id=user["id"],
+            provider=provider_name,
+            direction=direction_name,
+            items=payload.items,
+            dry_run=bool(payload.dry_run),
+        )
+        return JSONResponse(res, status_code=status_code)
+
+    _endpoint.__name__ = f"api_sync_{provider_name}_{direction_name}"
+    router.add_api_route(
+        f"/api/{provider_name}/{direction_name}",
+        _endpoint,
+        methods=["POST"],
+        name=f"api_sync_{provider_name}_{direction_name}",
     )
-    return JSONResponse(res, status_code=status_code)
+
+
+for _prov in ("anilist", "mal", "simkl", "trakt", "comick"):
+    for _dir in ("pull", "push"):
+        _register_provider_sync_route(_prov, _dir)

@@ -1,5 +1,5 @@
 <!-- ==========================================================================
-     MediaVault Pro v6.0 — HTML Partial 1: Notifications, Account, OAuth & Network
+     MediaVault Pro v6.3 — HTML Partial 1: Notifications, Account, OAuth & Network
      ========================================================================== -->
 
 <!-- 1. Dual Separated Notifications, Sequels & Stalled Nudges Modal -->
@@ -196,7 +196,7 @@
                 </label>
             </div>
 
-            <!-- 4-Provider OAuth Grid -->
+            <!-- 5-Provider OAuth Grid -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <!-- 1. ANILIST -->
                 <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
@@ -254,7 +254,38 @@
                     </div>
                 </div>
 
-                <!-- 3. SIMKL -->
+                <!-- 3. COMICK.DEV -->
+                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between md:col-span-2">
+                    <div class="space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <h4 class="text-xs font-bold text-teal-400 uppercase tracking-wider flex items-center gap-1.5">
+                                <i data-lucide="book-open" class="w-4 h-4"></i> Comick.dev (Manhwa, Manga, Manhua & Anime + Auto-Enrich)
+                            </h4>
+                            <span id="comick-status-badge" class="text-[11px] text-slate-400 font-medium">Not Connected</span>
+                        </div>
+                        <p class="text-[11px] text-slate-400">
+                            Connect once from your Tailscale HTTPS URL (<code class="text-teal-300">.ts.net</code>) and check <b>library:write</b> on Comick's consent screen. Once linked, Pull, Push & Cover Enrichment work from localhost too.
+                        </p>
+                        <div class="flex flex-wrap gap-2 pt-1">
+                            <button onclick="startOAuthLogin('comick')" class="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 !text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow">
+                                <i data-lucide="external-link" class="w-3.5 h-3.5"></i> 1-Click Connect
+                            </button>
+                            <button onclick="previewSyncDryRun('comick', 'pull')" class="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-indigo-300 border border-slate-800 rounded-xl text-[11px] font-semibold">🔍 Dry-Run Pull</button>
+                            <button onclick="previewSyncDryRun('comick', 'push')" class="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-slate-800 rounded-xl text-[11px] font-semibold">🔍 Dry-Run Push</button>
+                            <button onclick="disconnectOAuthProvider('comick')" class="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-400 rounded-xl text-[11px]">Unlink</button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 pt-3 border-t border-slate-800/80">
+                        <button onclick="pullFromComick()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-teal-400 flex items-center justify-center gap-1.5">
+                            <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Pull List
+                        </button>
+                        <button onclick="pushAllToComick()" class="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5">
+                            <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i> Smart Delta Push
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 4. SIMKL -->
                 <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
                     <div class="space-y-2">
                         <div class="flex items-center justify-between">
@@ -282,7 +313,7 @@
                     </div>
                 </div>
 
-                <!-- 4. TRAKT.TV -->
+                <!-- 5. TRAKT.TV -->
                 <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 flex flex-col justify-between">
                     <div class="space-y-2">
                         <div class="flex items-center justify-between">
@@ -335,6 +366,8 @@
                     <input type="password" id="srv-anilist-sec" placeholder="AniList Client Secret" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
                     <input type="text" id="srv-mal-cid" placeholder="MAL Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
                     <input type="password" id="srv-mal-sec" placeholder="MAL Client Secret (Optional)" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
+                    <input type="text" id="srv-comick-cid" placeholder="Comick Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
+                    <input type="password" id="srv-comick-sec" placeholder="Comick Client Secret" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
                     <input type="text" id="srv-simkl-cid" placeholder="Simkl Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
                     <input type="password" id="srv-simkl-sec" placeholder="Simkl Client Secret" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
                     <input type="text" id="srv-trakt-cid" placeholder="Trakt Client ID" class="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 font-mono">
@@ -358,6 +391,10 @@
                     <div class="flex gap-2">
                         <input type="password" id="mal-token-input" placeholder="Manual MAL Token..." class="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-slate-200 font-mono">
                         <button onclick="saveMalConfig()" class="px-3 py-1.5 bg-blue-600 !text-white rounded-lg font-semibold">Save MAL</button>
+                    </div>
+                    <div class="flex gap-2">
+                        <input type="password" id="comick-token-input" placeholder="Manual Comick Token..." class="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-slate-200 font-mono">
+                        <button onclick="saveComickConfig()" class="px-3 py-1.5 bg-teal-600 !text-white rounded-lg font-semibold">Save Comick</button>
                     </div>
                     <div class="flex gap-2">
                         <input type="password" id="simkl-token-input" placeholder="Manual Simkl Token..." class="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-slate-200 font-mono">
@@ -446,7 +483,7 @@
                     <span id="ts-serve-dns-label" class="text-[11px] text-slate-400 font-mono truncate">Command: tailscale serve --bg 8080</span>
                     <div class="flex items-center gap-2 shrink-0">
                         <button onclick="toggleTailscaleServeFromUI('start')" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shadow">Start tailscale serve --bg</button>
-                        <button onclick="toggleTailscaleServeFromUI('stop')" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold">Stop</button>
+                        <button onclick="toggleTailscaleServeFromUI('stop')" class="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold">Stop</button>
                     </div>
                 </div>
             </div>

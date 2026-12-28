@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.2 (FastAPI) — Application Factory, Middleware & Server Runner
+# MediaVault Pro v6.3 (FastAPI) — Application Factory, Middleware & Server Runner
 # ==============================================================================
 # [STUDY NOTE - FastAPI Architecture]:
 # 1. `create_app(test_config)` creates a clean FastAPI instance, isolates test
@@ -53,9 +53,9 @@ def create_app(test_config: dict = None) -> FastAPI:
     restore_baseline_config()
 
     app = FastAPI(
-        title="MediaVault Pro v6.2",
-        description="Local-First Media Tracker with Argon2id, MultiFernet & OAuth 2.0 Sync",
-        version="6.2.0",
+        title="MediaVault Pro v6.3",
+        description="Local-First Media Tracker with Argon2id, MultiFernet, OAuth 2.0 Sync & Offline PWA Support",
+        version="6.3.0",
     )
 
     runtime_cfg = dict(_BASELINE_CONFIG)
@@ -158,6 +158,16 @@ def create_app(test_config: dict = None) -> FastAPI:
                 "worker-src 'self' blob:; "
                 "connect-src 'self';"
             )
+        elif path == "/sw.js":
+            # Service Worker needs connect-src matching img-src to fetch & cache external cover artwork,
+            # while the main HTML document keeps its strict connect-src allowlist.
+            sw_connect_src = "'self' https:" if https_req else "'self' https: http:"
+            csp = (
+                "default-src 'self'; "
+                "script-src 'self'; "
+                f"connect-src {sw_connect_src};"
+            )
+            response.headers["Cache-Control"] = "no-cache"
         else:
             csp = (
                 "default-src 'self'; "
@@ -192,7 +202,7 @@ def background_catalog_sync_loop():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="MediaVault Pro v6.2 — FastAPI, Argon2id, Cookie/CSRF & Multi-User Server"
+        description="MediaVault Pro v6.3 — FastAPI, Argon2id, Cookie/CSRF & Multi-User Server"
     )
     parser.add_argument("--lan", action="store_true", help="Enable HTTPS serving over Wi-Fi & Tailscale IP")
     parser.add_argument("--tailscale", action="store_true", help="Automatically start 'tailscale serve --bg <port>'")
@@ -231,7 +241,7 @@ if __name__ == "__main__":
     local_url = f"{scheme}://localhost:{network.PORT}/index.html"
 
     print("=" * 76)
-    print("  MediaVault Pro v6.2 — FastAPI, Argon2id, Cookie/CSRF & Encrypted SQLite")
+    print("  MediaVault Pro v6.3 — FastAPI, Argon2id, Cookie/CSRF & Encrypted SQLite")
     print("=" * 76)
     print(f"  Local SQLite DB        : {os.path.abspath(config.DB_FILE)}")
     print(f"  Encrypted Backups Dir  : {os.path.abspath(config.BACKUP_DIR)}")

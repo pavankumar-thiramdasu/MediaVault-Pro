@@ -1,9 +1,9 @@
 # ==============================================================================
-# MediaVault Pro v6.2 — OAuth 2.0 PKCE Authorize URL Builder & Callback Handler
+# MediaVault Pro v6.3 — OAuth 2.0 PKCE Authorize URL Builder & Callback Handler
 # ==============================================================================
 # [STUDY NOTE]:
 # - Builds provider-specific OAuth 2.0 authorization URLs with PKCE (`plain` for
-#   MyAnimeList, `S256` for Simkl and Trakt, standard code flow for AniList).
+#   MyAnimeList, `S256` for Simkl, Trakt & Comick, standard code flow for AniList).
 # - `handle_oauth_callback()` atomically consumes the single-use `state` token
 #   from SQLite and verifies that the active logged-in session matches the user
 #   who initiated the OAuth flow.
@@ -16,12 +16,25 @@ import urllib.parse
 from database import (
     create_oauth_state,
     consume_oauth_state,
+    get_user_settings,
     update_user_settings,
     log_security_event,
     log_error,
     add_user_notification,
 )
 from integrations.http_client import http_json_request, get_effective_oauth_creds
+
+COMICK_AUTHORIZE_URL = "https://comick.dev/api/auth/oauth2/authorize"
+COMICK_TOKEN_URL = "https://comick.dev/api/auth/oauth2/token"
+COMICK_REVOKE_URL = "https://comick.dev/api/auth/oauth2/revoke"
+COMICK_RESOURCE = "https://api.comick.dev/integrations/v1"
+COMICK_SCOPES = "library:read library:write offline_access"
+
+
+def _build_basic_auth_header(client_id: str, client_secret: str) -> str:
+    raw = f"{urllib.parse.quote(client_id, safe='')}:{urllib.parse.quote(client_secret, safe='')}"
+    b64 = base64.b64encode(raw.encode("utf-8")).decode("ascii")
+    return f"Basic {b64}"
 
 
 def build_oauth_authorize_url(user_id: str, provider: str, base_url: str):
@@ -34,7 +47,7 @@ def build_oauth_authorize_url(user_id: str, provider: str, base_url: str):
         return None, "Authentication required to start OAuth connection."
 
     provider = str(provider or "").lower().strip()
-    if provider not in ("mal", "anilist", "simkl", "trakt"):
+    if provider not in ("mal", "anilist", "simkl", "trakt", "comick"):
         return None, f"Unsupported OAuth provider: {provider}"
 
     clean_base = str(base_url or "").strip().rstrip("/")
@@ -51,7 +64,8 @@ def build_oauth_authorize_url(user_id: str, provider: str, base_url: str):
     else:
         redirect_uri = f"{clean_base}/api/oauth/callback/{provider}"
 
-    state, verifier = create_oauth_state(clean_uid, provider, redirect_uri, ttl_seconds=900)
+    ttl = 600 if provider == "comick" else 900
+    state, verifier = create_oauth_state(clean_uid, provider, redirect_uri, ttl_seconds=ttl)
 
     if provider == "mal":
         params = {
@@ -105,6 +119,24 @@ def build_oauth_authorize_url(user_id: str, provider: str, base_url: str):
             "code_challenge_method": "S256",
         }
         return f"https://trakt.tv/oauth/authorize?{urllib.parse.urlencode(params)}", None
+
+    if provider == "comick":
+        code_challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("utf-8")).digest())
+            .rstrip(b"=")
+            .decode("utf-8")
+        )
+        params = {
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "scope": COMICK_SCOPES,
+            "resource": COMICK_RESOURCE,
+            "state": state,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+        }
+        return f"{COMICK_AUTHORIZE_URL}?{urllib.parse.urlencode(params)}", None
 
     return None, f"Unsupported OAuth provider: {provider}"
 
@@ -230,6 +262,27 @@ def handle_oauth_callback(
                     )
                 else:
                     raise
+
+        elif provider == "comick":
+            form = {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": redirect_uri,
+                "code_verifier": verifier,
+                "resource": COMICK_RESOURCE,
+            }
+            req_headers = {}
+            if client_secret:
+                req_headers["Authorization"] = _build_basic_auth_header(client_id, client_secret)
+            else:
+                form["client_id"] = client_id
+            token_data = http_json_request(
+                COMICK_TOKEN_URL,
+                "POST",
+                headers=req_headers,
+                form_body=form,
+                user_id=user_id,
+            )
         else:
             return False, provider, "Unknown provider"
 
@@ -240,6 +293,24 @@ def handle_oauth_callback(
         to_save = {f"{provider}_access_token": access_token}
         if token_data.get("refresh_token"):
             to_save[f"{provider}_refresh_token"] = token_data["refresh_token"].strip()
+        if token_data.get("scope"):
+            to_save[f"{provider}_scope"] = str(token_data["scope"]).strip()
+
+        if provider == "comick":
+            try:
+                me_data = http_json_request(
+                    f"{COMICK_RESOURCE}/me",
+                    "GET",
+                    headers={"Authorization": f"Bearer {access_token}"},
+                    user_id=user_id,
+                    timeout=10,
+                    max_retries=1,
+                )
+                if me_data and me_data.get("username"):
+                    to_save["comick_username"] = str(me_data["username"]).strip()
+            except Exception:
+                pass
+
         update_user_settings(user_id, to_save)
 
         log_security_event(user_id, "", f"OAUTH_CONNECTED_{provider.upper()}", "127.0.0.1", "Encrypted token saved")
@@ -254,3 +325,36 @@ def handle_oauth_callback(
     except Exception as e:
         log_error(f"OAUTH_{provider.upper()}", "OAuth callback token exchange failed", str(e), user_id=user_id)
         return False, provider, "Failed to exchange OAuth authorization code with provider."
+
+
+def revoke_oauth_provider_tokens(user_id: str, provider: str) -> None:
+    """Best-effort remote token revocation for providers that expose a revocation endpoint."""
+    prov = str(provider or "").lower().strip()
+    if prov != "comick":
+        return
+
+    settings = get_user_settings(user_id)
+    client_id, client_secret = get_effective_oauth_creds(user_id, "comick")
+    req_headers = {}
+    if client_id and client_secret:
+        req_headers["Authorization"] = _build_basic_auth_header(client_id, client_secret)
+
+    for key in ("comick_refresh_token", "comick_access_token"):
+        tok = (settings.get(key) or "").strip()
+        if not tok:
+            continue
+        form = {"token": tok}
+        if not client_secret and client_id:
+            form["client_id"] = client_id
+        try:
+            http_json_request(
+                COMICK_REVOKE_URL,
+                "POST",
+                headers=req_headers,
+                form_body=form,
+                user_id=user_id,
+                timeout=8,
+                max_retries=0,
+            )
+        except Exception:
+            pass

@@ -1,10 +1,10 @@
 # ==============================================================================
-# MediaVault Pro v6.2 — Provider Sync & Dry-Run Workflow Service (services/sync_service.py)
+# MediaVault Pro v6.3 — Provider Sync & Dry-Run Workflow Service (services/sync_service.py)
 # ==============================================================================
 # [STUDY NOTE]:
 # - Centralizes the dry-run diff calculator (`compute_pull_dry_run`), the
 #   "Caught Up" status preservation rule, and provider sync dispatching across
-#   AniList, MyAnimeList, Simkl, and Trakt.tv.
+#   AniList, MyAnimeList, Simkl, Trakt.tv, and Comick.dev.
 # ==============================================================================
 
 from database.connection import redact_secrets
@@ -83,10 +83,11 @@ def execute_provider_sync(user_id: str, provider: str, direction: str, items: li
     from integrations.mal import pull_from_mal, push_to_mal
     from integrations.simkl import pull_from_simkl, push_to_simkl
     from integrations.trakt import pull_from_trakt, push_to_trakt
+    from integrations.comick import pull_from_comick, push_to_comick
 
     provider = str(provider or "").lower().strip()
     direction = str(direction or "").lower().strip()
-    if provider not in ("anilist", "mal", "simkl", "trakt") or direction not in ("pull", "push"):
+    if provider not in ("anilist", "mal", "simkl", "trakt", "comick") or direction not in ("pull", "push"):
         return False, {"error": "Endpoint not found"}, 404
 
     items_list = items if isinstance(items, list) else []
@@ -110,6 +111,12 @@ def execute_provider_sync(user_id: str, provider: str, direction: str, items: li
                 pull_from_simkl(user_id, tok, dry_run=dry_run)
                 if direction == "pull"
                 else push_to_simkl(user_id, items_list, tok, dry_run=dry_run)
+            )
+        elif provider == "comick":
+            res = (
+                pull_from_comick(user_id, tok, dry_run=dry_run)
+                if direction == "pull"
+                else push_to_comick(user_id, items_list, tok, dry_run=dry_run)
             )
         else:
             res = (

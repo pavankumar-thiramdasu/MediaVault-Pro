@@ -1,5 +1,6 @@
 // ============================================================================
-// MediaVault Pro v6.2 — Global State, CSRF API Client, Sanitizers & Storage (static/js/api.js)
+// MediaVault Pro v6.3 — Global State, CSRF API Client, Offline Sync & Storage
+// (static/js/api.js)
 // ============================================================================
 
 let isSidebarExpanded = false;
@@ -59,6 +60,18 @@ let userSettingsCache = {};
 let serverOAuthConfigCache = {};
 let pendingImportItems = [];
 
+// Offline Retention & Tailscale Auto-Sync State (v6.3)
+const STATUS_PROBE_TIMEOUT_MS = 4000;
+const ITEMS_FETCH_TIMEOUT_MS = 6500;
+const RECONNECT_POLL_INTERVAL_MS = 25000;
+
+let isOfflineMode = false;
+let offlineLastSyncedAt = 0;
+let offlinePendingCount = 0;
+let offlineSyncInProgress = false;
+let reconnectPollTimer = null;
+let offlineListenersBound = false;
+
 function int(v) {
     return parseInt(v, 10) || 0;
 }
@@ -82,14 +95,139 @@ function closeModalById(modalId) {
     }
 }
 
+// --- SERVICE WORKER REGISTRATION & OFFLINE STATUS BANNER ---
+async function registerOfflineServiceWorker() {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    try {
+        const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+        if (reg && reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+    } catch (_) {}
+}
+
+function updateOfflineStatusBanner() {
+    const badge = document.getElementById('db-mode-badge');
+    if (badge) {
+        if (isOfflineMode) {
+            badge.innerText = offlinePendingCount > 0
+                ? `Offline (${offlinePendingCount} pending)`
+                : 'Offline Cache v6.3';
+            badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30';
+        } else if (usePythonSQLite) {
+            badge.innerText = 'FastAPI SQLite v6.3';
+            badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
+        } else {
+            badge.innerText = 'IndexedDB Mode';
+            badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-slate-800 text-slate-300 border border-slate-700';
+        }
+    }
+
+    const banner = document.getElementById('offline-status-banner');
+    const textEl = document.getElementById('offline-status-text');
+    const syncBtn = document.getElementById('offline-sync-now-btn');
+    if (!banner || !textEl) return;
+
+    if (!isOfflineMode && offlinePendingCount === 0 && !offlineSyncInProgress) {
+        banner.classList.add('hidden');
+        return;
+    }
+
+    const syncedLabel = (window.MVOffline && offlineLastSyncedAt)
+        ? window.MVOffline.formatLastSynced(offlineLastSyncedAt)
+        : 'recently';
+
+    if (offlineSyncInProgress) {
+        textEl.innerText = `Syncing ${offlinePendingCount || ''} offline update(s) with SQLite...`;
+        if (syncBtn) syncBtn.disabled = true;
+    } else if (isOfflineMode) {
+        const pendingPart = offlinePendingCount > 0
+            ? ` • ${offlinePendingCount} pending change${offlinePendingCount === 1 ? '' : 's'}`
+            : '';
+        textEl.innerText = `Offline • Last synced ${syncedLabel}${pendingPart}`;
+        if (syncBtn) {
+            syncBtn.disabled = false;
+            syncBtn.innerText = 'Retry Sync';
+        }
+    } else if (offlinePendingCount > 0) {
+        textEl.innerText = `${offlinePendingCount} offline update${offlinePendingCount === 1 ? '' : 's'} waiting to sync`;
+        if (syncBtn) {
+            syncBtn.disabled = false;
+            syncBtn.innerText = 'Sync Now';
+        }
+    }
+
+    banner.classList.remove('hidden');
+}
+
+function startReconnectPolling() {
+    if (reconnectPollTimer) return;
+    reconnectPollTimer = setInterval(() => {
+        if (!isOfflineMode && offlinePendingCount === 0) {
+            stopReconnectPolling();
+            return;
+        }
+        if (document.visibilityState === 'visible') {
+            updateOfflineStatusBanner();
+            if (navigator.onLine !== false) {
+                attemptReconnectSync(false);
+            }
+        }
+    }, RECONNECT_POLL_INTERVAL_MS);
+}
+
+function stopReconnectPolling() {
+    if (reconnectPollTimer) {
+        clearInterval(reconnectPollTimer);
+        reconnectPollTimer = null;
+    }
+}
+
+function bindOfflineLifecycleListeners() {
+    if (offlineListenersBound) return;
+    offlineListenersBound = true;
+
+    window.addEventListener('online', () => {
+        if (isOfflineMode || offlinePendingCount > 0) {
+            attemptReconnectSync(false);
+        }
+    });
+
+    window.addEventListener('offline', () => {
+        if (usePythonSQLite && currentUser && !isOfflineMode) {
+            enterOfflineModeFromActiveSession(false);
+        }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && (isOfflineMode || offlinePendingCount > 0)) {
+            updateOfflineStatusBanner();
+            if (navigator.onLine !== false) {
+                attemptReconnectSync(false);
+            }
+        }
+    });
+}
+
+function enterOfflineModeFromActiveSession(notifyUser = true) {
+    isOfflineMode = true;
+    currentVaultOwner = 'me';
+    if (typeof updateUserUIHeader === 'function') updateUserUIHeader();
+    updateOfflineStatusBanner();
+    startReconnectPolling();
+    if (notifyUser) {
+        showToast('Server unreachable — switched to Offline Mode (changes will queue for Tailscale sync)', 'info');
+    }
+}
+
 // --- MODULAR HTML PARTIAL LOADER ---
 async function loadHtmlPartials() {
     const container = document.getElementById('modals-root');
     if (!container || document.getElementById('users-modal')) return;
-    const partials = ['/static/modals-account.html?v=6.2', '/static/modals-vault.html?v=6.2'];
+    const partials = ['/static/modals-account.html?v=6.3', '/static/modals-vault.html?v=6.3'];
     for (const url of partials) {
         try {
-            const res = await fetch(url, { cache: 'no-cache' });
+            const res = await fetch(url);
             if (res.ok) {
                 const html = await res.text();
                 container.insertAdjacentHTML('beforeend', html);
@@ -146,7 +284,7 @@ function applySidebarState() {
     }
 }
 
-// --- CSRF-PROTECTED API FETCH CLIENT ---
+// --- CSRF-PROTECTED API FETCH CLIENT (WITH OPTIONAL TIMEOUT) ---
 function getSessionToken() {
     return '';
 }
@@ -156,25 +294,44 @@ function setSessionToken(token) {
 }
 
 async function apiFetch(url, options = {}) {
-    if (url === '/api/reminders/action' && options.body) {
+    const { timeoutMs = 0, ...fetchOpts } = options || {};
+
+    if (url === '/api/reminders/action' && fetchOpts.body) {
         try {
-            const parsed = JSON.parse(options.body);
+            const parsed = JSON.parse(fetchOpts.body);
             if (parsed.action === 'dismiss') {
                 parsed.action = 'dismissed';
-                options.body = JSON.stringify(parsed);
+                fetchOpts.body = JSON.stringify(parsed);
             }
         } catch (e) {}
     }
+
     const headers = {
         'X-Requested-With': 'MediaVault',
         ...(currentUser && currentUser.csrf_token ? { 'X-CSRF-Token': currentUser.csrf_token } : {}),
-        ...(options.headers || {})
+        ...(fetchOpts.headers || {})
     };
-    return fetch(url, { ...options, headers, credentials: 'same-origin' });
+
+    if (timeoutMs > 0 && typeof AbortController !== 'undefined') {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            return await fetch(url, {
+                ...fetchOpts,
+                headers,
+                credentials: 'same-origin',
+                signal: controller.signal
+            });
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    return fetch(url, { ...fetchOpts, headers, credentials: 'same-origin' });
 }
 
 function isReadOnlyVault() {
-    return usePythonSQLite && currentVaultOwner !== 'me' && currentUser && currentVaultOwner !== currentUser.id;
+    return usePythonSQLite && !isOfflineMode && currentVaultOwner !== 'me' && currentUser && currentVaultOwner !== currentUser.id;
 }
 
 // --- DARK / LIGHT THEME & GUEST PRESENTATION MODE ---
@@ -213,16 +370,6 @@ function toggleGuestMode() {
 }
 
 // --- HTML, JS & URL SANITIZERS ---
-// function escapeHtml(str) {
-//     if (!str) return '';
-//     return String(str)
-//         .replace(/&/g, '&')
-//         .replace(/</g, '<')
-//         .replace(/>/g, '>')
-//         .replace(/"/g, '"')
-//         .replace(/'/g, ''');
-// }
-
 function escapeHtml(str) {
     if (!str) return '';
 
@@ -258,6 +405,15 @@ function sanitizeExternalUrl(rawUrl, fallback = '') {
             if (parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') {
                 parsed.protocol = 'https:';
             }
+        }
+        // Route MangaDex cover artwork through the local authenticated proxy so
+        // MangaDex's Referer hotlink protection never blocks cover images.
+        if (
+            parsed.hostname.toLowerCase() === 'uploads.mangadex.org' &&
+            parsed.pathname.startsWith('/covers/')
+        ) {
+            parsed.protocol = 'https:';
+            return `/cover-proxy?url=${encodeURIComponent(parsed.href)}`;
         }
         return parsed.href;
     } catch (e) {
@@ -316,7 +472,7 @@ function showToast(message, type = 'info', undoOption = null) {
 }
 
 async function triggerUndoSnapshot(snapshotId = null) {
-    if (!usePythonSQLite || isReadOnlyVault()) return;
+    if (!usePythonSQLite || isOfflineMode || isReadOnlyVault()) return;
     try {
         const res = await apiFetch('/api/undo/restore', {
             method: 'POST',
@@ -359,8 +515,11 @@ function fallbackCopyToClipboard(text) {
     showToast('Copied to clipboard!', 'success');
 }
 
-// --- HYBRID STORAGE ENGINE (SQLite Backend + IndexedDB Offline Fallback) ---
+// --- HYBRID STORAGE ENGINE (SQLite Backend + Persistent IndexedDB Snapshot) ---
 function initDB() {
+    if (window.MVOffline && typeof window.MVOffline.open === 'function') {
+        window.MVOffline.open().catch(() => {});
+    }
     return new Promise((resolve, reject) => {
         const req = indexedDB.open('MediaVaultProDB_v6', 1);
         req.onupgradeneeded = (e) => {
@@ -374,27 +533,191 @@ function initDB() {
     });
 }
 
+// Called ONLY when the live server explicitly reports HTTP 401 or authenticated:false
+async function handleRealAuthExpired() {
+    const prevUserId = currentUser ? currentUser.id : null;
+    let pendingForUser = 0;
+
+    if (window.MVOffline) {
+        if (prevUserId) {
+            pendingForUser = await window.MVOffline.getPendingCount(prevUserId);
+        }
+        if (pendingForUser > 0) {
+            await window.MVOffline.clearVaultSnapshotOnly();
+        } else {
+            await window.MVOffline.clearAllOfflineData();
+        }
+    }
+
+    isOfflineMode = false;
+    offlineLastSyncedAt = 0;
+    offlinePendingCount = pendingForUser;
+    stopReconnectPolling();
+
+    currentUser = null;
+    userSettingsCache = {};
+    sharedUsersCache = [];
+    mediaItems = [];
+    if (typeof renderApp === 'function') renderApp();
+    updateOfflineStatusBanner();
+
+    const msg = pendingForUser > 0
+        ? `Session expired — sign in to sync ${pendingForUser} pending offline chapter update(s).`
+        : '';
+    if (typeof showLockOverlay === 'function') showLockOverlay(msg, false);
+}
+
+// Non-destructive flush of queued offline +/- progress updates once Tailscale reconnects
+async function flushOfflineProgressQueue(showFeedback = true) {
+    if (!window.MVOffline || !currentUser || !usePythonSQLite || isOfflineMode) {
+        return { synced: 0, skipped: true };
+    }
+    if (offlineSyncInProgress) {
+        return { synced: 0, busy: true };
+    }
+
+    const pending = await window.MVOffline.getPendingQueue(currentUser.id);
+    offlinePendingCount = pending.length;
+    if (pending.length === 0) {
+        updateOfflineStatusBanner();
+        return { synced: 0 };
+    }
+
+    offlineSyncInProgress = true;
+    updateOfflineStatusBanner();
+
+    try {
+        const res = await apiFetch(
+            `/api/items?owner_id=${encodeURIComponent(currentUser.id)}&include_archived=true&include_trashed=true`,
+            { cache: 'no-store', timeoutMs: ITEMS_FETCH_TIMEOUT_MS }
+        );
+        if (res.status === 401) {
+            offlineSyncInProgress = false;
+            await handleRealAuthExpired();
+            return { synced: 0, authExpired: true };
+        }
+        if (!res.ok) {
+            offlineSyncInProgress = false;
+            updateOfflineStatusBanner();
+            return { synced: 0, failed: true };
+        }
+
+        const serverItems = (await res.json()) || [];
+        const serverMap = new Map(serverItems.map((it) => [String(it.id), it]));
+
+        const mergedBatch = [];
+        const syncedIds = [];
+
+        pending.forEach((entry) => {
+            const fresh = serverMap.get(String(entry.id));
+            if (!fresh) {
+                syncedIds.push(entry.id);
+                return;
+            }
+
+            const serverProg = Math.max(0, int(fresh.progress));
+            const baseProg = Math.max(0, int(entry.baseProgress));
+            const targetProg = Math.max(0, int(entry.targetProgress));
+
+            const mergedProg = (serverProg === baseProg)
+                ? targetProg
+                : Math.max(serverProg, targetProg);
+
+            const mergedConsumed = String(entry.lastConsumedAt || '') > String(fresh.last_consumed_at || '')
+                ? entry.lastConsumedAt
+                : (fresh.last_consumed_at || entry.lastConsumedAt || '');
+
+            if (mergedProg !== serverProg || mergedConsumed !== (fresh.last_consumed_at || '')) {
+                mergedBatch.push({
+                    ...fresh,
+                    progress: mergedProg,
+                    last_consumed_at: mergedConsumed
+                });
+            }
+            syncedIds.push(entry.id);
+        });
+
+        if (mergedBatch.length > 0) {
+            const saveRes = await apiFetch('/api/items', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(mergedBatch),
+                timeoutMs: ITEMS_FETCH_TIMEOUT_MS
+            });
+            if (saveRes.status === 401) {
+                offlineSyncInProgress = false;
+                await handleRealAuthExpired();
+                return { synced: 0, authExpired: true };
+            }
+            if (!saveRes.ok) {
+                offlineSyncInProgress = false;
+                updateOfflineStatusBanner();
+                return { synced: 0, failed: true };
+            }
+        }
+
+        await window.MVOffline.removePendingEntries(syncedIds);
+        offlinePendingCount = await window.MVOffline.getPendingCount(currentUser.id);
+
+        const mergedById = new Map(mergedBatch.map((it) => [String(it.id), it]));
+        const finalItems = serverItems.map((it) => mergedById.get(String(it.id)) || it);
+
+        if (currentVaultOwner === 'me' || currentVaultOwner === currentUser.id) {
+            mediaItems = finalItems;
+        }
+        offlineLastSyncedAt = Date.now();
+        await window.MVOffline.saveVaultSnapshot(currentUser, finalItems, offlineLastSyncedAt);
+
+        offlineSyncInProgress = false;
+        updateOfflineStatusBanner();
+
+        if (typeof updateCounts === 'function') updateCounts();
+        if (typeof updateSharedCounterLabel === 'function') updateSharedCounterLabel();
+        if (typeof renderApp === 'function') renderApp();
+
+        if (showFeedback && mergedBatch.length > 0) {
+            showToast(
+                `Synced ${mergedBatch.length} offline chapter update${mergedBatch.length === 1 ? '' : 's'} to SQLite!`,
+                'success'
+            );
+        }
+        return { synced: mergedBatch.length };
+    } catch (_) {
+        offlineSyncInProgress = false;
+        enterOfflineModeFromActiveSession(false);
+        return { synced: 0, offline: true };
+    }
+}
+
 async function checkPythonBackend() {
-    const badge = document.getElementById('db-mode-badge');
+    bindOfflineLifecycleListeners();
+
     try {
         localStorage.removeItem('mediavault_session_token');
     } catch (e) {}
 
     try {
-        const res = await apiFetch('/api/status', { cache: 'no-store' });
+        const res = await apiFetch('/api/status', {
+            cache: 'no-store',
+            timeoutMs: STATUS_PROBE_TIMEOUT_MS
+        });
         if (res.ok) {
             const data = await res.json();
             usePythonSQLite = true;
-            if (badge) badge.innerText = 'FastAPI SQLite v6.2';
+            isOfflineMode = false;
+            stopReconnectPolling();
 
             if (data.setup_required) {
+                if (window.MVOffline) await window.MVOffline.clearAllOfflineData();
+                updateOfflineStatusBanner();
                 if (typeof showLockOverlay === 'function') showLockOverlay('', true);
                 return true;
             }
             if (!data.authenticated) {
-                if (typeof showLockOverlay === 'function') showLockOverlay();
+                await handleRealAuthExpired();
                 return true;
             }
+
             currentUser = data.user;
             userSettingsCache = data.settings || {};
             sharedUsersCache = data.shared_users || [];
@@ -402,32 +725,164 @@ async function checkPythonBackend() {
             if (typeof appSystemNotifications !== 'undefined') {
                 appSystemNotifications = data.notifications || [];
             }
+
+            if (window.MVOffline) {
+                window.MVOffline.requestPersistentStorage();
+                const allQueued = await window.MVOffline.getPendingQueue();
+                const foreignIds = allQueued
+                    .filter((q) => q.userId && q.userId !== String(currentUser.id))
+                    .map((q) => q.id);
+                if (foreignIds.length > 0) {
+                    await window.MVOffline.removePendingEntries(foreignIds);
+                }
+                offlinePendingCount = await window.MVOffline.getPendingCount(currentUser.id);
+            }
+
             if (typeof hideLockOverlay === 'function') hideLockOverlay();
             if (typeof updateUserUIHeader === 'function') updateUserUIHeader();
+
+            if (offlinePendingCount > 0) {
+                await flushOfflineProgressQueue(true);
+            }
+
+            updateOfflineStatusBanner();
             if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
             return true;
         }
     } catch (e) {
+        if (window.MVOffline) {
+            const snap = await window.MVOffline.getVaultSnapshot();
+            if (snap && snap.session && snap.session.user && snap.session.user.id) {
+                usePythonSQLite = true;
+                isOfflineMode = true;
+                currentUser = snap.session.user;
+                currentVaultOwner = 'me';
+                sharedUsersCache = [];
+                offlineLastSyncedAt = (snap.syncInfo && snap.syncInfo.lastSyncedAt) || snap.session.lastSyncedAt || 0;
+                offlinePendingCount = await window.MVOffline.getPendingCount(currentUser.id);
+
+                if (typeof hideLockOverlay === 'function') hideLockOverlay();
+                if (typeof updateUserUIHeader === 'function') updateUserUIHeader();
+                updateOfflineStatusBanner();
+                startReconnectPolling();
+                return true;
+            }
+        }
         usePythonSQLite = false;
     }
-    if (badge) badge.innerText = 'IndexedDB Mode';
+
+    updateOfflineStatusBanner();
     return false;
+}
+
+async function attemptReconnectSync(manual = false) {
+    if (offlineSyncInProgress) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (manual) showToast('Device is offline — turn on Wi-Fi/Mobile Data & Tailscale to sync.', 'info');
+        return false;
+    }
+
+    try {
+        const res = await apiFetch('/api/status', {
+            cache: 'no-store',
+            timeoutMs: STATUS_PROBE_TIMEOUT_MS
+        });
+        if (!res.ok) {
+            if (manual) showToast('Server is still unreachable.', 'info');
+            return false;
+        }
+
+        const data = await res.json();
+        if (data.setup_required) {
+            if (window.MVOffline) await window.MVOffline.clearAllOfflineData();
+            if (typeof showLockOverlay === 'function') showLockOverlay('', true);
+            return false;
+        }
+        if (!data.authenticated) {
+            await handleRealAuthExpired();
+            return false;
+        }
+
+        const wasOffline = isOfflineMode;
+        usePythonSQLite = true;
+        isOfflineMode = false;
+        stopReconnectPolling();
+
+        currentUser = data.user;
+        userSettingsCache = data.settings || {};
+        sharedUsersCache = data.shared_users || [];
+        serverOAuthConfigCache = data.server_oauth_config || {};
+        if (typeof appSystemNotifications !== 'undefined') {
+            appSystemNotifications = data.notifications || [];
+        }
+
+        if (typeof updateUserUIHeader === 'function') updateUserUIHeader();
+
+        const flushRes = await flushOfflineProgressQueue(true);
+        if (!flushRes.synced) {
+            await loadItems();
+            if (typeof renderApp === 'function') renderApp();
+            if (wasOffline || manual) {
+                showToast('Reconnected to MediaVault SQLite!', 'success');
+            }
+        }
+
+        updateOfflineStatusBanner();
+        if (typeof refreshOAuthStatusBadges === 'function') refreshOAuthStatusBadges();
+        if (typeof fetchCalendarAndNotifications === 'function') {
+            fetchCalendarAndNotifications().catch(() => {});
+        }
+        return true;
+    } catch (_) {
+        if (manual) {
+            showToast('Tailscale / PC server still unreachable — staying in Offline Mode.', 'info');
+        }
+        return false;
+    }
 }
 
 async function getAllItemsFromDB() {
     if (usePythonSQLite) {
         if (!currentUser) return [];
+
+        if (isOfflineMode && window.MVOffline) {
+            const snap = await window.MVOffline.getVaultSnapshot();
+            return (snap && Array.isArray(snap.items)) ? snap.items : [];
+        }
+
         const ownerParam = currentVaultOwner === 'me' ? currentUser.id : currentVaultOwner;
-        const res = await apiFetch(
-            `/api/items?owner_id=${encodeURIComponent(ownerParam)}&include_archived=true&include_trashed=true`,
-            { cache: 'no-store' }
-        );
-        if (res.status === 401) {
-            if (typeof showLockOverlay === 'function') showLockOverlay();
+        try {
+            const res = await apiFetch(
+                `/api/items?owner_id=${encodeURIComponent(ownerParam)}&include_archived=true&include_trashed=true`,
+                { cache: 'no-store', timeoutMs: ITEMS_FETCH_TIMEOUT_MS }
+            );
+            if (res.status === 401) {
+                await handleRealAuthExpired();
+                return [];
+            }
+            if (res.ok) {
+                const items = (await res.json()) || [];
+                if (window.MVOffline && (currentVaultOwner === 'me' || ownerParam === currentUser.id)) {
+                    offlineLastSyncedAt = Date.now();
+                    await window.MVOffline.saveVaultSnapshot(currentUser, items, offlineLastSyncedAt);
+                    updateOfflineStatusBanner();
+                }
+                return items;
+            }
+            return [];
+        } catch (_) {
+            if (window.MVOffline && (currentVaultOwner === 'me' || ownerParam === currentUser.id)) {
+                const snap = await window.MVOffline.getVaultSnapshot();
+                if (snap && Array.isArray(snap.items)) {
+                    offlineLastSyncedAt = (snap.syncInfo && snap.syncInfo.lastSyncedAt) || offlineLastSyncedAt;
+                    enterOfflineModeFromActiveSession(false);
+                    return snap.items;
+                }
+            }
             return [];
         }
-        return res.ok ? (await res.json() || []) : [];
     }
+
     return new Promise((resolve) => {
         if (!db) return resolve([]);
         const req = db.transaction('media', 'readonly').objectStore('media').getAll();
@@ -436,14 +891,83 @@ async function getAllItemsFromDB() {
     });
 }
 
+// Progress-specific save used by card & detail +/- buttons (queues cleanly offline)
+async function saveProgressWithOfflineFallback(item, prevProgress) {
+    if (isReadOnlyVault() || !item) return { ok: false };
+
+    if (usePythonSQLite && isOfflineMode) {
+        if (window.MVOffline && currentUser) {
+            await window.MVOffline.enqueueProgressChange(currentUser.id, item, prevProgress, item.progress);
+            offlinePendingCount = await window.MVOffline.getPendingCount(currentUser.id);
+            updateOfflineStatusBanner();
+            startReconnectPolling();
+        }
+        return { ok: true, offline: true };
+    }
+
+    if (usePythonSQLite) {
+        try {
+            const res = await apiFetch('/api/items', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(item),
+                timeoutMs: ITEMS_FETCH_TIMEOUT_MS
+            });
+            if (res.status === 401) {
+                if (window.MVOffline && currentUser) {
+                    await window.MVOffline.enqueueProgressChange(currentUser.id, item, prevProgress, item.progress);
+                }
+                await handleRealAuthExpired();
+                return { ok: false, authExpired: true };
+            }
+            if (res.ok) {
+                if (window.MVOffline) {
+                    await window.MVOffline.upsertSnapshotItem(item);
+                    offlineLastSyncedAt = Date.now();
+                    updateOfflineStatusBanner();
+                }
+                return { ok: true, offline: false };
+            }
+            return { ok: false };
+        } catch (_) {
+            if (window.MVOffline && currentUser) {
+                await window.MVOffline.enqueueProgressChange(currentUser.id, item, prevProgress, item.progress);
+                offlinePendingCount = await window.MVOffline.getPendingCount(currentUser.id);
+            }
+            enterOfflineModeFromActiveSession(false);
+            return { ok: true, offline: true };
+        }
+    }
+
+    await saveItemToDB(item);
+    return { ok: true, offline: false };
+}
+
 async function saveItemToDB(item) {
     if (isReadOnlyVault()) return item;
     if (usePythonSQLite) {
-        await apiFetch('/api/items', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(item)
-        });
+        if (isOfflineMode) {
+            showToast('Offline Mode — only +/- chapter updates queue offline. Reconnect Tailscale for full edits.', 'info');
+            return item;
+        }
+        try {
+            const res = await apiFetch('/api/items', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(item),
+                timeoutMs: ITEMS_FETCH_TIMEOUT_MS
+            });
+            if (res.status === 401) {
+                await handleRealAuthExpired();
+                return item;
+            }
+            if (res.ok && window.MVOffline) {
+                await window.MVOffline.upsertSnapshotItem(item);
+                offlineLastSyncedAt = Date.now();
+            }
+        } catch (_) {
+            enterOfflineModeFromActiveSession(true);
+        }
         return item;
     }
     return new Promise((resolve) => {
@@ -456,6 +980,10 @@ async function saveItemToDB(item) {
 async function saveItemsBatchToDB(itemsList) {
     if (!itemsList || itemsList.length === 0 || isReadOnlyVault()) return;
     if (usePythonSQLite) {
+        if (isOfflineMode) {
+            showToast('Offline Mode — reconnect Tailscale to save batch changes.', 'info');
+            return;
+        }
         await apiFetch('/api/items', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -475,12 +1003,23 @@ async function saveItemsBatchToDB(itemsList) {
 async function deleteItemFromDB(id, permanent = false) {
     if (isReadOnlyVault()) return null;
     if (usePythonSQLite) {
+        if (isOfflineMode) {
+            showToast('Offline Mode — reconnect Tailscale to delete items.', 'info');
+            return null;
+        }
         const res = await apiFetch(
             `/api/items/${encodeURIComponent(id)}?permanent=${permanent ? 'true' : 'false'}`,
-            { method: 'DELETE' }
+            { method: 'DELETE', timeoutMs: ITEMS_FETCH_TIMEOUT_MS }
         );
+        if (res.status === 401) {
+            await handleRealAuthExpired();
+            return null;
+        }
         if (res.ok) {
             const d = await res.json();
+            if (permanent && window.MVOffline) {
+                await window.MVOffline.removeSnapshotItem(id);
+            }
             return d.snapshot_id || null;
         }
         return null;
@@ -500,6 +1039,10 @@ async function loadItems() {
 
 async function syncToSQLite() {
     if (!usePythonSQLite || isReadOnlyVault()) return;
+    if (isOfflineMode || offlinePendingCount > 0) {
+        await attemptReconnectSync(true);
+        return;
+    }
     await loadItems();
     if (typeof renderApp === 'function') renderApp();
     showToast('Refreshed Vault from SQLite DB!', 'success');

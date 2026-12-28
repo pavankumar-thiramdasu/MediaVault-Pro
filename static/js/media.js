@@ -1,6 +1,72 @@
 // ============================================================================
-// MediaVault Pro v6.2 — Library Rendering, Filters, Modals & Events (static/js/media.js)
+// MediaVault Pro v6.3 — Library Rendering, Filters, Cards & Events
+// (static/js/media.js)
+// Modals & Import/Export live in media-modals.js and media-data.js.
 // ============================================================================
+
+const progressBaselineMap = {};
+
+// --- CARD PROGRESS FORMATTER (OPTION B: Ch. / Ep. WHEN ONGOING, prog/total WHEN KNOWN) ---
+function getProgressPrefix(item) {
+    const u = String((item && item.progress_unit) || '').toLowerCase().trim();
+    if (u === 'chapters') return 'Ch.';
+    if (u === 'episodes') return 'Ep.';
+    if (u === 'volumes') return 'Vol.';
+    if (u === 'pages') return 'Pg.';
+    if (u === 'minutes' || u === 'percent') return '';
+    return (item && (item.type === 'manga' || item.type === 'novel')) ? 'Ch.' : 'Ep.';
+}
+
+function formatCardProgressText(item, includeUnitWhenTotal = false) {
+    const prog = int(item && item.progress);
+    const tot = int(item && item.total);
+    const u = String((item && item.progress_unit) || '').toLowerCase().trim();
+
+    if (u === 'percent') return `${prog}%`;
+    if (u === 'minutes') return tot > 0 ? `${prog}/${tot}m` : `${prog}m`;
+
+    if (tot > 0) {
+        return includeUnitWhenTotal ? `${prog}/${tot} ${getShortUnitLabel(item)}` : `${prog}/${tot}`;
+    }
+    const prefix = getProgressPrefix(item);
+    return prefix ? `${prefix} ${prog}` : String(prog);
+}
+
+function computeProgressPercent(item) {
+    const prog = int(item && item.progress);
+    const tot = int(item && item.total);
+    if (item && item.progress_unit === 'percent') return Math.min(100, Math.max(0, prog));
+    return tot > 0 ? Math.min(100, Math.max(0, Math.round((prog / tot) * 100))) : 0;
+}
+
+function syncProgressUIForItem(item) {
+    if (!item) return;
+    const idStr = String(item.id);
+    const pct = computeProgressPercent(item);
+
+    document.querySelectorAll('[data-progress-id]').forEach(el => {
+        if (el.getAttribute('data-progress-id') === idStr) {
+            const isList = el.getAttribute('data-progress-layout') === 'list';
+            el.textContent = formatCardProgressText(item, isList);
+        }
+    });
+
+    document.querySelectorAll('[data-progress-bar-id]').forEach(bar => {
+        if (bar.getAttribute('data-progress-bar-id') === idStr) {
+            bar.style.width = `${pct}%`;
+        }
+    });
+
+    if (activeDetailItem && String(activeDetailItem.id) === idStr) {
+        const dp = document.getElementById('detail-progress');
+        if (dp) dp.innerText = item.progress || 0;
+        if (typeof renderDetailLinks === 'function') renderDetailLinks(item);
+    }
+
+    if (typeof refreshCardSiteLinksForItem === 'function') {
+        refreshCardSiteLinksForItem(item);
+    }
+}
 
 // --- WEEKLY RELEASE CALENDAR MODAL ---
 function openCalendarModal() {
@@ -61,6 +127,10 @@ function spinTheWheel() {
 // --- CAPTURE INBOX ("TO REVIEW") QUICK ADD ---
 async function quickCaptureToInbox() {
     if (isReadOnlyVault()) return;
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to add new titles.', 'info');
+        return;
+    }
     const rawTitle = prompt('📥 Quick Capture to Inbox ("To Review"):\nEnter Title to save for later:');
     if (!rawTitle || !rawTitle.trim()) return;
     const rawNote = prompt('Optional: Where did this recommendation come from? (e.g. Friend, YouTube, URL, Note):') || '';
@@ -86,6 +156,10 @@ async function quickCaptureToInbox() {
 // --- LIBRARY CONSISTENCY CHECKER ---
 async function runVaultDeduplication() {
     if (isReadOnlyVault()) return;
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to run Consistency & Repair.', 'info');
+        return;
+    }
     try {
         const res = await apiFetch('/api/vault/consistency', {
             method: 'POST',
@@ -108,6 +182,10 @@ async function runVaultDeduplication() {
 // --- ATOMIC MULTI-SELECT BULK EDIT MODE ---
 function toggleBulkSelectMode() {
     if (isReadOnlyVault()) return;
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to use Bulk Edit.', 'info');
+        return;
+    }
     isBulkSelectMode = !isBulkSelectMode;
     selectedBulkIds.clear();
     updateBulkActionBar();
@@ -146,6 +224,10 @@ function updateBulkActionBar() {
 }
 
 async function executeBulkAction(updatesObj, label = 'Bulk update') {
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to apply bulk changes.', 'info');
+        return;
+    }
     if (selectedBulkIds.size === 0) {
         showToast('Select at least 1 card first!', 'error');
         return;
@@ -485,6 +567,7 @@ function extractFranchiseName(title) {
 }
 
 function renderApp() {
+    if (typeof hideSiteLinksPopover === 'function') hideSiteLinksPopover();
     const container = document.getElementById('content-container');
     if (!container) return;
     const items = getFilteredAndSortedItems();
@@ -541,9 +624,7 @@ function renderGroupBlock(container, title, items) {
     sec.className = 'space-y-3 mb-6';
     sec.innerHTML = `<div class="flex items-center space-x-2 border-b border-slate-800 pb-2"><h2 class="text-sm sm:text-base font-bold text-slate-200">${escapeHtml(title)}</h2><span class="px-2 py-0.5 text-[10px] bg-slate-800 text-slate-400 rounded-full">${items.length}</span></div>`;
     const grid = document.createElement('div');
-    grid.className = currentViewMode === 'grid'
-        ? 'grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 sm:gap-4'
-        : 'space-y-2';
+    grid.className = currentViewMode === 'grid' ? 'mv-card-grid' : 'space-y-2';
     items.forEach(i => grid.appendChild(currentViewMode === 'grid' ? createGridCard(i) : createListItem(i)));
     sec.appendChild(grid);
     container.appendChild(sec);
@@ -558,13 +639,14 @@ function createGridCard(item) {
     const readOnly = isReadOnlyVault();
     const isShared = !!item.is_shared;
     const isLocked = !!(item.sync_locked || item.local_only);
-    const prog = int(item.progress);
     const tot = int(item.total);
     const score = int(item.score);
     const unitShort = getShortUnitLabel(item);
     const seasonLbl = formatSeasonBadge(item);
-    const pct = item.progress_unit === 'percent' ? Math.min(100, prog) : (tot > 0 ? Math.min(100, Math.round((prog / tot) * 100)) : 0);
+    const pct = computeProgressPercent(item);
     const isBulkChecked = selectedBulkIds.has(item.id);
+    const progressDisplay = formatCardProgressText(item, false);
+    const cardSiteLinksHtml = (typeof renderCardSiteLinks === 'function') ? renderCardSiteLinks(item) : '';
 
     card.className = `group bg-slate-900 border ${isBulkChecked ? 'border-amber-400 ring-2 ring-amber-400/40' : 'border-slate-800 hover:border-indigo-500'} rounded-xl sm:rounded-2xl overflow-hidden shadow flex flex-col cursor-pointer transition-all relative`;
     card.onclick = (e) => {
@@ -580,15 +662,15 @@ function createGridCard(item) {
     card.innerHTML = `
         <div class="relative aspect-[2/3] w-full bg-slate-950 overflow-hidden">
             <img src="${safeThumb}" loading="lazy" class="w-full h-full object-cover group-hover:scale-105 transition-transform">
-            <span class="absolute top-1 right-1 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-bold uppercase rounded bg-slate-950/85 text-slate-200 border border-slate-800">${escapeHtml(item.status)}</span>
-            ${seasonLbl ? `<span class="absolute bottom-2 left-1 px-1.5 py-0.5 text-[8px] font-semibold rounded bg-slate-950/85 text-indigo-300 border border-slate-800">${escapeHtml(seasonLbl)}</span>` : ''}
-            ${(!isGuestMode && score > 0) ? `<span class="absolute bottom-2 right-1 px-1.5 py-0.5 text-[9px] font-bold rounded bg-amber-500/90 !text-slate-950 shadow">★ ${score}</span>` : ''}
+            <span class="absolute top-1.5 right-1.5 px-1.5 py-0.5 text-[9px] font-bold uppercase rounded bg-slate-950/85 text-slate-200 border border-slate-800">${escapeHtml(item.status)}</span>
+            ${seasonLbl ? `<span class="absolute bottom-2 left-1.5 px-1.5 py-0.5 text-[9px] font-semibold rounded bg-slate-950/85 text-indigo-300 border border-slate-800">${escapeHtml(seasonLbl)}</span>` : ''}
+            ${(!isGuestMode && score > 0) ? `<span class="absolute bottom-2 right-1.5 px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-500/90 !text-slate-950 shadow">★ ${score}</span>` : ''}
             ${isBulkSelectMode ? `
-                <div class="absolute top-1 left-1 w-5 h-5 rounded bg-slate-950/90 border ${isBulkChecked ? 'border-amber-400 bg-amber-500 !text-slate-950' : 'border-slate-600'} flex items-center justify-center text-xs font-bold">
+                <div class="absolute top-1.5 left-1.5 w-5 h-5 rounded bg-slate-950/90 border ${isBulkChecked ? 'border-amber-400 bg-amber-500 !text-slate-950' : 'border-slate-600'} flex items-center justify-center text-xs font-bold">
                     ${isBulkChecked ? '✓' : ''}
                 </div>
             ` : (!readOnly ? `
-                <div class="no-click absolute top-1 left-1 flex items-center gap-1">
+                <div class="no-click absolute top-1.5 left-1.5 flex items-center gap-1">
                     <button type="button" onclick="toggleItemShare('${safeIdJs}')" title="${isShared ? 'Shared' : 'Private'}"
                             class="p-1 rounded-md border ${isShared ? 'bg-purple-600/90 !text-white border-purple-400' : 'bg-slate-950/80 text-slate-400 border-slate-800 hover:text-white'}">
                         <i data-lucide="share-2" class="w-3 h-3"></i>
@@ -597,28 +679,32 @@ function createGridCard(item) {
                 </div>
             ` : '')}
             <div class="absolute bottom-0 left-0 right-0 h-1 bg-slate-950/90">
-                <div class="h-full bg-indigo-500 transition-all" style="width: ${pct}%"></div>
+                <div data-progress-bar-id="${safeIdAttr}" class="h-full bg-indigo-500 transition-all" style="width: ${pct}%"></div>
             </div>
         </div>
-        <div class="p-1.5 sm:p-2.5 flex-1 flex flex-col justify-between space-y-1">
-            <div>
-                <h3 class="font-bold text-[10px] sm:text-sm text-slate-100 line-clamp-1">${escapeHtml(item.title)}</h3>
-                ${(!isGuestMode && item.notes) ? `<p class="text-[9px] text-amber-400/90 line-clamp-1">📝 ${formatNotesWithSpoilers(item.notes)}</p>` : (item.altTitles ? `<p class="text-[8px] sm:text-xs text-slate-400 font-mono line-clamp-1">${escapeHtml(item.altTitles)}</p>` : '')}
+        <div class="p-2 sm:p-3 flex-1 flex flex-col justify-between gap-2">
+            <div class="space-y-0.5">
+                <h3 title="${escapeHtml(item.title)}" class="font-bold text-xs sm:text-sm text-slate-100 line-clamp-2 leading-snug">${escapeHtml(item.title)}</h3>
+                ${item.altTitles ? `<p title="${escapeHtml(item.altTitles)}" class="text-[10px] sm:text-xs text-slate-400 font-mono line-clamp-1">${escapeHtml(item.altTitles)}</p>` : ''}
+                ${(!isGuestMode && item.notes) ? `<p class="text-[10px] text-amber-400/90 line-clamp-1">📝 ${formatNotesWithSpoilers(item.notes)}</p>` : ''}
             </div>
-            <div class="flex items-center justify-between no-click pt-1 border-t border-slate-800">
+            <div class="mv-card-footer no-click">
                 ${item.is_trashed ? `
-                    <button type="button" onclick="restoreItemFromTrash('${safeIdJs}')" class="px-2 py-0.5 bg-emerald-600 !text-white rounded text-[9px] font-semibold">Restore</button>
-                    <button type="button" onclick="permanentlyDeleteItem('${safeIdJs}')" class="px-2 py-0.5 bg-red-600 !text-white rounded text-[9px] font-semibold">Delete Forever</button>
+                    <button type="button" onclick="restoreItemFromTrash('${safeIdJs}')" class="px-2 py-0.5 bg-emerald-600 !text-white rounded text-[10px] font-semibold">Restore</button>
+                    <button type="button" onclick="permanentlyDeleteItem('${safeIdJs}')" class="px-2 py-0.5 bg-red-600 !text-white rounded text-[10px] font-semibold">Delete</button>
                 ` : (readOnly ? `
-                    <span class="text-[9px] sm:text-xs font-bold text-indigo-400">${prog}/${tot || '?'} ${escapeHtml(unitShort)}</span>
-                    <button type="button" onclick="copyByIdToMyVault('${safeIdJs}')" class="px-1.5 py-0.5 bg-purple-600 !text-white rounded text-[9px] font-semibold">+ Copy</button>
+                    <span class="text-[10px] sm:text-xs font-bold text-indigo-400 whitespace-nowrap">${escapeHtml(formatCardProgressText(item, true))}</span>
+                    <button type="button" onclick="copyByIdToMyVault('${safeIdJs}')" class="px-2 py-0.5 bg-purple-600 !text-white rounded text-[10px] font-semibold shrink-0">+ Copy</button>
                 ` : `
-                    <div class="flex items-center space-x-1 bg-slate-950 p-0.5 rounded border border-slate-800">
-                        <button type="button" onclick="adjustProgress('${safeIdJs}', -1)" class="p-0.5 hover:bg-slate-800 text-slate-300 rounded"><i data-lucide="minus" class="w-2.5 h-2.5"></i></button>
-                        <span data-progress-id="${safeIdAttr}" class="text-[9px] sm:text-xs font-bold text-indigo-400 px-0.5">${prog}/${tot || '?'}</span>
-                        <button type="button" onclick="adjustProgress('${safeIdJs}', 1)" class="p-0.5 bg-indigo-600 !text-white rounded"><i data-lucide="plus" class="w-2.5 h-2.5"></i></button>
+                    <div class="flex items-center space-x-1 bg-slate-950 p-0.5 rounded border border-slate-800 shrink-0">
+                        <button type="button" onclick="adjustProgress('${safeIdJs}', -1)" class="p-0.5 hover:bg-slate-800 text-slate-300 rounded" title="Decrease progress"><i data-lucide="minus" class="w-3 h-3"></i></button>
+                        <button type="button" data-progress-id="${safeIdAttr}" data-progress-layout="grid"
+                                onclick="event.stopPropagation(); openInlineProgressEditor(this, '${safeIdJs}', false)"
+                                title="Click to type chapter / episode number directly"
+                                class="mv-progress-editable text-[10px] sm:text-xs font-bold text-indigo-400 px-1 whitespace-nowrap">${escapeHtml(progressDisplay)}</button>
+                        <button type="button" onclick="adjustProgress('${safeIdJs}', 1)" class="p-0.5 bg-indigo-600 !text-white rounded" title="Increase progress"><i data-lucide="plus" class="w-3 h-3"></i></button>
                     </div>
-                    <span class="text-[8px] text-slate-500 hidden sm:inline">${escapeHtml(unitShort)}</span>
+                    ${cardSiteLinksHtml || (tot > 0 ? `<span class="text-[9px] text-slate-500 hidden sm:inline shrink-0">${escapeHtml(unitShort)}</span>` : '')}
                 `)}
             </div>
         </div>
@@ -640,7 +726,10 @@ function createListItem(item) {
     const isShared = !!item.is_shared;
     const score = int(item.score);
     const seasonLbl = formatSeasonBadge(item);
-    const unitShort = getShortUnitLabel(item);
+    const progressDisplay = formatCardProgressText(item, true);
+    const cardSiteLinksHtml = (!item.is_trashed && typeof renderCardSiteLinks === 'function')
+        ? renderCardSiteLinks(item)
+        : '';
 
     row.className = 'group bg-slate-900 border border-slate-800 hover:border-indigo-500 rounded-xl p-3 flex items-center justify-between gap-4 cursor-pointer';
     row.onclick = (e) => {
@@ -657,25 +746,33 @@ function createListItem(item) {
             <img src="${safeThumb}" loading="lazy" class="w-12 h-16 object-cover rounded border border-slate-800 shrink-0">
             <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 flex-wrap">
-                    <h3 class="font-bold text-sm text-slate-200 truncate">${escapeHtml(item.title)}</h3>
+                    <h3 title="${escapeHtml(item.title)}" class="font-bold text-sm text-slate-200 truncate">${escapeHtml(item.title)}</h3>
                     ${seasonLbl ? `<span class="px-1.5 py-0.5 text-[10px] bg-slate-950 text-indigo-300 border border-slate-800 rounded">${escapeHtml(seasonLbl)}</span>` : ''}
                     ${(!isGuestMode && score > 0) ? `<span class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">★ ${score}</span>` : ''}
                 </div>
                 <p class="text-xs text-slate-400 font-mono truncate">${(!isGuestMode && item.notes) ? `📝 ${formatNotesWithSpoilers(item.notes)}` : escapeHtml(item.altTitles || '')}</p>
             </div>
         </div>
-        <div class="flex items-center space-x-2 no-click">
+        <div class="flex items-center space-x-2 no-click shrink-0">
+            ${cardSiteLinksHtml}
             ${!readOnly ? `
                 <button type="button" onclick="toggleItemShare('${safeIdJs}')" class="p-1.5 rounded-lg border ${isShared ? 'bg-purple-600/20 text-purple-300 border-purple-500/40' : 'bg-slate-950 text-slate-500 border-slate-800'}">
                     <i data-lucide="share-2" class="w-3.5 h-3.5"></i>
                 </button>
             ` : ''}
             <span class="text-xs px-2 py-1 rounded bg-slate-950 text-slate-300 border border-slate-800">${escapeHtml(item.status)}</span>
-            <div class="flex items-center space-x-1 bg-slate-950 p-1 rounded border border-slate-800">
-                <button type="button" onclick="adjustProgress('${safeIdJs}', -1)" class="p-1 text-slate-300"><i data-lucide="minus" class="w-3 h-3"></i></button>
-                <span data-progress-id="${safeIdAttr}" class="text-xs font-bold text-indigo-400 px-2">${item.progress || 0}/${item.total || '?'} ${escapeHtml(unitShort)}</span>
-                <button type="button" onclick="adjustProgress('${safeIdJs}', 1)" class="p-1 bg-indigo-600 !text-white rounded"><i data-lucide="plus" class="w-3 h-3"></i></button>
-            </div>
+            ${readOnly ? `
+                <span class="text-xs font-bold text-indigo-400 px-2 whitespace-nowrap">${escapeHtml(progressDisplay)}</span>
+            ` : `
+                <div class="flex items-center space-x-1 bg-slate-950 p-1 rounded border border-slate-800">
+                    <button type="button" onclick="adjustProgress('${safeIdJs}', -1)" class="p-1 text-slate-300" title="Decrease progress"><i data-lucide="minus" class="w-3 h-3"></i></button>
+                    <button type="button" data-progress-id="${safeIdAttr}" data-progress-layout="list"
+                            onclick="event.stopPropagation(); openInlineProgressEditor(this, '${safeIdJs}', false)"
+                            title="Click to type chapter / episode number directly"
+                            class="mv-progress-editable text-xs font-bold text-indigo-400 px-2 whitespace-nowrap">${escapeHtml(progressDisplay)}</button>
+                    <button type="button" onclick="adjustProgress('${safeIdJs}', 1)" class="p-1 bg-indigo-600 !text-white rounded" title="Increase progress"><i data-lucide="plus" class="w-3 h-3"></i></button>
+                </div>
+            `}
         </div>
     `;
     const imgEl = row.querySelector('img');
@@ -685,43 +782,186 @@ function createListItem(item) {
     return row;
 }
 
-// --- OPTIMISTIC PROGRESS UPDATE WITH INSTANT UNDO TOAST ---
+// --- CLICK-TO-TYPE INLINE CHAPTER / EPISODE EDITOR (CARDS & DETAIL MODAL) ---
+function openInlineProgressEditor(triggerEl, id, isDetailModal = false) {
+    if (!triggerEl || isReadOnlyVault()) return;
+    if (triggerEl.dataset.editing === '1') return;
+
+    const item = mediaItems.find(i => i.id === id);
+    if (!item) return;
+
+    triggerEl.dataset.editing = '1';
+    const currentProg = Math.max(0, parseInt(item.progress, 10) || 0);
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.inputMode = 'numeric';
+    input.pattern = '[0-9]*';
+    input.value = String(currentProg);
+    input.setAttribute('aria-label', `Set progress for ${item.title}`);
+    input.className = isDetailModal
+        ? 'mv-progress-inline-input mv-progress-inline-input-detail'
+        : 'mv-progress-inline-input';
+
+    triggerEl.classList.add('hidden');
+    triggerEl.insertAdjacentElement('afterend', input);
+
+    requestAnimationFrame(() => {
+        input.focus();
+        input.select();
+    });
+
+    let finished = false;
+    const closeEditor = (shouldCommit) => {
+        if (finished) return;
+        finished = true;
+
+        const rawVal = input.value.trim();
+        input.remove();
+        triggerEl.classList.remove('hidden');
+        delete triggerEl.dataset.editing;
+
+        if (!shouldCommit || rawVal === '') return;
+        const parsed = parseInt(rawVal.replace(/[^0-9]/g, ''), 10);
+        if (Number.isNaN(parsed) || parsed < 0) return;
+        setProgressDirect(id, parsed);
+    };
+
+    input.addEventListener('click', (ev) => ev.stopPropagation());
+    input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeEditor(true);
+        } else if (ev.key === 'Escape') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeEditor(false);
+        }
+    });
+    input.addEventListener('blur', () => closeEditor(true));
+}
+
+async function setProgressDirect(id, newValue) {
+    if (isReadOnlyVault()) return;
+    const item = mediaItems.find(i => i.id === id);
+    if (!item) return;
+
+    const targetProg = Math.max(0, parseInt(newValue, 10));
+    if (Number.isNaN(targetProg)) return;
+
+    const prevProg = Math.max(0, parseInt(item.progress, 10) || 0);
+    const prevConsumed = item.last_consumed_at || '';
+
+    const pendingBase = progressBaselineMap[id];
+    const snapBaseProg = pendingBase ? pendingBase.progress : prevProg;
+    const snapBaseConsumed = pendingBase ? pendingBase.lastConsumedAt : prevConsumed;
+    clearTimeout(progressSaveTimers[id]);
+    delete progressBaselineMap[id];
+
+    if (targetProg === prevProg && !pendingBase) return;
+
+    item.progress = targetProg;
+    item.last_consumed_at = new Date().toISOString().slice(0, 10);
+
+    syncProgressUIForItem(item);
+    if (typeof hideSiteLinksPopover === 'function') {
+        hideSiteLinksPopover();
+    }
+
+    const saveRes = (typeof saveProgressWithOfflineFallback === 'function')
+        ? await saveProgressWithOfflineFallback(item, snapBaseProg)
+        : { ok: true, offline: false };
+
+    if (!saveRes || !saveRes.ok) return;
+
+    const progressLabel = formatCardProgressText(item, false);
+    const toastMsg = saveRes.offline
+        ? `Queued offline: "${item.title}" → ${progressLabel} (will sync when Tailscale reconnects)`
+        : `Updated "${item.title}" → ${progressLabel}`;
+
+    showToast(toastMsg, 'info', async () => {
+        const beforeUndoProg = parseInt(item.progress, 10) || 0;
+        item.progress = snapBaseProg;
+        item.last_consumed_at = snapBaseConsumed;
+
+        if (typeof saveProgressWithOfflineFallback === 'function') {
+            await saveProgressWithOfflineFallback(item, beforeUndoProg);
+        } else {
+            await saveItemToDB(item);
+        }
+        syncProgressUIForItem(item);
+        showToast(`Reverted "${item.title}" back to ${snapBaseProg}`, 'info');
+    });
+
+    clearTimeout(autoSyncTimers[id]);
+    autoSyncTimers[id] = setTimeout(() => {
+        if (typeof isOfflineMode !== 'undefined' && isOfflineMode) return;
+        if (typeof autoPushSingleItemIfConnected === 'function') {
+            autoPushSingleItemIfConnected(item);
+        }
+    }, 4000);
+}
+
+// --- OPTIMISTIC PROGRESS UPDATE WITH INSTANT UNDO & OFFLINE QUEUE FALLBACK ---
 function adjustProgress(id, delta) {
     if (isReadOnlyVault()) return;
     const item = mediaItems.find(i => i.id === id);
     if (!item) return;
+
     const prevProg = parseInt(item.progress, 10) || 0;
     const prevConsumed = item.last_consumed_at || '';
+
+    // Capture the pre-burst baseline across rapid +/- taps so offline coalescing
+    // and Undo always know the exact starting chapter before this tap sequence.
+    if (!(id in progressBaselineMap)) {
+        progressBaselineMap[id] = { progress: prevProg, lastConsumedAt: prevConsumed };
+    }
+    const burstBase = progressBaselineMap[id];
 
     item.progress = Math.max(0, prevProg + delta);
     item.last_consumed_at = new Date().toISOString().slice(0, 10);
 
-    document.querySelectorAll('[data-progress-id]').forEach(el => {
-        if (el.getAttribute('data-progress-id') === String(id)) {
-            el.textContent = `${item.progress || 0}/${item.total || '?'}`;
-        }
-    });
-    if (activeDetailItem && activeDetailItem.id === id) {
-        document.getElementById('detail-progress').innerText = item.progress;
+    syncProgressUIForItem(item);
+    if (typeof hideSiteLinksPopover === 'function') {
+        hideSiteLinksPopover();
     }
 
     clearTimeout(progressSaveTimers[id]);
     progressSaveTimers[id] = setTimeout(async () => {
-        await saveItemToDB(item);
-        showToast(`Updated "${item.title}" → ${item.progress}/${item.total || '?'}`, 'info', async () => {
-            item.progress = prevProg;
-            item.last_consumed_at = prevConsumed;
-            await saveItemToDB(item);
-            renderApp();
-            if (activeDetailItem && activeDetailItem.id === id) {
-                document.getElementById('detail-progress').innerText = item.progress;
+        const snapBaseProg = burstBase.progress;
+        const snapBaseConsumed = burstBase.lastConsumedAt;
+        delete progressBaselineMap[id];
+
+        const saveRes = (typeof saveProgressWithOfflineFallback === 'function')
+            ? await saveProgressWithOfflineFallback(item, snapBaseProg)
+            : { ok: true, offline: false };
+
+        if (!saveRes || !saveRes.ok) return;
+
+        const progressLabel = formatCardProgressText(item, false);
+        const toastMsg = saveRes.offline
+            ? `Queued offline: "${item.title}" → ${progressLabel} (will sync when Tailscale reconnects)`
+            : `Updated "${item.title}" → ${progressLabel}`;
+
+        showToast(toastMsg, 'info', async () => {
+            const beforeUndoProg = parseInt(item.progress, 10) || 0;
+            item.progress = snapBaseProg;
+            item.last_consumed_at = snapBaseConsumed;
+
+            if (typeof saveProgressWithOfflineFallback === 'function') {
+                await saveProgressWithOfflineFallback(item, beforeUndoProg);
+            } else {
+                await saveItemToDB(item);
             }
-            showToast(`Reverted "${item.title}" back to ${prevProg}`, 'info');
+            syncProgressUIForItem(item);
+            showToast(`Reverted "${item.title}" back to ${snapBaseProg}`, 'info');
         });
     }, 350);
 
     clearTimeout(autoSyncTimers[id]);
     autoSyncTimers[id] = setTimeout(() => {
+        if (typeof isOfflineMode !== 'undefined' && isOfflineMode) return;
         if (typeof autoPushSingleItemIfConnected === 'function') {
             autoPushSingleItemIfConnected(item);
         }
@@ -731,6 +971,10 @@ function adjustProgress(id, delta) {
 // --- ARCHIVE / SNOOZE, SOFT TRASH & REWATCH RESET WIZARD ---
 async function toggleItemArchive(id) {
     if (isReadOnlyVault()) return;
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to snooze or unsnooze items.', 'info');
+        return;
+    }
     const item = mediaItems.find(i => i.id === id);
     if (!item) return;
     item.is_archived = !item.is_archived;
@@ -743,6 +987,10 @@ async function toggleItemArchive(id) {
 
 async function restoreItemFromTrash(id) {
     if (isReadOnlyVault()) return;
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to restore items.', 'info');
+        return;
+    }
     const item = mediaItems.find(i => i.id === id);
     if (!item) return;
     item.is_trashed = false;
@@ -754,6 +1002,10 @@ async function restoreItemFromTrash(id) {
 
 async function permanentlyDeleteItem(id) {
     if (isReadOnlyVault()) return;
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to delete items.', 'info');
+        return;
+    }
     if (!confirm('Permanently delete this entry forever?')) return;
     const snapId = await deleteItemFromDB(id, true);
     await loadItems();
@@ -763,6 +1015,10 @@ async function permanentlyDeleteItem(id) {
 
 async function startRewatchWizard(id) {
     if (isReadOnlyVault()) return;
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to start a rewatch/reread.', 'info');
+        return;
+    }
     const item = mediaItems.find(i => i.id === id);
     if (!item) return;
     const prevCopy = { ...item };
@@ -783,6 +1039,10 @@ async function startRewatchWizard(id) {
 
 async function restoreFieldToApiDefault(itemId, fieldName) {
     if (!usePythonSQLite || isReadOnlyVault()) return;
+    if (typeof isOfflineMode !== 'undefined' && isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to reset fields.', 'info');
+        return;
+    }
     const res = await apiFetch('/api/items/restore-field', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -796,786 +1056,6 @@ async function restoreFieldToApiDefault(itemId, fieldName) {
         showToast(data.message, 'success');
     } else {
         showToast(data.message || 'Could not restore field', 'error');
-    }
-}
-
-// --- RICHER STATS MODAL ---
-function openStatsModal() {
-    const activeItems = mediaItems.filter(i => !i.is_trashed);
-    document.getElementById('stat-total-anime').innerText = activeItems.filter(i => i.type === 'anime').length;
-    document.getElementById('stat-total-manga').innerText = activeItems.filter(i => i.type === 'manga').length;
-    if (document.getElementById('stat-total-novel')) {
-        document.getElementById('stat-total-novel').innerText = activeItems.filter(i => i.type === 'novel').length;
-    }
-    document.getElementById('stat-total-movies').innerText = activeItems.filter(i => i.type === 'movie').length;
-    document.getElementById('stat-total-tv').innerText = activeItems.filter(i => i.type === 'tv').length;
-
-    let totalEps = 0, totalChaps = 0, totalMinutes = 0, totalRewatches = 0;
-    const scoreDist = { 10: 0, 9: 0, 8: 0, 7: 0, 6: 0, 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
-    let scoredSum = 0, scoredCnt = 0;
-
-    activeItems.forEach(i => {
-        const p = int(i.progress || 0);
-        const rw = int(i.rewatch_count || 0);
-        totalRewatches += rw;
-        const multiplier = 1 + rw;
-
-        if (i.type === 'manga' || i.type === 'novel') {
-            totalChaps += p * multiplier;
-            totalMinutes += (p * multiplier) * 4;
-        } else if (i.type === 'movie') {
-            totalEps += p * multiplier;
-            totalMinutes += (p * multiplier) * 115;
-        } else {
-            totalEps += p * multiplier;
-            totalMinutes += (p * multiplier) * 24;
-        }
-
-        const sc = int(i.score || 0);
-        if (sc >= 1 && sc <= 10) {
-            scoreDist[sc] = (scoreDist[sc] || 0) + 1;
-            scoredSum += sc;
-            scoredCnt += 1;
-        }
-    });
-
-    const totalHours = Math.round(totalMinutes / 60);
-    const avgScore = scoredCnt > 0 ? (scoredSum / scoredCnt).toFixed(2) : '—';
-
-    const deepMetricsEl = document.getElementById('stat-deep-consumption-metrics');
-    if (deepMetricsEl) {
-        deepMetricsEl.innerHTML = `
-            <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
-                <p class="text-[10px] text-slate-400 uppercase font-semibold">Total Episodes Watched</p>
-                <p class="text-lg font-bold text-indigo-400 mt-0.5">${totalEps.toLocaleString()}</p>
-            </div>
-            <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
-                <p class="text-[10px] text-slate-400 uppercase font-semibold">Chapters / Vols Read</p>
-                <p class="text-lg font-bold text-purple-400 mt-0.5">${totalChaps.toLocaleString()}</p>
-            </div>
-            <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
-                <p class="text-[10px] text-slate-400 uppercase font-semibold">Est. Watch/Read Time</p>
-                <p class="text-lg font-bold text-emerald-400 mt-0.5">${totalHours.toLocaleString()} hrs <span class="text-[10px] text-slate-400 font-normal">(${(totalHours / 24).toFixed(1)}d)</span></p>
-            </div>
-            <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
-                <p class="text-[10px] text-slate-400 uppercase font-semibold">Avg Score • Rewatches</p>
-                <p class="text-lg font-bold text-amber-400 mt-0.5">★ ${avgScore} <span class="text-[10px] text-slate-400 font-normal">• 🔄 ${totalRewatches}</span></p>
-            </div>
-        `;
-    }
-
-    const scoreChartEl = document.getElementById('stat-score-distribution');
-    if (scoreChartEl) {
-        const maxScoreBucket = Math.max(1, ...Object.values(scoreDist));
-        scoreChartEl.innerHTML = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(star => {
-            const cnt = scoreDist[star] || 0;
-            const widthPct = Math.round((cnt / maxScoreBucket) * 100);
-            return `
-                <div class="flex items-center gap-2 text-xs">
-                    <span class="w-10 text-right font-bold text-amber-400">★ ${star}</span>
-                    <div class="flex-1 h-3 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
-                        <div class="h-full bg-gradient-to-r from-indigo-500 to-amber-400 transition-all" style="width: ${widthPct}%"></div>
-                    </div>
-                    <span class="w-8 text-[11px] text-slate-400 font-mono">${cnt}</span>
-                </div>
-            `;
-        }).join('');
-    }
-
-    const stCounts = {};
-    activeItems.forEach(i => { stCounts[i.status] = (stCounts[i.status] || 0) + 1; });
-    document.getElementById('stat-status-breakdown').innerHTML = Object.entries(stCounts).map(([st, cnt]) => `
-        <div class="bg-slate-900 p-3 rounded-lg border border-slate-800">
-            <p class="text-[11px] text-slate-400">${escapeHtml(st)}</p>
-            <p class="text-lg font-bold text-white mt-0.5">${cnt}</p>
-        </div>
-    `).join('') || '<p class="text-xs text-slate-500">No data</p>';
-
-    const genreCounts = {};
-    activeItems.forEach(i => (i.genres || []).forEach(g => { genreCounts[g] = (genreCounts[g] || 0) + 1; }));
-    document.getElementById('stat-genres-breakdown').innerHTML = Object.entries(genreCounts)
-        .sort((a, b) => b[1] - a[1])
-        .map(([g, c]) => `<span class="px-2.5 py-1 text-xs bg-slate-900 text-slate-300 border border-slate-800 rounded-lg">${escapeHtml(g)} (${c})</span>`)
-        .join('') || '<p class="text-xs text-slate-500">No genres</p>';
-
-    document.getElementById('stats-modal').classList.remove('hidden');
-}
-
-function closeStatsModal() {
-    closeModalById('stats-modal');
-}
-
-// --- DETAIL MODAL & EDIT MODAL ---
-function refreshDetailShareBadge(item) {
-    const sBadge = document.getElementById('detail-shared-badge');
-    const sBtnText = document.getElementById('detail-toggle-share-text');
-    if (!sBadge || !sBtnText) return;
-    if (item.is_shared) {
-        sBadge.innerText = 'Shared';
-        sBadge.className = 'px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/30';
-        sBtnText.innerText = 'Unshare';
-    } else {
-        sBadge.innerText = 'Private';
-        sBadge.className = 'px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-slate-800 text-slate-400';
-        sBtnText.innerText = 'Share Title';
-    }
-}
-
-async function openDetailModal(id) {
-    const item = mediaItems.find(i => i.id === id);
-    if (!item) return;
-    activeDetailItem = item;
-    const readOnly = isReadOnlyVault();
-
-    const fallbackCover = 'https://placehold.co/200x300';
-    document.getElementById('detail-img').src = sanitizeExternalUrl(item.thumbnail, fallbackCover);
-    document.getElementById('detail-title').innerText = item.title;
-    const altC = document.getElementById('detail-alt-container');
-    if (item.altTitles) {
-        altC.classList.remove('hidden');
-        document.getElementById('detail-alt-titles').innerText = item.altTitles;
-    } else {
-        altC.classList.add('hidden');
-    }
-
-    const scoreBadge = document.getElementById('detail-score-badge');
-    if (scoreBadge) {
-        if (!isGuestMode && int(item.score) > 0) {
-            scoreBadge.innerText = `★ ${item.score} / 10`;
-            scoreBadge.classList.remove('hidden');
-        } else {
-            scoreBadge.classList.add('hidden');
-        }
-    }
-
-    const notesBox = document.getElementById('detail-notes-box');
-    if (notesBox) {
-        const parts = [];
-        if (!isGuestMode && item.notes && item.notes.trim()) {
-            parts.push(`📝 Note: ${formatNotesWithSpoilers(item.notes)}`);
-        }
-        if (item.adaptation_note && item.adaptation_note.trim()) {
-            parts.push(`📖 Adaptation / Novel Checkpoint: ${escapeHtml(item.adaptation_note)}`);
-        }
-        if (item.drop_reason && item.drop_reason.trim()) {
-            parts.push(`⏸️ Drop/Hold Reason: ${escapeHtml(item.drop_reason)}`);
-        }
-        if (parts.length > 0) {
-            notesBox.innerHTML = parts.join('<br>');
-            notesBox.classList.remove('hidden');
-        } else {
-            notesBox.classList.add('hidden');
-        }
-    }
-
-    const metaDatesEl = document.getElementById('detail-history-meta');
-    if (metaDatesEl) {
-        const metaPills = [];
-        const sBadge = formatSeasonBadge(item);
-        if (sBadge) metaPills.push(`🗓️ Season: ${sBadge}`);
-        if (int(item.rewatch_count) > 0) metaPills.push(`🔄 Rewatches: ${item.rewatch_count}`);
-        if (item.started_at) metaPills.push(`▶️ Started: ${item.started_at}`);
-        if (item.completed_at) metaPills.push(`✓ Finished: ${item.completed_at}`);
-        if (item.last_consumed_at) metaPills.push(`🕒 Last Active: ${item.last_consumed_at}`);
-        if (item.sync_locked || item.local_only) metaPills.push(`🔒 ${item.local_only ? 'Local-Only (Excluded from Push)' : 'Sync-Locked'}`);
-        metaDatesEl.innerHTML = metaPills.map(p => `<span class="px-2 py-1 bg-slate-950 border border-slate-800 rounded text-[11px] text-slate-300">${escapeHtml(p)}</span>`).join('');
-    }
-
-    const provBox = document.getElementById('detail-provenance-box');
-    if (provBox) {
-        const prov = item.provenance || {};
-        const provEntries = Object.entries(prov).map(([k, v]) => `${k}: ${v.source} (${v.at})`);
-        if (provEntries.length > 0 && !readOnly) {
-            provBox.innerHTML = `
-                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-                    <span>Field Provenance: <code class="text-slate-300">${escapeHtml(provEntries.join(' • '))}</code></span>
-                    ${(item.anilistId || item.malId) ? `<button type="button" onclick="restoreFieldToApiDefault('${escapeJsString(item.id)}', 'title')" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Reset Title to API</button>` : ''}
-                </div>
-            `;
-            provBox.classList.remove('hidden');
-        } else {
-            provBox.classList.add('hidden');
-        }
-    }
-
-    document.getElementById('copy-title-btn').onclick = () => copyToClipboard(item.title);
-    document.getElementById('detail-description').innerText = item.description || 'No description available.';
-    document.getElementById('detail-type-badge').innerText = item.type === 'novel' ? 'Light / Web Novel' : item.type;
-    document.getElementById('detail-status-badge').innerText = item.status;
-    refreshDetailShareBadge(item);
-
-    document.getElementById('detail-progress').innerText = item.progress || 0;
-    document.getElementById('detail-total').innerText = item.total || '?';
-    document.getElementById('detail-unit-label').innerText = item.progress_unit || ((item.type === 'manga' || item.type === 'novel') ? 'chapters' : 'episodes');
-
-    document.getElementById('detail-btn-minus').onclick = () => adjustProgress(item.id, -1);
-    document.getElementById('detail-btn-plus').onclick = () => adjustProgress(item.id, 1);
-
-    const rewatchBtn = document.getElementById('detail-rewatch-btn');
-    if (rewatchBtn) {
-        rewatchBtn.classList.toggle('hidden', readOnly);
-        rewatchBtn.onclick = () => startRewatchWizard(item.id);
-    }
-
-    const archiveBtn = document.getElementById('detail-archive-btn');
-    if (archiveBtn) {
-        archiveBtn.classList.toggle('hidden', readOnly);
-        archiveBtn.innerText = item.is_archived ? 'Unsnooze' : '💤 Snooze';
-        archiveBtn.onclick = () => toggleItemArchive(item.id);
-    }
-
-    document.getElementById('detail-progress-actions').classList.toggle('hidden', readOnly);
-    document.getElementById('detail-delete-btn').classList.toggle('hidden', readOnly);
-    document.getElementById('detail-edit-btn').classList.toggle('hidden', readOnly);
-
-    const shareToggleBtn = document.getElementById('detail-toggle-share-btn');
-    shareToggleBtn.classList.toggle('hidden', readOnly);
-    shareToggleBtn.onclick = () => toggleItemShare(item.id);
-
-    const cloneBtn = document.getElementById('detail-clone-btn');
-    cloneBtn.classList.toggle('hidden', !readOnly);
-    cloneBtn.onclick = () => copySharedItemToMyVault(item);
-
-    document.getElementById('detail-genres').innerHTML = (item.genres || []).map(g => `<span class="px-2 py-1 text-xs bg-slate-950 border border-slate-800 text-slate-300 rounded">${escapeHtml(g)}</span>`).join('') || '<span class="text-xs text-slate-500">None</span>';
-
-    const linksBox = document.getElementById('detail-links');
-    linksBox.innerHTML = item.links ? item.links.split('\n').filter(Boolean).map(l => {
-        let name = l, url = l.trim();
-        if (l.includes('http')) {
-            const parts = l.split(/:(.+)/);
-            if (parts.length >= 2 && !parts[0].startsWith('http')) { name = parts[0].trim(); url = parts[1].trim(); }
-        }
-        const safeLinkUrl = sanitizeExternalUrl(url, '#');
-        return `<a href="${escapeHtml(safeLinkUrl)}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 bg-slate-950 border border-slate-800 text-indigo-400 rounded text-xs flex items-center gap-1"><i data-lucide="external-link" class="w-3.5 h-3.5"></i> ${escapeHtml(name)}</a>`;
-    }).join('') : '<span class="text-xs text-slate-500">No links</span>';
-
-    document.getElementById('detail-delete-btn').onclick = async () => {
-        const snapId = await deleteItemFromDB(item.id, false);
-        await loadItems();
-        renderApp();
-        closeDetailModal();
-        showToast(`Moved "${item.title}" to Trash`, 'info', snapId);
-    };
-    document.getElementById('detail-edit-btn').onclick = () => { closeDetailModal(); openEditModal(item.id); };
-    document.getElementById('detail-sync-anilist-btn').onclick = () => syncSingleToAniList(item);
-    document.getElementById('detail-sync-mal-btn').onclick = () => syncSingleToMAL(item);
-    document.getElementById('detail-sync-simkl-btn').onclick = () => syncSingleToSimkl(item);
-    document.getElementById('detail-sync-trakt-btn').onclick = () => syncSingleToTrakt(item);
-
-    switchDetailTab('overview');
-    document.getElementById('detail-modal').classList.remove('hidden');
-    if (typeof lucide !== 'undefined') lucide.createIcons();
-}
-
-function closeDetailModal() {
-    closeModalById('detail-modal');
-}
-
-function switchDetailTab(tab) {
-    ['overview', 'characters', 'staff', 'stats'].forEach(t => {
-        const el = document.getElementById(`detail-tab-${t}`);
-        const btn = document.getElementById(`detail-tab-btn-${t}`);
-        if (t === tab) {
-            if (el) el.classList.remove('hidden');
-            if (btn) btn.className = "px-4 py-2.5 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500";
-        } else {
-            if (el) el.classList.add('hidden');
-            if (btn) btn.className = "px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white";
-        }
-    });
-}
-
-function populateEditStatusOptions(type, selectedStatus = null) {
-    const sSel = document.getElementById('edit-status');
-    if (!sSel) return;
-    const statuses = getStatusesForType(type);
-    sSel.innerHTML = statuses.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
-    if (selectedStatus && statuses.includes(selectedStatus)) sSel.value = selectedStatus;
-}
-
-function openEditModal(id = null) {
-    if (isReadOnlyVault()) return;
-    document.getElementById('edit-form').reset();
-
-    const matchBox = document.getElementById('edit-match-results');
-    if (matchBox) {
-        matchBox.innerHTML = '';
-        matchBox.classList.add('hidden');
-    }
-    const matchIn = document.getElementById('edit-match-query');
-    if (matchIn) matchIn.value = '';
-    editMatchCandidates = [];
-
-    if (id) {
-        const item = mediaItems.find(i => i.id === id);
-        if (item) {
-            document.getElementById('edit-modal-heading').innerText = 'Edit Entry';
-            document.getElementById('edit-id').value = item.id;
-            document.getElementById('edit-type').value = item.type || currentType;
-            populateEditStatusOptions(item.type || currentType, item.status);
-            document.getElementById('edit-anilist-id').value = item.anilistId || '';
-            document.getElementById('edit-mal-id').value = item.malId || '';
-            document.getElementById('edit-simkl-id').value = item.simklId || '';
-            document.getElementById('edit-trakt-id').value = item.traktId || '';
-            document.getElementById('edit-tmdb-id').value = item.tmdbId || '';
-            document.getElementById('edit-imdb-id').value = item.imdbId || '';
-            document.getElementById('edit-title').value = item.title || '';
-            document.getElementById('edit-alt-titles').value = item.altTitles || '';
-            document.getElementById('edit-thumbnail').value = item.thumbnail || '';
-            document.getElementById('edit-progress').value = item.progress || 0;
-            document.getElementById('edit-total').value = item.total || 0;
-            if (document.getElementById('edit-progress-unit')) {
-                document.getElementById('edit-progress-unit').value = String(item.progress_unit || ((item.type === 'manga' || item.type === 'novel') ? 'chapters' : 'episodes')).toLowerCase().trim();
-            }
-            if (document.getElementById('edit-score')) document.getElementById('edit-score').value = item.score || 0;
-            if (document.getElementById('edit-rewatch-count')) document.getElementById('edit-rewatch-count').value = item.rewatch_count || 0;
-            if (document.getElementById('edit-release-season')) document.getElementById('edit-release-season').value = (item.release_season || '').toUpperCase();
-            if (document.getElementById('edit-season-year')) document.getElementById('edit-season-year').value = item.season_year || '';
-            if (document.getElementById('edit-notes')) document.getElementById('edit-notes').value = item.notes || '';
-            if (document.getElementById('edit-adaptation-note')) document.getElementById('edit-adaptation-note').value = item.adaptation_note || '';
-            if (document.getElementById('edit-drop-reason')) document.getElementById('edit-drop-reason').value = item.drop_reason || '';
-            document.getElementById('edit-genres').value = (item.genres || []).join(', ');
-            document.getElementById('edit-tags').value = (item.custom_tags || []).join(', ');
-            document.getElementById('edit-links').value = item.links || '';
-            document.getElementById('edit-description').value = item.description || '';
-            document.getElementById('edit-is-shared').checked = !!item.is_shared;
-            if (document.getElementById('edit-sync-locked')) document.getElementById('edit-sync-locked').checked = !!item.sync_locked;
-            if (document.getElementById('edit-local-only')) document.getElementById('edit-local-only').checked = !!item.local_only;
-        }
-    } else {
-        document.getElementById('edit-modal-heading').innerText = 'Add New Entry';
-        document.getElementById('edit-id').value = 'item-' + Date.now();
-        document.getElementById('edit-type').value = currentType;
-        populateEditStatusOptions(currentType);
-        if (document.getElementById('edit-progress-unit')) {
-            document.getElementById('edit-progress-unit').value = (currentType === 'manga' || currentType === 'novel') ? 'chapters' : 'episodes';
-        }
-        if (document.getElementById('edit-score')) document.getElementById('edit-score').value = 0;
-        if (document.getElementById('edit-rewatch-count')) document.getElementById('edit-rewatch-count').value = 0;
-        if (document.getElementById('edit-release-season')) document.getElementById('edit-release-season').value = '';
-        if (document.getElementById('edit-season-year')) document.getElementById('edit-season-year').value = '';
-        if (document.getElementById('edit-notes')) document.getElementById('edit-notes').value = '';
-        if (document.getElementById('edit-adaptation-note')) document.getElementById('edit-adaptation-note').value = '';
-        if (document.getElementById('edit-drop-reason')) document.getElementById('edit-drop-reason').value = '';
-        document.getElementById('edit-is-shared').checked = false;
-        if (document.getElementById('edit-sync-locked')) document.getElementById('edit-sync-locked').checked = false;
-        if (document.getElementById('edit-local-only')) document.getElementById('edit-local-only').checked = false;
-    }
-    document.getElementById('edit-modal').classList.remove('hidden');
-}
-
-function closeEditModal() {
-    closeModalById('edit-modal');
-}
-
-// --- EDIT MODAL: MULTI-SOURCE METADATA MATCHER (ANILIST + MANGADEX + MAL) ---
-let editMatchCandidates = [];
-
-async function searchMetadataForEditModal() {
-    const qInput = document.getElementById('edit-match-query');
-    const titleInput = document.getElementById('edit-title');
-    const typeInput = document.getElementById('edit-type');
-    const box = document.getElementById('edit-match-results');
-    if (!box) return;
-
-    const query = (qInput && qInput.value.trim()) || (titleInput && titleInput.value.trim()) || '';
-    const mtype = (typeInput && typeInput.value) || currentType;
-    if (!query) {
-        showToast('Enter a title to search!', 'error');
-        return;
-    }
-
-    box.classList.remove('hidden');
-    box.innerHTML = `<p class="text-[11px] text-indigo-400 p-2">Searching AniList, MangaDex & MAL for "${escapeHtml(query)}"...</p>`;
-
-    try {
-        const res = await apiFetch(`/api/enrich/search?q=${encodeURIComponent(query)}&type=${encodeURIComponent(mtype)}`);
-        const rawText = await res.text();
-        let data = {};
-        try {
-            data = rawText ? JSON.parse(rawText) : {};
-        } catch (_) {
-            box.innerHTML = `<p class="text-[11px] text-red-400 p-2">Server returned HTTP ${res.status}</p>`;
-            return;
-        }
-        if (!res.ok) {
-            box.innerHTML = `<p class="text-[11px] text-red-400 p-2">${escapeHtml(data.error || 'Search failed')}</p>`;
-            return;
-        }
-
-        editMatchCandidates = data.items || [];
-        if (editMatchCandidates.length === 0) {
-            box.innerHTML = `<p class="text-[11px] text-slate-400 p-2">No matches found. Try typing fewer keywords or an alternate/Korean/Japanese title.</p>`;
-            return;
-        }
-
-        const fallbackCover = 'https://placehold.co/60x90/1e293b/94a3b8?text=No+Cover';
-        box.innerHTML = editMatchCandidates.map((m, idx) => {
-            const safeThumb = escapeHtml(sanitizeExternalUrl(m.thumbnail, fallbackCover));
-            const hasDesc = Boolean(m.description && m.description.trim());
-            const badgeCls = m.source_api === 'MangaDex'
-                ? 'bg-orange-500/20 text-orange-300'
-                : (m.source_api === 'MAL' ? 'bg-blue-500/20 text-blue-300' : 'bg-indigo-500/20 text-indigo-300');
-            return `
-                <div class="bg-slate-900 border border-slate-800 rounded-lg p-2 flex items-center gap-2.5">
-                    <img src="${safeThumb}" data-match-thumb="1" class="w-9 h-12 object-cover rounded shrink-0">
-                    <div class="min-w-0 flex-1">
-                        <div class="flex items-center gap-1.5 flex-wrap">
-                            <span class="px-1.5 py-0.5 text-[9px] font-bold uppercase rounded ${badgeCls}">${escapeHtml(m.source_api || 'API')}</span>
-                            <p class="text-xs font-bold text-white truncate">${escapeHtml(m.title)}</p>
-                            ${m.season_year ? `<span class="text-[10px] text-slate-400">(${int(m.season_year)})</span>` : ''}
-                        </div>
-                        <p class="text-[10px] text-slate-400 line-clamp-1">${escapeHtml(hasDesc ? m.description : 'No description available')}</p>
-                    </div>
-                    <button type="button" onclick="applyEditMatchCandidate(${idx})" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 !text-white rounded text-[11px] font-semibold shrink-0">
-                        Apply
-                    </button>
-                </div>
-            `;
-        }).join('');
-
-        box.querySelectorAll('img[data-match-thumb]').forEach(img => {
-            img.addEventListener('error', () => { img.src = fallbackCover; }, { once: true });
-        });
-    } catch (e) {
-        box.innerHTML = `<p class="text-[11px] text-red-400 p-2">Search request failed.</p>`;
-    }
-}
-
-function applyEditMatchCandidate(idx) {
-    const m = editMatchCandidates[idx];
-    if (!m) return;
-
-    if (m.thumbnail) document.getElementById('edit-thumbnail').value = m.thumbnail;
-    if (m.description) document.getElementById('edit-description').value = m.description;
-    if (m.genres && m.genres.length) {
-        const curGenres = document.getElementById('edit-genres').value.split(',').map(g => g.trim()).filter(Boolean);
-        const mergedGenres = Array.from(new Set([...curGenres, ...m.genres]));
-        document.getElementById('edit-genres').value = mergedGenres.join(', ');
-    }
-    if (m.total && (!parseInt(document.getElementById('edit-total').value, 10))) {
-        document.getElementById('edit-total').value = m.total;
-    }
-    if (m.anilistId) document.getElementById('edit-anilist-id').value = m.anilistId;
-    if (m.malId) document.getElementById('edit-mal-id').value = m.malId;
-    if (m.season_year && !document.getElementById('edit-season-year').value) {
-        document.getElementById('edit-season-year').value = m.season_year;
-    }
-
-    // Merge alternate titles without changing your Primary Title or Links
-    const primaryLower = (document.getElementById('edit-title').value || '').trim().toLowerCase();
-    const altInput = document.getElementById('edit-alt-titles');
-    const existingAlts = new Set((altInput.value || '').split('|').map(s => s.trim()).filter(Boolean));
-    if (m.title && m.title.trim().toLowerCase() !== primaryLower) {
-        existingAlts.add(m.title.trim());
-    }
-    if (m.altTitles) {
-        String(m.altTitles).split('|').map(s => s.trim()).filter(Boolean).forEach(a => {
-            if (a.toLowerCase() !== primaryLower) existingAlts.add(a);
-        });
-    }
-    altInput.value = Array.from(existingAlts).join(' | ');
-
-    const box = document.getElementById('edit-match-results');
-    if (box) box.classList.add('hidden');
-    showToast(`Applied cover & metadata from ${m.source_api}! Click "Save Entry" to keep changes.`, 'success');
-}
-
-async function handleSaveItem(e) {
-    e.preventDefault();
-    const existing = mediaItems.find(i => i.id === document.getElementById('edit-id').value) || {};
-    const item = {
-        ...existing,
-        id: document.getElementById('edit-id').value,
-        type: document.getElementById('edit-type').value,
-        anilistId: document.getElementById('edit-anilist-id').value ? parseInt(document.getElementById('edit-anilist-id').value, 10) : null,
-        malId: document.getElementById('edit-mal-id').value ? parseInt(document.getElementById('edit-mal-id').value, 10) : null,
-        simklId: document.getElementById('edit-simkl-id').value ? parseInt(document.getElementById('edit-simkl-id').value, 10) : null,
-        traktId: document.getElementById('edit-trakt-id').value ? parseInt(document.getElementById('edit-trakt-id').value, 10) : null,
-        tmdbId: document.getElementById('edit-tmdb-id').value ? parseInt(document.getElementById('edit-tmdb-id').value, 10) : null,
-        imdbId: document.getElementById('edit-imdb-id').value.trim() || null,
-        title: document.getElementById('edit-title').value.trim(),
-        altTitles: document.getElementById('edit-alt-titles').value.trim(),
-        thumbnail: document.getElementById('edit-thumbnail').value.trim(),
-        status: document.getElementById('edit-status').value,
-        progress: parseInt(document.getElementById('edit-progress').value, 10) || 0,
-        total: parseInt(document.getElementById('edit-total').value, 10) || 0,
-        progress_unit: document.getElementById('edit-progress-unit') ? document.getElementById('edit-progress-unit').value : 'episodes',
-        score: document.getElementById('edit-score') ? (parseInt(document.getElementById('edit-score').value, 10) || 0) : 0,
-        rewatch_count: document.getElementById('edit-rewatch-count') ? (parseInt(document.getElementById('edit-rewatch-count').value, 10) || 0) : 0,
-        release_season: document.getElementById('edit-release-season') ? document.getElementById('edit-release-season').value : (existing.release_season || ''),
-        season_year: document.getElementById('edit-season-year') ? (parseInt(document.getElementById('edit-season-year').value, 10) || 0) : (existing.season_year || 0),
-        notes: document.getElementById('edit-notes') ? document.getElementById('edit-notes').value.trim() : '',
-        adaptation_note: document.getElementById('edit-adaptation-note') ? document.getElementById('edit-adaptation-note').value.trim() : '',
-        drop_reason: document.getElementById('edit-drop-reason') ? document.getElementById('edit-drop-reason').value.trim() : '',
-        genres: document.getElementById('edit-genres').value.split(',').map(g => g.trim()).filter(Boolean),
-        custom_tags: document.getElementById('edit-tags').value.split(',').map(t => t.trim()).filter(Boolean),
-        links: document.getElementById('edit-links').value.trim(),
-        description: document.getElementById('edit-description').value.trim(),
-        is_shared: document.getElementById('edit-is-shared').checked,
-        sync_locked: document.getElementById('edit-sync-locked') ? document.getElementById('edit-sync-locked').checked : false,
-        local_only: document.getElementById('edit-local-only') ? document.getElementById('edit-local-only').checked : false
-    };
-    await saveItemToDB(item);
-    await loadItems();
-    renderApp();
-    closeEditModal();
-    showToast('Saved to your personal vault!', 'success');
-}
-
-// --- BACKUP, IMPORT PREVIEW WITH CONFLICT RESOLUTION & ACTIVITY HISTORY ---
-async function openDataModal() {
-    document.getElementById('data-modal').classList.remove('hidden');
-    const previewBox = document.getElementById('import-preview-box');
-    if (previewBox) previewBox.classList.add('hidden');
-    await loadActivityHistoryInModal();
-}
-
-function closeDataModal() {
-    closeModalById('data-modal');
-}
-
-async function loadActivityHistoryInModal() {
-    const box = document.getElementById('vault-activity-history-list');
-    if (!box || !usePythonSQLite) return;
-    try {
-        const res = await apiFetch('/api/activity-history', { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = await res.json();
-        const list = data.history || [];
-        box.innerHTML = list.slice(0, 15).map(h => `
-            <div class="bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-800 text-[11px] flex items-center justify-between gap-2 font-mono">
-                <div class="truncate">
-                    <span class="text-indigo-400 font-bold">${escapeHtml(h.action)}</span>
-                    ${h.item_title ? `<span class="text-slate-200 ml-1.5">${escapeHtml(h.item_title)}</span>` : ''}
-                    ${h.details ? `<span class="text-slate-500 text-[10px] ml-1.5">${escapeHtml(h.details)}</span>` : ''}
-                </div>
-                <span class="text-slate-500 text-[10px] shrink-0">${escapeHtml(h.timestamp)}</span>
-            </div>
-        `).join('') || '<p class="text-xs text-slate-500">No activity recorded yet.</p>';
-    } catch (e) {}
-}
-
-function exportJSON() {
-    const blob = new Blob([JSON.stringify(mediaItems, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'MediaVault_Backup.json';
-    a.click();
-    showToast('Exported JSON backup', 'success');
-}
-
-function exportExcel() {
-    const ws = XLSX.utils.json_to_sheet(mediaItems.map(i => ({
-        ID: i.id, Type: i.type, Title: i.title, AlternateTitles: i.altTitles,
-        Status: i.status, Progress: i.progress, Total: i.total, Unit: i.progress_unit || 'episodes',
-        Score: i.score || 0, Rewatches: i.rewatch_count || 0, Season: i.release_season || '', Year: i.season_year || '',
-        Notes: i.notes || '', AdaptationNote: i.adaptation_note || '',
-        Genres: (i.genres || []).join(', '), Tags: (i.custom_tags || []).join(', '), ThumbnailURL: i.thumbnail,
-        Links: i.links, Description: i.description, Shared: i.is_shared ? 'Yes' : 'No'
-    })));
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "MediaVault");
-    XLSX.writeFile(wb, 'MediaVault_Export.xlsx');
-    showToast('Exported Excel', 'success');
-}
-
-async function handleFileUpload(e) {
-    if (isReadOnlyVault()) return;
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-
-    const processParsedBatch = async (batch) => {
-        pendingImportItems = batch.filter(i => i && i.title);
-        if (pendingImportItems.length === 0) {
-            showToast('No valid rows with a Title column found in file.', 'error');
-            return;
-        }
-        if (!usePythonSQLite) {
-            await saveItemsBatchToDB(pendingImportItems);
-            await loadItems();
-            renderApp();
-            closeDataModal();
-            showToast(`Imported ${pendingImportItems.length} items!`, 'success');
-            return;
-        }
-        try {
-            const res = await apiFetch('/api/items/import-preview', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ items: pendingImportItems })
-            });
-            const rawText = await res.text();
-            let preview = {};
-            try {
-                preview = rawText ? JSON.parse(rawText) : {};
-            } catch (_) {
-                showToast(`Preview failed (HTTP ${res.status}): ${rawText.slice(0, 120)}`, 'error');
-                return;
-            }
-            const previewBox = document.getElementById('import-preview-box');
-            const summaryEl = document.getElementById('import-preview-summary');
-            if (previewBox && summaryEl && res.ok) {
-                summaryEl.innerHTML = `
-                    <div class="grid grid-cols-4 gap-2 text-center my-2">
-                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">New</p><p class="text-sm font-bold text-emerald-400">+${preview.added_count || 0}</p></div>
-                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Merge / Update</p><p class="text-sm font-bold text-indigo-400">${preview.updated_count || 0}</p></div>
-                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Conflicts</p><p class="text-sm font-bold text-amber-400">${preview.conflict_count || 0}</p></div>
-                        <div class="bg-slate-900 p-2 rounded border border-slate-800"><p class="text-[10px] text-slate-400">Unchanged</p><p class="text-sm font-bold text-slate-400">${preview.unchanged_count || 0}</p></div>
-                    </div>
-                    ${preview.conflict_count > 0
-                        ? `<p class="text-[11px] text-amber-300">⚠️ ${preview.conflict_count} entry(s) have existing local notes or ratings. Use "Merge & Import" to append new site links and keep your higher chapter count & local notes.</p>`
-                        : `<p class="text-[11px] text-emerald-300">✓ Ready to merge cleanly (appends new site links, keeps higher progress & saves an undo snapshot).</p>`}
-                `;
-                previewBox.classList.remove('hidden');
-            } else {
-                showToast(preview.error || `Preview failed (HTTP ${res.status})`, 'error');
-            }
-        } catch (err) {
-            showToast(`Preview error: ${err.message || err}`, 'error');
-        }
-    };
-
-    if (file.name.toLowerCase().endsWith('.json')) {
-        reader.onload = async (ev) => {
-            try {
-                const arr = JSON.parse(ev.target.result);
-                if (Array.isArray(arr)) await processParsedBatch(arr);
-            } catch (err) { showToast('Invalid JSON file', 'error'); }
-        };
-        reader.readAsText(file);
-    } else {
-        reader.onload = async (ev) => {
-            try {
-                const wb = XLSX.read(new Uint8Array(ev.target.result), { type: 'array' });
-                const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
-
-                const batch = rows
-                    .filter(r => r.Title || r.title || r.Name || r.name || r.Manga || r.manga)
-                    .map((r, idx) => {
-                        const titleVal = String(r.Title || r.title || r.Name || r.name || r.Manga || r.manga).trim();
-                        const linkVal = String(
-                            r.Links || r.links || r.Link || r.link || r.URL || r.url || r.Url || r.Website || r.website || ''
-                        ).trim();
-                        const rawType = String(r.Type || r.type || currentType).toLowerCase().trim();
-                        const defaultSt = ['manga', 'novel'].includes(rawType) ? 'Reading' : 'Watching';
-
-                        return {
-                            id: r.ID || r.id || (`imp-${Date.now()}-${idx}`),
-                            type: rawType,
-                            title: titleVal,
-                            altTitles: String(r.AlternateTitles || r.altTitles || '').trim(),
-                            thumbnail: String(r.ThumbnailURL || r.thumbnail || '').trim(),
-                            status: String(r.Status || r.status || defaultSt).trim(),
-                            progress: parseInt(r.Progress || r.progress || r.Chapter || r.chapter || 0, 10) || 0,
-                            total: parseInt(r.Total || r.total || 0, 10) || 0,
-                            progress_unit: String(r.Unit || r.progress_unit || (['manga', 'novel'].includes(rawType) ? 'chapters' : 'episodes')).toLowerCase().trim(),
-                            score: parseInt(r.Score || r.score || 0, 10) || 0,
-                            rewatch_count: parseInt(r.Rewatches || r.rewatch_count || 0, 10) || 0,
-                            release_season: String(r.Season || r.release_season || '').toUpperCase().trim(),
-                            season_year: parseInt(r.Year || r.season_year || 0, 10) || 0,
-                            notes: String(r.Notes || r.notes || '').trim(),
-                            adaptation_note: String(r.AdaptationNote || r.adaptation_note || '').trim(),
-                            genres: r.Genres ? String(r.Genres).split(',').map(g => g.trim()).filter(Boolean) : [],
-                            custom_tags: r.Tags ? String(r.Tags).split(',').map(t => t.trim()).filter(Boolean) : [],
-                            links: linkVal,
-                            description: String(r.Description || r.description || '').trim(),
-                            is_shared: String(r.Shared || '').toLowerCase() === 'yes'
-                        };
-                    });
-                await processParsedBatch(batch);
-            } catch (err) { showToast('Failed to read spreadsheet', 'error'); }
-        };
-        reader.readAsArrayBuffer(file);
-    }
-}
-
-async function confirmApplyImport(conflictMode = 'preserve_local') {
-    if (!pendingImportItems.length) {
-        showToast('No parsed items ready to import. Select the file again.', 'error');
-        return;
-    }
-    const autoEnrichChk = document.getElementById('import-auto-enrich-checkbox');
-    const autoEnrich = autoEnrichChk ? autoEnrichChk.checked : true;
-
-    showToast(
-        autoEnrich
-            ? `Fetching covers & metadata (AniList / MangaDex / MAL) for ${pendingImportItems.length} title(s)...`
-            : `Importing ${pendingImportItems.length} title(s)...`,
-        'info'
-    );
-
-    try {
-        const res = await apiFetch('/api/items/import-apply', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                items: pendingImportItems,
-                conflict_mode: conflictMode,
-                auto_enrich: autoEnrich
-            })
-        });
-        const rawText = await res.text();
-        let data = {};
-        try {
-            data = rawText ? JSON.parse(rawText) : {};
-        } catch (_) {
-            showToast(`Server returned HTTP ${res.status}: ${rawText.slice(0, 140)}`, 'error');
-            return;
-        }
-
-        if (res.ok && data.success) {
-            pendingImportItems = [];
-            const fileInput = document.getElementById('import-file-input');
-            if (fileInput) fileInput.value = '';
-            await loadItems();
-            renderApp();
-            closeDataModal();
-            const enr = data.enrichment || {};
-            const enrText = autoEnrich
-                ? ` (Filled ${enr.enriched || 0} • AniList: ${enr.from_anilist || 0}, MangaDex: ${enr.from_mangadex || 0}, MAL: ${enr.from_mal || 0})`
-                : '';
-            showToast(`Imported ${data.imported} titles${enrText}!`, 'success', data.snapshot_id || null);
-        } else {
-            showToast(data.error || `Import failed (HTTP ${res.status})`, 'error');
-        }
-    } catch (err) {
-        showToast(`Import request failed: ${err.message || err}`, 'error');
-    }
-}
-
-async function enrichMissingVaultMetadata() {
-    if (!usePythonSQLite || isReadOnlyVault()) return;
-    showToast(`Searching AniList, MangaDex & MAL for missing covers/descriptions in ${currentType.toUpperCase()}...`, 'info');
-    try {
-        const res = await apiFetch('/api/items/enrich', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ media_type: currentType, only_missing: true })
-        });
-        const rawText = await res.text();
-        let data = {};
-        try {
-            data = rawText ? JSON.parse(rawText) : {};
-        } catch (_) {
-            showToast(`Server returned HTTP ${res.status}: ${rawText.slice(0, 140)}`, 'error');
-            return;
-        }
-
-        if (res.ok && data.success) {
-            await loadItems();
-            renderApp();
-            showToast(
-                data.message || `Auto-filled ${data.enriched || 0}/${data.checked || 0} title(s).`,
-                data.enriched > 0 ? 'success' : 'info',
-                data.snapshot_id || null
-            );
-        } else {
-            showToast(data.error || `Metadata enrichment failed (HTTP ${res.status})`, 'error');
-        }
-    } catch (err) {
-        showToast(`Enrichment request failed: ${err.message || err}`, 'error');
     }
 }
 
@@ -1613,13 +1093,11 @@ function bindDeclarativeIndexEvents() {
     }
 
     document.addEventListener('click', (e) => {
-        // 1. Close sub-window when clicking on the blank backdrop space outside the modal card
         if (e.target && e.target.id && ALL_MODAL_IDS.includes(e.target.id)) {
             closeModalById(e.target.id);
             return;
         }
 
-        // 2. Close sub-window when clicking any modal 'X' / 'Close' / 'Cancel' button
         const modalCloseBtn = e.target.closest(
             '[data-close-modal], button[onclick*="closeNotificationsModal"], button[onclick*="closeUsersModal"], button[onclick*="closeAniListModal"], button[onclick*="closeNetworkModal"], button[onclick*="closeCalendarModal"], button[onclick*="closeStatsModal"], button[onclick*="closeEditModal"], button[onclick*="closeDetailModal"], button[onclick*="closeApiSearchModal"], button[onclick*="closeDataModal"]'
         );
@@ -1679,6 +1157,9 @@ function bindDeclarativeIndexEvents() {
         switch (action) {
             case 'toggle-sidebar':
                 toggleSidebar();
+                break;
+            case 'retry-offline-sync':
+                if (typeof attemptReconnectSync === 'function') attemptReconnectSync(true);
                 break;
             case 'open-calendar':
                 closeSidebarOnMobile();
@@ -1773,6 +1254,10 @@ window.addEventListener('keydown', (e) => {
     const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable;
 
     if (e.key === 'Escape') {
+        if (e.target && e.target.classList && e.target.classList.contains('mv-progress-inline-input')) {
+            return;
+        }
+        if (typeof hideSiteLinksPopover === 'function') hideSiteLinksPopover();
         ALL_MODAL_IDS.forEach(mid => closeModalById(mid));
         return;
     }
@@ -1793,6 +1278,9 @@ window.addEventListener('keydown', (e) => {
 window.onload = async () => {
     initTheme();
     bindDeclarativeIndexEvents();
+    if (typeof registerOfflineServiceWorker === 'function') {
+        await registerOfflineServiceWorker();
+    }
     await loadHtmlPartials();
     applySidebarState();
     await initDB();
@@ -1800,7 +1288,9 @@ window.onload = async () => {
     if (!usePythonSQLite || currentUser) {
         await loadItems();
         switchType(currentType);
-        if (typeof refreshOAuthStatusBadges === 'function') refreshOAuthStatusBadges();
+        if (!isOfflineMode && typeof refreshOAuthStatusBadges === 'function') {
+            refreshOAuthStatusBadges();
+        }
     } else {
         switchType(currentType);
     }

@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.2 — Command-Line Maintenance Utility (cli.py)
+# MediaVault Pro v6.3 — Command-Line Maintenance Utility (cli.py)
 # ==============================================================================
 # Usage examples:
 #   python cli.py init-db
@@ -22,7 +22,7 @@ from security.encryption import export_master_key_backup, restore_master_key_fro
 
 
 def main():
-    parser = argparse.ArgumentParser(description="MediaVault Pro v6.2 — CLI Maintenance Tool")
+    parser = argparse.ArgumentParser(description="MediaVault Pro v6.3 — CLI Maintenance Tool")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("init-db", help="Initialize or migrate the SQLite WAL database")

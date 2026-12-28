@@ -1,5 +1,6 @@
 // ============================================================================
-// MediaVault Pro v6.2 — Auth, Sharing, Admin Panel & Network/QR UI (static/js/account.js)
+// MediaVault Pro v6.3 — Auth, Sharing, Admin Panel, Offline Wipe & Network UI
+// (static/js/account.js)
 // ============================================================================
 
 function showLockOverlay(errorText = '', isFirstRunSetup = false) {
@@ -8,6 +9,10 @@ function showLockOverlay(errorText = '', isFirstRunSetup = false) {
     const setupForm = document.getElementById('first-run-setup-form');
     const titleEl = document.getElementById('auth-overlay-title');
     const subEl = document.getElementById('auth-overlay-subtitle');
+
+    if (typeof resetPasswordToggles === 'function') {
+        resetPasswordToggles();
+    }
 
     if (isFirstRunSetup) {
         if (titleEl) titleEl.innerText = 'Welcome to MediaVault';
@@ -50,7 +55,8 @@ async function handleLoginSubmit(e) {
         const res = await apiFetch('/api/auth/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password })
+            body: JSON.stringify({ username, password }),
+            timeoutMs: 8000
         });
         const data = await res.json();
         if (!res.ok || !data.success) {
@@ -58,6 +64,11 @@ async function handleLoginSubmit(e) {
             errEl.classList.remove('hidden');
             return;
         }
+
+        usePythonSQLite = true;
+        isOfflineMode = false;
+        if (typeof stopReconnectPolling === 'function') stopReconnectPolling();
+
         currentUser = data.user;
         userSettingsCache = data.settings || {};
         sharedUsersCache = data.shared_users || [];
@@ -66,14 +77,45 @@ async function handleLoginSubmit(e) {
             appSystemNotifications = data.notifications || [];
         }
         currentVaultOwner = 'me';
+
         document.getElementById('login-password').value = '';
+        if (typeof resetPasswordToggles === 'function') resetPasswordToggles();
+
         hideLockOverlay();
         updateUserUIHeader();
-        await loadItems();
-        if (typeof renderApp === 'function') renderApp();
+
+        let flushedOfflineCount = 0;
+        if (window.MVOffline) {
+            window.MVOffline.requestPersistentStorage();
+            // Wipe any queued edits that belonged to a different user
+            const allQueued = await window.MVOffline.getPendingQueue();
+            const foreignIds = allQueued
+                .filter((q) => q.userId && q.userId !== String(currentUser.id))
+                .map((q) => q.id);
+            if (foreignIds.length > 0) {
+                await window.MVOffline.removePendingEntries(foreignIds);
+            }
+
+            const sameUserPending = await window.MVOffline.getPendingCount(currentUser.id);
+            offlinePendingCount = sameUserPending;
+            if (sameUserPending > 0 && typeof flushOfflineProgressQueue === 'function') {
+                const flushRes = await flushOfflineProgressQueue(false);
+                flushedOfflineCount = flushRes.synced || 0;
+            }
+        }
+
+        if (flushedOfflineCount === 0) {
+            await loadItems();
+            if (typeof renderApp === 'function') renderApp();
+        }
+        if (typeof updateOfflineStatusBanner === 'function') updateOfflineStatusBanner();
         if (typeof refreshOAuthStatusBadges === 'function') refreshOAuthStatusBadges();
         if (typeof fetchCalendarAndNotifications === 'function') await fetchCalendarAndNotifications();
-        showToast(`Unlocked ${currentUser.username}'s Vault!`, 'success');
+
+        const syncSuffix = flushedOfflineCount > 0
+            ? ` (Synced ${flushedOfflineCount} offline chapter update${flushedOfflineCount === 1 ? '' : 's'}!)`
+            : '';
+        showToast(`Unlocked ${currentUser.username}'s Vault!${syncSuffix}`, 'success');
     } catch (err) {
         errEl.innerText = 'Network error connecting to server';
         errEl.classList.remove('hidden');
@@ -103,7 +145,8 @@ async function handleFirstRunSetupSubmit(e) {
         const res = await apiFetch('/api/auth/setup', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password })
+            body: JSON.stringify({ username, password }),
+            timeoutMs: 8000
         });
         const data = await res.json();
         if (!res.ok || !data.success) {
@@ -111,14 +154,30 @@ async function handleFirstRunSetupSubmit(e) {
             errEl.classList.remove('hidden');
             return;
         }
+
+        usePythonSQLite = true;
+        isOfflineMode = false;
+        if (typeof stopReconnectPolling === 'function') stopReconnectPolling();
+
         currentUser = data.user;
         userSettingsCache = data.settings || {};
         sharedUsersCache = data.shared_users || [];
         serverOAuthConfigCache = data.server_oauth_config || {};
         currentVaultOwner = 'me';
+
+        document.getElementById('setup-password').value = '';
+        document.getElementById('setup-password-confirm').value = '';
+        if (typeof resetPasswordToggles === 'function') resetPasswordToggles();
+
+        if (window.MVOffline) {
+            await window.MVOffline.clearAllOfflineData();
+            window.MVOffline.requestPersistentStorage();
+        }
+
         hideLockOverlay();
         updateUserUIHeader();
         await loadItems();
+        if (typeof updateOfflineStatusBanner === 'function') updateOfflineStatusBanner();
         if (typeof renderApp === 'function') renderApp();
         showToast(`🎉 Initial Administrator Account Created! Welcome, ${currentUser.username}.`, 'success');
     } catch (err) {
@@ -128,33 +187,60 @@ async function handleFirstRunSetupSubmit(e) {
 }
 
 async function lockVaultSession() {
-    if (usePythonSQLite) {
-        try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
+    if (usePythonSQLite && !isOfflineMode) {
+        try {
+            await apiFetch('/api/auth/logout', { method: 'POST', timeoutMs: 4000 });
+        } catch (e) {}
     }
+
+    // Security wipe: clear all offline snapshots, pending queues, adaptation & cover caches
+    if (window.MVOffline) {
+        await window.MVOffline.clearAllOfflineData();
+    }
+    isOfflineMode = false;
+    offlineLastSyncedAt = 0;
+    offlinePendingCount = 0;
+    if (typeof stopReconnectPolling === 'function') stopReconnectPolling();
+
     currentUser = null;
     userSettingsCache = {};
+    sharedUsersCache = [];
     mediaItems = [];
     if (typeof appSystemNotifications !== 'undefined') appSystemNotifications = [];
     if (typeof globalReleaseAlerts !== 'undefined') globalReleaseAlerts = [];
     if (typeof refreshSeparateBadgeCounts === 'function') refreshSeparateBadgeCounts();
     closeUsersModal();
     closeSidebarOnMobile();
+    if (typeof updateOfflineStatusBanner === 'function') updateOfflineStatusBanner();
     if (typeof renderApp === 'function') renderApp();
     showLockOverlay();
-    showToast('Signed out of vault', 'info');
+    showToast('Signed out & cleared offline cache', 'info');
 }
 
 async function logoutAllDevices() {
+    if (isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to revoke sessions on other devices.', 'info');
+        return;
+    }
     if (!confirm('Sign out of all active sessions across every browser and device?')) return;
     try {
-        const res = await apiFetch('/api/auth/logout-all', { method: 'POST' });
+        const res = await apiFetch('/api/auth/logout-all', { method: 'POST', timeoutMs: 6000 });
         if (res.ok) {
+            if (window.MVOffline) {
+                await window.MVOffline.clearAllOfflineData();
+            }
+            isOfflineMode = false;
+            offlineLastSyncedAt = 0;
+            offlinePendingCount = 0;
+            if (typeof stopReconnectPolling === 'function') stopReconnectPolling();
+
             currentUser = null;
             mediaItems = [];
             closeUsersModal();
+            if (typeof updateOfflineStatusBanner === 'function') updateOfflineStatusBanner();
             if (typeof renderApp === 'function') renderApp();
             showLockOverlay();
-            showToast('Signed out of all devices successfully.', 'success');
+            showToast('Signed out of all devices & cleared offline cache.', 'success');
         }
     } catch (e) {
         showToast('Failed to revoke sessions', 'error');
@@ -165,7 +251,11 @@ function updateUserUIHeader() {
     const isAdmin = currentUser && currentUser.role === 'admin';
     const sub = document.getElementById('sidebar-user-subtitle');
     if (sub && currentUser) {
-        sub.innerText = isAdmin ? `${currentUser.username} (Admin)` : `${currentUser.username}'s Vault`;
+        if (isOfflineMode) {
+            sub.innerText = `${currentUser.username} • Offline`;
+        } else {
+            sub.innerText = isAdmin ? `${currentUser.username} (Admin)` : `${currentUser.username}'s Vault`;
+        }
     }
 
     const usersBtnLabel = document.getElementById('sidebar-users-btn-label');
@@ -179,9 +269,11 @@ function updateUserUIHeader() {
     const sel = document.getElementById('vault-owner-select');
     if (sel && currentUser) {
         const prevVal = currentVaultOwner;
-        sel.innerHTML = `<option value="me">My Vault (${escapeHtml(currentUser.username)})</option>` +
-            sharedUsersCache.map(u => `<option value="${escapeHtml(u.id)}">Shared: ${escapeHtml(u.username)} (${u.item_count || 0} shared)</option>`).join('');
-        sel.value = (prevVal === 'me' || sharedUsersCache.some(u => u.id === prevVal)) ? prevVal : 'me';
+        const sharedOpts = isOfflineMode
+            ? ''
+            : sharedUsersCache.map(u => `<option value="${escapeHtml(u.id)}">Shared: ${escapeHtml(u.username)} (${u.item_count || 0} shared)</option>`).join('');
+        sel.innerHTML = `<option value="me">My Vault (${escapeHtml(currentUser.username)})</option>${sharedOpts}`;
+        sel.value = (!isOfflineMode && (prevVal === 'me' || sharedUsersCache.some(u => u.id === prevVal))) ? prevVal : 'me';
     }
     const banner = document.getElementById('shared-vault-banner');
     const bannerTxt = document.getElementById('shared-vault-banner-text');
@@ -197,6 +289,12 @@ function updateUserUIHeader() {
 }
 
 async function switchVaultOwner(ownerId) {
+    if (isOfflineMode && ownerId && ownerId !== 'me') {
+        showToast('Shared vaults require an active connection to your MediaVault server.', 'info');
+        currentVaultOwner = 'me';
+        updateUserUIHeader();
+        return;
+    }
     currentVaultOwner = ownerId || 'me';
     updateUserUIHeader();
     await loadItems();
@@ -218,6 +316,10 @@ function updateSharedCounterLabel() {
 
 async function toggleItemShare(id) {
     if (isReadOnlyVault()) return;
+    if (isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to change sharing settings.', 'info');
+        return;
+    }
     const item = mediaItems.find(i => i.id === id);
     if (!item) return;
     item.is_shared = !item.is_shared;
@@ -244,6 +346,10 @@ async function bulkShareItems(mode, statusFilter = null) {
         showToast('Switch back to My Vault first!', 'error');
         return;
     }
+    if (isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to update shared titles.', 'info');
+        return;
+    }
     try {
         const res = await apiFetch('/api/items/share', {
             method: 'POST',
@@ -262,7 +368,7 @@ async function bulkShareItems(mode, statusFilter = null) {
 }
 
 async function copySharedItemToMyVault(item) {
-    if (!item) return;
+    if (!item || isOfflineMode) return;
     const res = await apiFetch('/api/items/clone', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -272,7 +378,7 @@ async function copySharedItemToMyVault(item) {
 }
 
 async function copyAllSharedToMyVault() {
-    if (!isReadOnlyVault() || mediaItems.length === 0) return;
+    if (!isReadOnlyVault() || mediaItems.length === 0 || isOfflineMode) return;
     const res = await apiFetch('/api/items/clone', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -290,6 +396,10 @@ function copyByIdToMyVault(id) {
 async function openUsersModal() {
     if (!usePythonSQLite) {
         showToast('Run python app.py to use Multi-User & List Sharing!', 'error');
+        return;
+    }
+    if (isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to open Account & Admin settings.', 'info');
         return;
     }
     const m = document.getElementById('users-modal');
@@ -654,6 +764,10 @@ function renderQrOrPlaceholder(boxId, url, placeholderHtml) {
 }
 
 async function openNetworkModal() {
+    if (isOfflineMode) {
+        showToast('Offline Mode — reconnect to Tailscale to view live network URLs & QR codes.', 'info');
+        return;
+    }
     document.getElementById('network-modal').classList.remove('hidden');
     if (typeof lucide !== 'undefined') lucide.createIcons();
     try {
@@ -731,6 +845,10 @@ function closeNetworkModal() {
 }
 
 async function toggleTailscaleServeFromUI(action = 'start') {
+    if (isOfflineMode) {
+        showToast('Offline Mode — server unreachable.', 'info');
+        return;
+    }
     const res = await apiFetch('/api/tailscale-serve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

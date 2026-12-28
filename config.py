@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.2 (FastAPI) — Centralised Configuration & Path Resolution
+# MediaVault Pro v6.3 (FastAPI) — Centralised Configuration & Path Resolution
 # ==============================================================================
 # [STUDY NOTE]:
 # - Keeps all environment variables, timeouts, and file paths in one place.

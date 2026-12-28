@@ -1,5 +1,5 @@
 <!-- ==========================================================================
-     MediaVault Pro v6.2 — HTML Partial 2: Calendar, Stats, Edit, Detail & Backup
+     MediaVault Pro v6.3 — HTML Partial 2: Calendar, Stats, Edit, Detail & Backup
      ========================================================================== -->
 
 <!-- 1. Weekly Release Calendar Modal -->
@@ -248,9 +248,14 @@
             </div>
 
             <div>
-                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Streaming / Reading Links (one per line)</label>
-                <textarea id="edit-links" rows="2" placeholder="MangaRead: https://...
-Asura: https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200 font-mono text-xs"></textarea>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider">Streaming / Reading & Wiki Links (one per line)</label>
+                    <button type="button" onclick="insertNextTemplatePlaceholder()" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold" title="Optional template placeholder for unlisted sites (e.g., https://site.com/title/ch-{next})">
+                        + Insert {next}
+                    </button>
+                </div>
+                <textarea id="edit-links" rows="3" placeholder="MangaRead: https://...
+Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200 font-mono text-xs"></textarea>
             </div>
 
             <div>
@@ -266,14 +271,14 @@ Asura: https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800
     </div>
 </div>
 
-<!-- 4. Detailed View Modal (With Rewatch Wizard, Snooze, Provenance & History Pills) -->
+<!-- 4. Detailed View Modal (Compact Scrollable Synopsis + Adaptation Banner, Quicksearch & Wiki Links) -->
 <div id="detail-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
     <div class="bg-slate-900 border border-slate-800 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
-        <div id="detail-header-bg" class="p-6 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border-b border-slate-800 relative">
-            <button type="button" onclick="closeDetailModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white p-1.5 rounded-lg bg-slate-900/60"><i data-lucide="x" class="w-5 h-5"></i></button>
-            <div class="flex flex-col sm:flex-row gap-5 items-start">
-                <img id="detail-img" src="" class="w-28 h-40 object-cover rounded-xl shadow-lg border border-slate-700/50 shrink-0" onerror="this.src='https://placehold.co/200x300/1e293b/94a3b8?text=No+Cover'">
-                <div class="space-y-2 flex-1 min-w-0">
+        <div id="detail-header-bg" class="p-4 sm:p-5 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border-b border-slate-800 relative shrink-0">
+            <button type="button" onclick="closeDetailModal()" class="absolute top-3 right-3 text-slate-400 hover:text-white p-1.5 rounded-lg bg-slate-900/60"><i data-lucide="x" class="w-5 h-5"></i></button>
+            <div class="flex flex-col sm:flex-row gap-4 items-start">
+                <img id="detail-img" src="" class="w-24 h-36 object-cover rounded-xl shadow-lg border border-slate-700/50 shrink-0" onerror="this.src='https://placehold.co/200x300/1e293b/94a3b8?text=No+Cover'">
+                <div class="space-y-1.5 flex-1 min-w-0">
                     <div class="flex items-center space-x-2 flex-wrap gap-y-1">
                         <span id="detail-type-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-indigo-600/30 text-indigo-300"></span>
                         <span id="detail-status-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-slate-800 text-slate-300"></span>
@@ -281,15 +286,15 @@ Asura: https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800
                         <span id="detail-shared-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md"></span>
                     </div>
                     <div class="flex items-center gap-2">
-                        <h2 id="detail-title" class="text-xl font-bold text-white leading-tight"></h2>
-                        <button type="button" id="copy-title-btn" class="text-slate-400 hover:text-indigo-400 p-1" title="Copy Title"><i data-lucide="copy" class="w-4 h-4"></i></button>
+                        <h2 id="detail-title" class="text-lg sm:text-xl font-bold text-white leading-tight"></h2>
+                        <button type="button" id="copy-title-btn" class="text-slate-400 hover:text-indigo-400 p-1 shrink-0" title="Copy Title"><i data-lucide="copy" class="w-4 h-4"></i></button>
                     </div>
-                    <div id="detail-history-meta" class="flex flex-wrap gap-1.5 pt-0.5"></div>
-                    <div id="detail-notes-box" class="hidden text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-2 rounded-lg font-medium leading-relaxed"></div>
+                    <div id="detail-history-meta" class="flex flex-wrap gap-1.5"></div>
+                    <div id="detail-notes-box" class="hidden text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2.5 py-1.5 rounded-lg font-medium leading-relaxed"></div>
                     <div id="detail-alt-container" class="space-y-1">
-                        <p id="detail-alt-titles" class="text-xs text-slate-300 font-mono bg-slate-950/80 p-2 rounded-lg border border-slate-800/80 break-words"></p>
+                        <p id="detail-alt-titles" class="mv-detail-alt-scroll text-[11px] text-slate-300 font-mono bg-slate-950/80 p-1.5 rounded-lg border border-slate-800/80 break-words"></p>
                     </div>
-                    <div id="detail-description" class="text-xs text-slate-300 leading-relaxed pt-1"></div>
+                    <div id="detail-description" class="mv-detail-desc-scroll text-xs text-slate-300 leading-relaxed"></div>
                 </div>
             </div>
         </div>
@@ -301,8 +306,8 @@ Asura: https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800
             <button type="button" onclick="switchDetailTab('stats')" id="detail-tab-btn-stats" class="px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white">Community Stats</button>
         </div>
 
-        <div class="p-6 overflow-y-auto flex-1 space-y-6">
-            <div id="detail-tab-overview" class="space-y-5">
+        <div class="p-5 overflow-y-auto flex-1 space-y-5">
+            <div id="detail-tab-overview" class="space-y-4">
                 <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <p class="text-xs font-semibold text-slate-400 uppercase">Current Progress</p>
@@ -319,6 +324,9 @@ Asura: https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800
                     </div>
                 </div>
 
+                <!-- Info-Only Anime Adaptation Banner (Shown ONLY for Manga/Manhwa/Novel with an Anime Adaptation) -->
+                <div id="detail-adaptation-banner" class="hidden mv-adaptation-banner"></div>
+
                 <!-- Field Provenance & Restore Bar -->
                 <div id="detail-provenance-box" class="hidden bg-slate-950 px-3.5 py-2.5 rounded-xl border border-slate-800"></div>
 
@@ -326,9 +334,54 @@ Asura: https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800
                     <p class="text-xs font-semibold text-slate-400 uppercase mb-2">Genres</p>
                     <div id="detail-genres" class="flex flex-wrap gap-1.5"></div>
                 </div>
+
+                <!-- Saved Streaming, Reading & Wiki Links (Existing Sub-Window Section Preserved) -->
                 <div>
-                    <p class="text-xs font-semibold text-slate-400 uppercase mb-2">Streaming & Reading Links</p>
+                    <p class="text-xs font-semibold text-slate-400 uppercase mb-2">Streaming, Reading & Wiki Links</p>
                     <div id="detail-links" class="flex flex-wrap gap-2"></div>
+                </div>
+
+                <!-- Native Quicksearch (Main / Alt Title Switcher + Daily Sites + Wiki + 1-Click Save) -->
+                <div id="detail-quicksearch-section" class="hidden bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <p class="text-xs font-bold text-indigo-300 uppercase tracking-wider">Quicksearch & Save Links</p>
+                            <p class="text-[11px] text-slate-400">Search using Main or Alternate titles, then paste the found series or Wiki URL below.</p>
+                        </div>
+                        <a id="detail-qs-wiki-btn" href="#" target="_blank" rel="noopener noreferrer"
+                           class="px-2.5 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0">
+                            <span>📖 Wiki Search</span>
+                        </a>
+                    </div>
+
+                    <!-- Main / Alternate Title Selector -->
+                    <div class="flex flex-wrap items-center gap-2">
+                        <label for="detail-qs-title-select" class="text-[11px] font-semibold text-slate-400 uppercase shrink-0">Search Title:</label>
+                        <select id="detail-qs-title-select" onchange="refreshDetailQuicksearchLinks()"
+                                class="flex-1 min-w-0 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"></select>
+                    </div>
+
+                    <!-- Curated Daily Sites Quicksearch Grid -->
+                    <div id="detail-qs-sites-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+
+                    <!-- Non-Destructive Quick-Add Link / Wiki URL Bar -->
+                    <div id="detail-quick-add-box" class="pt-3 border-t border-slate-800 space-y-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <input type="url" id="detail-quick-add-url"
+                                   onkeydown="if(event.key==='Enter'){event.preventDefault(); saveManualDetailLink(false);}"
+                                   placeholder="Paste series URL or fan Wiki URL (e.g. https://...)"
+                                   class="flex-1 min-w-0 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-200 focus:border-indigo-500 focus:outline-none font-mono">
+                            <button type="button" onclick="pasteAndSaveDetailLink('')" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 rounded-lg text-xs font-semibold shrink-0" title="Read URL from clipboard and save immediately">
+                                📋 Paste & Save
+                            </button>
+                            <button type="button" onclick="saveManualDetailLink(false)" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shrink-0">
+                                + Save Link
+                            </button>
+                            <button type="button" onclick="saveManualDetailLink(true)" class="px-2.5 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-xs font-semibold shrink-0" title="Save URL as a 📖 Wiki badge">
+                                + Wiki
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </div>
             <div id="detail-tab-characters" class="hidden space-y-4">
@@ -342,7 +395,7 @@ Asura: https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800
             </div>
         </div>
 
-        <div class="bg-slate-950 p-4 border-t border-slate-800 flex flex-wrap justify-between items-center gap-2">
+        <div class="bg-slate-950 p-4 border-t border-slate-800 flex flex-wrap justify-between items-center gap-2 shrink-0">
             <button type="button" id="detail-delete-btn" class="px-3 py-2 bg-red-500/10 text-red-400 rounded-lg text-xs font-medium border border-red-500/20 flex items-center gap-1.5">
                 <i data-lucide="trash-2" class="w-4 h-4"></i> Move to Trash
             </button>
