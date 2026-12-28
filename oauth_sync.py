@@ -1,13 +1,17 @@
 # ==============================================================================
-# MediaVault Pro v6.0 — Persistent OAuth 2.0 PKCE, Dry-Run Sync & Reminder Engine
+# MediaVault Pro v6.1 — Persistent OAuth 2.0 PKCE, Dry-Run Sync & Reminder Engine
 # ==============================================================================
-# [DEV NOTE - Security & Concurrency Upgrades in v6.0]:
+# [DEV NOTE - Security & Concurrency Upgrades in v6.1]:
 # 1. Persistent Single-Use OAuth State: Replaces in-memory dictionaries and
 #    global user fallbacks with SQLite-backed create_oauth_state() and
 #    consume_oauth_state(), preventing OAuth CSRF and cross-user account binding.
-# 2. Short Database Transactions: All external HTTP/GraphQL calls happen outside
+# 2. Strict Callback Session Binding: handle_oauth_callback() fails closed when
+#    current_user_id is missing/expired or does not match the state's user_id.
+# 3. Validated OAuth Initiation: build_oauth_authorize_url() enforces a valid
+#    authenticated user_id and validates base_url scheme/host before state creation.
+# 4. Short Database Transactions: All external HTTP/GraphQL calls happen outside
 #    SQLite transactions; database locks are held only during fast local writes.
-# 3. 5-Category Normalization: Korean dramas from Simkl, Trakt, and TVMaze are
+# 5. 5-Category Normalization: Korean dramas from Simkl, Trakt, and TVMaze are
 #    classified under 'tv' with 'K-Drama' added to their genres list.
 # ==============================================================================
 
@@ -58,7 +62,7 @@ def http_json_request(
     """
     req_headers = {
         "Accept": "application/json",
-        "User-Agent": "MediaVaultPro/6.0 (Self-Hosted Local Tracker)",
+        "User-Agent": "MediaVaultPro/6.1 (Self-Hosted Local Tracker)",
         **(headers or {}),
     }
     data = None
@@ -202,20 +206,29 @@ def build_oauth_authorize_url(user_id, provider, base_url):
     Builds the provider OAuth 2.0 authorization URL and persists a single-use
     state token + PKCE code_verifier in SQLite bound to user_id and provider.
     """
+    clean_uid = str(user_id or "").strip()
+    if not clean_uid:
+        return None, "Authentication required to start OAuth connection."
+
     provider = str(provider or "").lower().strip()
     if provider not in ("mal", "anilist", "simkl", "trakt"):
         return None, f"Unsupported OAuth provider: {provider}"
 
-    client_id, _ = get_effective_oauth_creds(user_id, provider)
+    clean_base = str(base_url or "").strip().rstrip("/")
+    parsed_base = urllib.parse.urlparse(clean_base)
+    if parsed_base.scheme not in ("http", "https") or not parsed_base.netloc:
+        return None, "Invalid server base URL for OAuth redirect."
+
+    client_id, _ = get_effective_oauth_creds(clean_uid, provider)
     if not client_id:
         return None, f"Missing {provider.upper()} Client ID. Ask Admin to set it once in OAuth App Setup."
 
     if provider == "mal":
-        redirect_uri = f"{base_url}/index.html"
+        redirect_uri = f"{clean_base}/index.html"
     else:
-        redirect_uri = f"{base_url}/api/oauth/callback/{provider}"
+        redirect_uri = f"{clean_base}/api/oauth/callback/{provider}"
 
-    state, verifier = create_oauth_state(user_id, provider, redirect_uri, ttl_seconds=900)
+    state, verifier = create_oauth_state(clean_uid, provider, redirect_uri, ttl_seconds=900)
 
     if provider == "mal":
         # MyAnimeList's v1 OAuth2 server only supports PKCE 'plain' challenge method
@@ -275,27 +288,40 @@ def build_oauth_authorize_url(user_id, provider, base_url):
 
 def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://localhost:8080", current_user_id=None):
     """
-    Validates and consumes the single-use OAuth state token from SQLite,
-    verifies that the initiating user matches the active session (if present),
+    Validates and atomically consumes the single-use OAuth state token from SQLite,
+    strictly enforces that an active authenticated session matches the initiating user,
     and exchanges the authorization code for encrypted OAuth tokens.
     """
     if not code or not str(code).strip():
         return False, (provider_hint or "oauth"), "Missing authorization code."
 
+    clean_curr_uid = str(current_user_id or "").strip()
+
     state_info, state_err = consume_oauth_state(state, expected_provider=provider_hint)
     if state_err or not state_info:
-        log_error("OAUTH_STATE_REJECTED", state_err or "Invalid state", f"provider_hint={provider_hint}", user_id=current_user_id or "")
+        log_error(
+            "OAUTH_STATE_REJECTED",
+            state_err or "Invalid state",
+            f"provider_hint={provider_hint}",
+            user_id=clean_curr_uid,
+        )
         return False, (provider_hint or "oauth"), (state_err or "Invalid or expired OAuth state.")
 
-    user_id = state_info["user_id"]
+    user_id = str(state_info.get("user_id") or "").strip()
     provider = state_info["provider"]
     verifier = state_info["verifier"]
     redirect_uri = state_info["redirect_uri"]
 
-    # Ensure an authenticated browser session cannot complete an OAuth flow started by a different user
-    if current_user_id and current_user_id != user_id:
-        log_security_event(current_user_id, "", "OAUTH_USER_MISMATCH_BLOCKED", "127.0.0.1", f"Expected {user_id} for {provider}")
-        return False, provider, "OAuth session mismatch: callback does not belong to the active user."
+    # Fail-closed session check: require an active authenticated session matching the state owner
+    if not clean_curr_uid or clean_curr_uid != user_id:
+        log_security_event(
+            clean_curr_uid or user_id,
+            "",
+            "OAUTH_USER_MISMATCH_BLOCKED",
+            "127.0.0.1",
+            f"Expected authenticated user {user_id} for {provider}, got '{clean_curr_uid or 'unauthenticated'}'",
+        )
+        return False, provider, "OAuth session mismatch or expired login session: please sign in and try again."
 
     client_id, client_secret = get_effective_oauth_creds(user_id, provider)
 
@@ -310,7 +336,12 @@ def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://l
             }
             if client_secret:
                 form["client_secret"] = client_secret
-            token_data = http_json_request("https://myanimelist.net/v1/oauth2/token", "POST", form_body=form, user_id=user_id)
+            token_data = http_json_request(
+                "https://myanimelist.net/v1/oauth2/token",
+                "POST",
+                form_body=form,
+                user_id=user_id,
+            )
 
         elif provider == "anilist":
             payload = {
@@ -320,7 +351,12 @@ def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://l
                 "redirect_uri": redirect_uri,
                 "code": code,
             }
-            token_data = http_json_request("https://anilist.co/api/v2/oauth/token", "POST", json_body=payload, user_id=user_id)
+            token_data = http_json_request(
+                "https://anilist.co/api/v2/oauth/token",
+                "POST",
+                json_body=payload,
+                user_id=user_id,
+            )
 
         elif provider == "simkl":
             payload = {
@@ -332,7 +368,12 @@ def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://l
             }
             if client_secret:
                 payload["client_secret"] = client_secret
-            token_data = http_json_request("https://api.simkl.com/oauth2/token", "POST", json_body=payload, user_id=user_id)
+            token_data = http_json_request(
+                "https://api.simkl.com/oauth2/token",
+                "POST",
+                json_body=payload,
+                user_id=user_id,
+            )
 
         elif provider == "trakt":
             payload = {
@@ -343,11 +384,21 @@ def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://l
                 "code_verifier": verifier,
             }
             try:
-                token_data = http_json_request("https://api.trakt.tv/oauth/token", "POST", json_body=payload, user_id=user_id)
+                token_data = http_json_request(
+                    "https://api.trakt.tv/oauth/token",
+                    "POST",
+                    json_body=payload,
+                    user_id=user_id,
+                )
             except Exception:
                 if client_secret:
                     payload["client_secret"] = client_secret
-                    token_data = http_json_request("https://api.trakt.tv/oauth/token", "POST", json_body=payload, user_id=user_id)
+                    token_data = http_json_request(
+                        "https://api.trakt.tv/oauth/token",
+                        "POST",
+                        json_body=payload,
+                        user_id=user_id,
+                    )
                 else:
                     raise
 
@@ -364,7 +415,12 @@ def handle_oauth_callback(code, state="", provider_hint=None, base_url="http://l
         update_user_settings(user_id, to_save)
 
         log_security_event(user_id, "", f"OAUTH_CONNECTED_{provider.upper()}", "127.0.0.1", "Encrypted token saved")
-        add_user_notification(user_id, f"{provider.upper()} Connected", f"Successfully linked your {provider.upper()} account via OAuth.", badge="OAUTH")
+        add_user_notification(
+            user_id,
+            f"{provider.upper()} Connected",
+            f"Successfully linked your {provider.upper()} account via OAuth.",
+            badge="OAUTH",
+        )
         return True, provider, None
 
     except Exception as e:
@@ -887,7 +943,7 @@ def pull_from_mal(user_id, override_token=None, dry_run=False):
     if not token:
         raise ValueError("Missing MAL Access Token. Click '1-Click Connect MAL' first.")
 
-    headers = {"Authorization": f"Bearer {token}", "User-Agent": "MediaVaultPro/6.0"}
+    headers = {"Authorization": f"Bearer {token}", "User-Agent": "MediaVaultPro/6.1"}
     existing_items = get_all_items(user_id, include_archived=True, include_trashed=True)
     user_anilist_ids = {i.get("anilistId") for i in existing_items if i.get("anilistId")}
     user_mal_ids = {i.get("malId") for i in existing_items if i.get("malId")}
@@ -1033,7 +1089,7 @@ def push_to_mal(user_id, items, override_token=None, dry_run=False):
 
     auth_headers = {
         "Authorization": f"Bearer {token}",
-        "User-Agent": "MediaVaultPro/6.0",
+        "User-Agent": "MediaVaultPro/6.1",
     }
     form_headers = {
         **auth_headers,
@@ -1480,7 +1536,13 @@ def pull_from_trakt(user_id, override_token=None, dry_run=False):
     batch = []
 
     try:
-        watched_shows = _trakt_request_with_refresh(user_id, "https://api.trakt.tv/sync/watched/shows?extended=full", "GET", token=token, client_id=client_id)
+        watched_shows = _trakt_request_with_refresh(
+            user_id,
+            "https://api.trakt.tv/sync/watched/shows?extended=full",
+            "GET",
+            token=token,
+            client_id=client_id,
+        )
         for entry in watched_shows if isinstance(watched_shows, list) else []:
             show = entry.get("show") or {}
             ids = show.get("ids") or {}
@@ -1521,7 +1583,13 @@ def pull_from_trakt(user_id, override_token=None, dry_run=False):
         log_error("TRAKT_PULL_WATCHED", "Failed pulling watched shows", str(e), user_id=user_id)
 
     try:
-        watchlist = _trakt_request_with_refresh(user_id, "https://api.trakt.tv/sync/watchlist/all?extended=full", "GET", token=token, client_id=client_id)
+        watchlist = _trakt_request_with_refresh(
+            user_id,
+            "https://api.trakt.tv/sync/watchlist/all?extended=full",
+            "GET",
+            token=token,
+            client_id=client_id,
+        )
         for entry in watchlist if isinstance(watchlist, list) else []:
             mtype = entry.get("type")
             media_obj = entry.get("show") or entry.get("movie") or {}
@@ -1860,7 +1928,12 @@ def search_metadata(user_id, query_str, media_type):
             vars_q = {"s": query_str, "t": ani_type}
             if media_type == "novel":
                 vars_q["f"] = "NOVEL"
-            res = http_json_request("https://graphql.anilist.co", "POST", json_body={"query": ani_q, "variables": vars_q}, user_id=user_id)
+            res = http_json_request(
+                "https://graphql.anilist.co",
+                "POST",
+                json_body={"query": ani_q, "variables": vars_q},
+                user_id=user_id,
+            )
             fresh = []
             for m in (res.get("data") or {}).get("Page", {}).get("media") or []:
                 t_obj = m.get("title") or {}

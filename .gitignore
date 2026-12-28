@@ -1,4 +1,4 @@
-﻿# Databases & Encrypted/Rolling Backups
+# Databases & Encrypted/Rolling Backups
 *.db
 *.db-shm
 *.db-wal

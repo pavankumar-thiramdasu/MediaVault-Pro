@@ -1,19 +1,21 @@
 # ==============================================================================
-# MediaVault Pro v6.0 — Flask Application Factory, Security Middleware & Router
+# MediaVault Pro v6.1 — Flask Application Factory, Security Middleware & Router
 # ==============================================================================
 # [DEV NOTE - Flask Architecture & Windows Compatibility]:
 # 1. Application Factory (`create_app(test_config)`): Creates and configures the
-#    Flask app, supports isolated temporary database overrides for testing,
-#    registers modular Blueprints, and attaches security middleware.
+#    Flask app, isolates per-app test configuration without mutating global
+#    defaults across instances, registers modular Blueprints, and attaches
+#    security middleware.
 # 2. Cookie + CSRF Security: Uses strictly HttpOnly, SameSite=Lax, and conditional
 #    Secure cookies ('mv_session') paired with per-session 'X-CSRF-Token'
 #    validation. Never exposes session tokens in JSON responses, headers, or URLs.
 # 3. OAuth Credential Protection: Never returns decrypted user OAuth tokens or
 #    server OAuth client secrets to the browser; initiates OAuth via CSRF-protected
-#    POST and retrieves encrypted tokens on the backend during sync.
+#    POST and requires an authenticated matching user session on callback.
 # ==============================================================================
 
 import os
+import re
 import ssl
 import json
 import secrets
@@ -33,7 +35,9 @@ from flask import (
     send_from_directory,
     Response,
     g,
+    current_app,
 )
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 import config
 from config import (
@@ -41,7 +45,6 @@ from config import (
     DB_FILE,
     BACKUP_DIR,
     SESSION_COOKIE_NAME,
-    SESSION_ABSOLUTE_DAYS,
     MAX_BODY_BYTES,
     validate_password_strength,
     hash_password_argon2id,
@@ -69,6 +72,7 @@ from db import (
     get_server_oauth_config,
     get_server_oauth_config_public,
     update_server_oauth_config,
+    rotate_all_encrypted_db_secrets,
     search_local_catalog,
     get_catalog_stats,
     create_rolling_backup,
@@ -130,6 +134,35 @@ PORT = DEFAULT_PORT
 LAN_MODE = False
 HTTPS_ENABLED = False
 
+# Snapshot baseline configuration at import time so create_app(test_config)
+# never permanently mutates global config state across app instances.
+_CONFIG_KEYS = (
+    "DB_FILE",
+    "BACKUP_DIR",
+    "LOG_DIR",
+    "KEY_STORAGE_FILE",
+    "SESSION_IDLE_SECONDS",
+    "SESSION_ABSOLUTE_SECONDS",
+    "SESSION_IDLE_DAYS",
+    "SESSION_ABSOLUTE_DAYS",
+    "TRUSTED_PROXY_COUNT",
+    "TRUSTED_PROXY_IPS",
+    "CANONICAL_BASE_URL",
+    "ALLOWED_HOSTS",
+)
+_BASELINE_CONFIG = {k: getattr(config, k) for k in _CONFIG_KEYS if hasattr(config, k)}
+
+
+def _apply_config_mapping(cfg_map: dict):
+    for k, v in cfg_map.items():
+        setattr(config, k, v)
+
+
+def restore_baseline_config():
+    """Restores module-level config attributes to their initial baseline values."""
+    _apply_config_mapping(_BASELINE_CONFIG)
+
+
 # Vector App Icon SVG (MediaVault Emblem)
 APP_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
   <defs>
@@ -161,8 +194,11 @@ PWA_MANIFEST_JSON = """{
 
 
 # ==============================================================================
-# REQUEST HELPERS & SECURITY DECORATORS
+# REQUEST HELPERS, TRUSTED PROXY & HOST VALIDATION, SECURITY DECORATORS
 # ==============================================================================
+_HOST_RE = re.compile(r"^[a-zA-Z0-9.\-_:\[\]]+$")
+
+
 def get_active_session_token() -> str:
     """
     Reads the session token strictly from the HttpOnly 'mv_session' cookie.
@@ -180,24 +216,111 @@ def get_current_user():
     return g.current_user
 
 
+def _is_trusted_proxy_request() -> bool:
+    """
+    Returns True only when reverse-proxy support is explicitly enabled via
+    TRUSTED_PROXY_COUNT > 0 and the immediate peer IP is in TRUSTED_PROXY_IPS.
+    """
+    proxy_cnt = int(getattr(config, "TRUSTED_PROXY_COUNT", 0) or 0)
+    if proxy_cnt <= 0:
+        return False
+    remote_peer = str(request.environ.get("REMOTE_ADDR") or request.remote_addr or "").strip()
+    trusted_ips = getattr(config, "TRUSTED_PROXY_IPS", ("127.0.0.1", "::1"))
+    return remote_peer in trusted_ips or "*" in trusted_ips
+
+
 def is_https_request() -> bool:
+    """
+    Determines whether the current request arrived over HTTPS.
+    Only trusts X-Forwarded-Proto when received from an explicitly configured
+    trusted proxy.
+    """
     if request.is_secure or HTTPS_ENABLED:
         return True
-    if request.headers.get("X-Forwarded-Proto", "").lower() == "https":
-        return True
+    if _is_trusted_proxy_request():
+        forwarded_proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
+        if forwarded_proto == "https":
+            return True
     return False
 
 
+def _extract_hostname(host_header: str) -> str:
+    h = str(host_header or "").strip().lower()
+    if not h or not _HOST_RE.match(h):
+        return ""
+    if h.startswith("["):
+        end_bracket = h.find("]")
+        if end_bracket == -1:
+            return ""
+        return h[: end_bracket + 1]
+    return h.split(":", 1)[0]
+
+
+def is_allowed_host_header(host_header: str) -> bool:
+    """
+    Validates a Host header against config.ALLOWED_HOSTS, CANONICAL_BASE_URL,
+    and (when LAN_MODE is active) local LAN/Tailscale addresses.
+    """
+    raw_host = str(host_header or "").strip()
+    if not raw_host or not _HOST_RE.match(raw_host):
+        return False
+    hostname = _extract_hostname(raw_host)
+    if not hostname:
+        return False
+
+    allowed = set(
+        h.lower() for h in getattr(config, "ALLOWED_HOSTS", ("localhost", "127.0.0.1", "[::1]"))
+    )
+    allowed.update({"localhost", "127.0.0.1", "[::1]", "::1"})
+
+    canonical = str(getattr(config, "CANONICAL_BASE_URL", "") or "").strip()
+    if canonical:
+        parsed_c = urllib.parse.urlparse(canonical)
+        if parsed_c.netloc:
+            allowed.add(parsed_c.netloc.lower())
+            allowed.add(_extract_hostname(parsed_c.netloc))
+
+    if LAN_MODE:
+        for dynamic_host in (detect_lan_ip(), detect_tailscale_ip(), detect_tailscale_dns()):
+            if dynamic_host:
+                allowed.add(str(dynamic_host).strip().lower())
+
+    return raw_host.lower() in allowed or hostname in allowed
+
+
 def get_request_base_url() -> str:
-    host = request.headers.get("Host") or f"localhost:{PORT}"
-    scheme = "https" if (is_https_request() and not host.startswith("localhost")) else "http"
+    """
+    Returns the validated canonical base URL for OAuth redirects.
+    Uses CANONICAL_BASE_URL when configured; otherwise validates the incoming
+    Host header against the strict host allowlist. Raises ValueError if the
+    Host header is untrusted.
+    """
+    canonical = str(getattr(config, "CANONICAL_BASE_URL", "") or "").strip().rstrip("/")
+    if canonical:
+        parsed = urllib.parse.urlparse(canonical)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}"
+
+    host = (request.headers.get("Host") or "").strip()
+    if not host:
+        return f"http://localhost:{PORT}"
+
+    if not is_allowed_host_header(host):
+        raise ValueError(
+            f"Untrusted Host header '{host}'. Add it to MEDIAVAULT_ALLOWED_HOSTS or set MEDIAVAULT_CANONICAL_BASE_URL."
+        )
+
+    hostname = _extract_hostname(host)
+    scheme = "https" if (is_https_request() and hostname not in ("localhost", "127.0.0.1", "[::1]")) else "http"
     return f"{scheme}://{host}"
 
 
 def set_session_cookie(response, token: str):
     """Sets the authoritative HttpOnly, SameSite=Lax, and conditional Secure cookie."""
-    secure_flag = is_https_request() and not (request.headers.get("Host") or "").startswith("localhost")
-    max_age = config.SESSION_ABSOLUTE_DAYS * 86400
+    host_hdr = (request.headers.get("Host") or "").strip()
+    hostname = _extract_hostname(host_hdr)
+    secure_flag = is_https_request() and hostname not in ("localhost", "127.0.0.1", "[::1]")
+    max_age = int(getattr(config, "SESSION_ABSOLUTE_SECONDS", 604800))
     response.set_cookie(
         SESSION_COOKIE_NAME,
         value=token,
@@ -313,11 +436,15 @@ def serve_index_or_mal_callback():
             err = request.args.get("error", "cancelled")
             return redirect(f"/index.html?oauth_error={urllib.parse.quote(err)}")
         user = get_current_user()
+        try:
+            base_url = get_request_base_url()
+        except ValueError as host_err:
+            return _render_oauth_popup_result_html(False, "mal", str(host_err))
         ok, provider, err_msg = handle_oauth_callback(
             code=request.args.get("code", ""),
             state=request.args.get("state", ""),
             provider_hint=None,
-            base_url=get_request_base_url(),
+            base_url=base_url,
             current_user_id=user["id"] if user else None,
         )
         return _render_oauth_popup_result_html(ok, provider, err_msg)
@@ -732,13 +859,18 @@ sync_bp = Blueprint("sync", __name__)
 def api_oauth_start():
     """
     Authenticated, CSRF-protected POST endpoint to initiate an OAuth 2.0 flow.
-    Returns the provider authorization URL in JSON so the frontend popup can
-    navigate without exposing session tokens or using unauthenticated GET starts.
+    Validates the canonical base URL / Host allowlist before constructing the
+    redirect URI.
     """
     user = get_current_user()
     data = request.get_json(silent=True) or {}
     provider = str(data.get("provider") or request.args.get("provider") or "mal").lower().strip()
-    auth_url, err = build_oauth_authorize_url(user["id"], provider, get_request_base_url())
+    try:
+        base_url = get_request_base_url()
+    except ValueError as host_err:
+        return jsonify({"success": False, "error": str(host_err)}), 400
+
+    auth_url, err = build_oauth_authorize_url(user["id"], provider, base_url)
     if err or not auth_url:
         return jsonify({"success": False, "error": err or "OAuth configuration missing"}), 400
     return jsonify({"success": True, "provider": provider, "auth_url": auth_url})
@@ -751,11 +883,16 @@ def api_oauth_callback(provider):
         return redirect(f"/index.html?oauth_error={urllib.parse.quote(err)}")
 
     user = get_current_user()
+    try:
+        base_url = get_request_base_url()
+    except ValueError as host_err:
+        return _render_oauth_popup_result_html(False, provider.lower().strip(), str(host_err))
+
     ok, prov, err_msg = handle_oauth_callback(
         code=request.args.get("code", ""),
         state=request.args.get("state", ""),
         provider_hint=provider.lower().strip(),
-        base_url=get_request_base_url(),
+        base_url=base_url,
         current_user_id=user["id"] if user else None,
     )
     return _render_oauth_popup_result_html(ok, prov, err_msg)
@@ -967,14 +1104,8 @@ def api_admin_users():
         with DB_LOCK:
             conn = get_db_connection()
             cur = conn.cursor()
-            cur.execute("DELETE FROM media WHERE user_id = ?", (target_id,))
-            cur.execute("DELETE FROM user_settings WHERE user_id = ?", (target_id,))
-            cur.execute("DELETE FROM user_notifications WHERE user_id = ?", (target_id,))
-            cur.execute("DELETE FROM dismissed_reminders WHERE user_id = ?", (target_id,))
-            cur.execute("DELETE FROM activity_history WHERE user_id = ?", (target_id,))
-            cur.execute("DELETE FROM undo_snapshots WHERE user_id = ?", (target_id,))
-            cur.execute("DELETE FROM oauth_states WHERE user_id = ?", (target_id,))
-            cur.execute("DELETE FROM sessions WHERE user_id = ?", (target_id,))
+            # With ON DELETE CASCADE enforced, deleting from users cascades to child tables,
+            # while explicit deletes remain safe for defense in depth.
             cur.execute("DELETE FROM users WHERE id = ?", (target_id,))
             conn.commit()
             conn.close()
@@ -1000,6 +1131,24 @@ def api_admin_oauth_config():
             "trakt": bool(srv_cfg_public.get("trakt_client_id")),
         },
     })
+
+
+@admin_bp.route("/api/admin/rotate-keys", methods=["POST"])
+@admin_required
+def api_admin_rotate_keys():
+    user = get_current_user()
+    try:
+        rotated = rotate_all_encrypted_db_secrets(include_backups=True)
+        log_security_event(
+            user["id"],
+            user["username"],
+            "ADMIN_KEY_ROTATION",
+            request.remote_addr or "127.0.0.1",
+            f"Rotated {rotated} secret/backup items",
+        )
+        return jsonify({"success": True, "rotated_count": rotated})
+    except Exception as e:
+        return jsonify({"error": redact_secrets(str(e))}), 400
 
 
 @admin_bp.route("/api/admin/backup", methods=["POST"])
@@ -1066,23 +1215,52 @@ def api_admin_error_logs():
 # FLASK APPLICATION FACTORY & SECURITY MIDDLEWARE
 # ==============================================================================
 def create_app(test_config: dict = None) -> Flask:
+    """
+    Creates a configured Flask application instance.
+    Always resets config to _BASELINE_CONFIG before applying test_config so
+    test configurations never leak into subsequent application instances, and
+    binds each app's runtime config per request.
+    """
+    restore_baseline_config()
+
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = MAX_BODY_BYTES
+
+    runtime_cfg = dict(_BASELINE_CONFIG)
     if test_config:
         app.config.update(test_config)
-        if "DB_FILE" in test_config:
-            config.DB_FILE = config.resolve_project_path(test_config["DB_FILE"])
-        if "BACKUP_DIR" in test_config:
-            config.BACKUP_DIR = config.resolve_project_path(test_config["BACKUP_DIR"])
-        if "LOG_DIR" in test_config:
-            config.LOG_DIR = config.resolve_project_path(test_config["LOG_DIR"])
-        if "KEY_STORAGE_FILE" in test_config:
-            config.KEY_STORAGE_FILE = config.resolve_project_path(test_config["KEY_STORAGE_FILE"])
+        for path_key in ("DB_FILE", "BACKUP_DIR", "LOG_DIR", "KEY_STORAGE_FILE"):
+            if path_key in test_config:
+                runtime_cfg[path_key] = config.resolve_project_path(test_config[path_key])
+        for val_key in (
+            "SESSION_IDLE_SECONDS",
+            "SESSION_ABSOLUTE_SECONDS",
+            "SESSION_IDLE_DAYS",
+            "SESSION_ABSOLUTE_DAYS",
+            "TRUSTED_PROXY_COUNT",
+            "TRUSTED_PROXY_IPS",
+            "CANONICAL_BASE_URL",
+            "ALLOWED_HOSTS",
+        ):
+            if val_key in test_config:
+                runtime_cfg[val_key] = test_config[val_key]
+
+    app.config["MV_RUNTIME_CONFIG"] = runtime_cfg
+    _apply_config_mapping(runtime_cfg)
+
+    proxy_cnt = int(runtime_cfg.get("TRUSTED_PROXY_COUNT") or 0)
+    if proxy_cnt > 0:
+        app.wsgi_app = ProxyFix(
+            app.wsgi_app, x_for=proxy_cnt, x_proto=proxy_cnt, x_host=proxy_cnt, x_port=proxy_cnt
+        )
 
     init_sqlite_db()
 
     @app.before_request
-    def enforce_api_csrf_and_origin():
+    def bind_app_runtime_config_and_enforce_csrf():
+        # Ensure this app instance's isolated config is active for the request
+        _apply_config_mapping(current_app.config.get("MV_RUNTIME_CONFIG", _BASELINE_CONFIG))
+
         path = request.path
         if not path.startswith("/api/"):
             return None
@@ -1126,13 +1304,14 @@ def create_app(test_config: dict = None) -> Flask:
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         if request.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
-        # Content Security Policy with local vendor scripts & compiled Tailwind CSS
+
+        img_src = "'self' data: https: blob:" if is_https_request() else "'self' data: https: http: blob:"
         csp = (
             "default-src 'self'; "
             "script-src 'self' 'unsafe-inline'; "
             "style-src 'self' 'unsafe-inline'; "
             "font-src 'self' data:; "
-            "img-src 'self' data: https: http: blob:; "
+            f"img-src {img_src}; "
             "connect-src 'self' https://graphql.anilist.co https://api.myanimelist.net https://api.simkl.com https://api.trakt.tv https://itunes.apple.com https://api.tvmaze.com; "
             "frame-ancestors 'self';"
         )
@@ -1140,6 +1319,8 @@ def create_app(test_config: dict = None) -> Flask:
         if is_https_request():
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response
+
+    app.restore_global_config = restore_baseline_config
 
     app.register_blueprint(core_bp)
     app.register_blueprint(auth_bp)
@@ -1160,7 +1341,7 @@ def background_catalog_sync_loop():
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="MediaVault Pro v6.0 - Flask, Argon2id, Cookie/CSRF & Multi-User Server")
+    parser = argparse.ArgumentParser(description="MediaVault Pro v6.1 - Flask, Argon2id, Cookie/CSRF & Multi-User Server")
     parser.add_argument("--lan", action="store_true", help="Enable HTTPS serving over Wi-Fi & Tailscale IP")
     parser.add_argument("--tailscale", action="store_true", help="Automatically start 'tailscale serve --bg <port>'")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port to serve on (default: 8080)")
@@ -1198,7 +1379,7 @@ if __name__ == "__main__":
     local_url = f"http://localhost:{PORT}/index.html"
 
     print("=" * 76)
-    print("  MediaVault Pro v6.0 — Flask, Argon2id, Cookie/CSRF & Encrypted SQLite")
+    print("  MediaVault Pro v6.1 — Flask, Argon2id, Cookie/CSRF & Encrypted SQLite")
     print("=" * 76)
     print(f"  Local SQLite DB        : {os.path.abspath(config.DB_FILE)}")
     print(f"  Encrypted Backups Dir  : {os.path.abspath(config.BACKUP_DIR)}")

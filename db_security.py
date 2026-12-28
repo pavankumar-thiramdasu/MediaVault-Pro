@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.0 — Database Security, Auth, Cookie Sessions, OAuth State & Backups
+# MediaVault Pro v6.1 — Database Security, Auth, Cookie Sessions, OAuth State & Backups
 # ==============================================================================
 
 import os
@@ -20,6 +20,8 @@ from config import (
     DB_FILE,
     BACKUP_DIR,
     LOG_DIR,
+    SESSION_IDLE_SECONDS,
+    SESSION_ABSOLUTE_SECONDS,
     SESSION_IDLE_DAYS,
     SESSION_ABSOLUTE_DAYS,
     ENC_PREFIX,
@@ -28,6 +30,7 @@ from config import (
     encrypt_secret,
     decrypt_secret,
     rotate_secret_ciphertext,
+    rotate_encrypted_bytes,
     encrypt_bytes,
     decrypt_bytes,
     validate_password_strength,
@@ -77,10 +80,28 @@ def _is_sensitive_key(key_name: str) -> bool:
     return k in _SENSITIVE_SETTING_KEYS or "token" in k or "secret" in k or "password" in k
 
 
+def _get_session_idle_seconds() -> int:
+    """Computes effective idle timeout in seconds, honoring runtime config overrides."""
+    if hasattr(config, "SESSION_IDLE_DAYS") and config.SESSION_IDLE_DAYS != (
+        getattr(config, "SESSION_IDLE_SECONDS", 1800) / 86400.0
+    ):
+        return max(1, int(round(float(config.SESSION_IDLE_DAYS) * 86400)))
+    return max(1, int(getattr(config, "SESSION_IDLE_SECONDS", 1800)))
+
+
+def _get_session_absolute_seconds() -> int:
+    """Computes effective absolute session lifetime in seconds, honoring runtime config overrides."""
+    if hasattr(config, "SESSION_ABSOLUTE_DAYS") and config.SESSION_ABSOLUTE_DAYS != (
+        getattr(config, "SESSION_ABSOLUTE_SECONDS", 604800) / 86400.0
+    ):
+        return max(1, int(round(float(config.SESSION_ABSOLUTE_DAYS) * 86400)))
+    return max(1, int(getattr(config, "SESSION_ABSOLUTE_SECONDS", 604800)))
+
+
 # ==============================================================================
 # CORE SQLITE WAL CONNECTION (WITH FOREIGN KEY ENFORCEMENT)
 # ==============================================================================
-def get_db_connection(db_path: str = None):
+def get_db_connection(db_path: str = None): # type: ignore
     """
     Opens a SQLite connection with WAL mode, 15s busy timeout, and foreign keys enabled.
     """
@@ -141,8 +162,9 @@ def log_error(source, message, details="", user_id=""):
     now_iso = datetime.now(timezone.utc).isoformat()
 
     try:
-        os.makedirs(config.LOG_DIR, exist_ok=True)
-        err_file = os.path.join(config.LOG_DIR, "mediavault_errors.log")
+        log_dir = config.resolve_project_path(config.LOG_DIR)
+        os.makedirs(log_dir, exist_ok=True)
+        err_file = os.path.join(log_dir, "mediavault_errors.log")
         with open(err_file, "a", encoding="utf-8") as f:
             f.write(f"[{now_iso}] [{safe_source}] (user={user_id or 'system'}) {safe_msg}\n")
             if safe_details:
@@ -188,7 +210,8 @@ def clear_error_logs():
         conn.commit()
         conn.close()
     try:
-        err_file = os.path.join(config.LOG_DIR, "mediavault_errors.log")
+        log_dir = config.resolve_project_path(config.LOG_DIR)
+        err_file = os.path.join(log_dir, "mediavault_errors.log")
         if os.path.exists(err_file):
             open(err_file, "w", encoding="utf-8").close()
     except Exception:
@@ -247,7 +270,7 @@ def verify_sqlite_file(db_path: str):
     """
     Verifies a SQLite backup file (.db or encrypted .db.enc) using PRAGMA integrity_check.
     """
-    if not os.path.isfile(db_path):
+    if not db_path or not os.path.isfile(db_path):
         return False, "File does not exist"
     temp_dec_path = None
     try:
@@ -260,6 +283,9 @@ def verify_sqlite_file(db_path: str):
             with open(temp_dec_path, "wb") as tf:
                 tf.write(dec_bytes)
             check_path = temp_dec_path
+
+        if os.path.getsize(check_path) == 0:
+            return False, "Empty SQLite file"
 
         conn = sqlite3.connect(check_path, timeout=5.0)
         cur = conn.cursor()
@@ -280,21 +306,26 @@ def verify_sqlite_file(db_path: str):
 
 def create_rolling_backup(max_backups=8, label="auto", encrypt=True):
     """
-    Snapshots mediavault.db using SQLite's online backup API, verifies integrity,
-    and encrypts the backup at rest (.db.enc) when encrypt=True.
-    Guarantees cleanup of temporary plaintext .db files even if encryption fails.
+    Snapshots mediavault.db using SQLite's online backup API, encrypts the backup
+    at rest (.db.enc) when encrypt=True, and verifies the resulting backup file's
+    decryption and SQLite integrity before returning its path.
+    Guarantees cleanup of temporary plaintext .db files even if encryption or
+    verification fails.
     """
-    if not os.path.exists(config.DB_FILE):
+    target_db = config.resolve_project_path(config.DB_FILE)
+    backup_dir = config.resolve_project_path(config.BACKUP_DIR)
+    if not os.path.isfile(target_db) or os.path.getsize(target_db) == 0:
         return None
     raw_path = None
+    final_path = None
     try:
-        os.makedirs(config.BACKUP_DIR, exist_ok=True)
+        os.makedirs(backup_dir, exist_ok=True)
         safe_label = re.sub(r"[^a-zA-Z0-9_-]", "", str(label))[:16] or "auto"
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
         raw_filename = f"mediavault_{stamp}_{safe_label}.db"
-        raw_path = os.path.join(config.BACKUP_DIR, raw_filename)
+        raw_path = os.path.join(backup_dir, raw_filename)
 
-        with get_db_connection() as src_conn:
+        with get_db_connection(target_db) as src_conn:
             dst_conn = sqlite3.connect(raw_path)
             try:
                 with dst_conn:
@@ -309,6 +340,8 @@ def create_rolling_backup(max_backups=8, label="auto", encrypt=True):
                     enc_data = encrypt_bytes(rf.read())
                 with open(enc_path, "wb") as ef:
                     ef.write(enc_data)
+                    ef.flush()
+                    os.fsync(ef.fileno())
             finally:
                 if raw_path and os.path.exists(raw_path):
                     try:
@@ -319,32 +352,47 @@ def create_rolling_backup(max_backups=8, label="auto", encrypt=True):
         else:
             final_path = raw_path
 
+        # Mandatory post-backup verification before declaring success
+        ok_verify, verify_msg = verify_sqlite_file(final_path)
+        if not ok_verify:
+            if final_path and os.path.exists(final_path):
+                try:
+                    os.remove(final_path)
+                except OSError:
+                    pass
+            log_error("DB_BACKUP", "Generated backup failed integrity verification", verify_msg)
+            return None
+
         backups = sorted(
-            glob.glob(os.path.join(config.BACKUP_DIR, "mediavault_*.db"))
-            + glob.glob(os.path.join(config.BACKUP_DIR, "mediavault_*.db.enc"))
+            glob.glob(os.path.join(backup_dir, "mediavault_*.db"))
+            + glob.glob(os.path.join(backup_dir, "mediavault_*.db.enc"))
         )
         while len(backups) > max_backups:
             oldest = backups.pop(0)
+            if os.path.abspath(oldest) == os.path.abspath(final_path):
+                continue
             try:
                 os.remove(oldest)
             except OSError:
                 pass
         return os.path.abspath(final_path)
     except Exception as e:
-        if encrypt and raw_path and os.path.exists(raw_path):
-            try:
-                os.remove(raw_path)
-            except OSError:
-                pass
+        for p in (raw_path, final_path):
+            if p and os.path.exists(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
         log_error("DB_BACKUP", "Could not create rolling backup", str(e))
         return None
 
 
 def list_verified_backups():
-    os.makedirs(config.BACKUP_DIR, exist_ok=True)
+    backup_dir = config.resolve_project_path(config.BACKUP_DIR)
+    os.makedirs(backup_dir, exist_ok=True)
     files = sorted(
-        glob.glob(os.path.join(config.BACKUP_DIR, "mediavault_*.db"))
-        + glob.glob(os.path.join(config.BACKUP_DIR, "mediavault_*.db.enc")),
+        glob.glob(os.path.join(backup_dir, "mediavault_*.db"))
+        + glob.glob(os.path.join(backup_dir, "mediavault_*.db.enc")),
         reverse=True,
     )
     out = []
@@ -370,8 +418,9 @@ def get_backup_bytes_for_download(backup_filename: str, decrypt_for_download: bo
     Encrypted download (.db.enc) is the default (decrypt_for_download=False).
     When decrypt_for_download=True, decrypts the archive or raises EncryptionKeyError.
     """
+    backup_dir = config.resolve_project_path(config.BACKUP_DIR)
     safe_name = os.path.basename(str(backup_filename or ""))
-    fpath = os.path.join(config.BACKUP_DIR, safe_name)
+    fpath = os.path.join(backup_dir, safe_name)
     if not safe_name.startswith("mediavault_") or not os.path.isfile(fpath):
         return None, None
     with open(fpath, "rb") as bf:
@@ -385,10 +434,11 @@ def get_backup_bytes_for_download(backup_filename: str, decrypt_for_download: bo
 def restore_backup_file(backup_filename: str):
     """
     Restores either a plaintext .db or an encrypted .db.enc snapshot from ./backups/
-    after verifying integrity and saving a pre-restore safety backup first.
+    after verifying integrity and saving a verified pre-restore safety backup first.
     """
+    backup_dir = config.resolve_project_path(config.BACKUP_DIR)
     safe_name = os.path.basename(str(backup_filename or ""))
-    target_path = os.path.join(config.BACKUP_DIR, safe_name)
+    target_path = os.path.join(backup_dir, safe_name)
     if not safe_name.startswith("mediavault_") or not os.path.isfile(target_path):
         return False, "Backup file not found."
 
@@ -399,7 +449,12 @@ def restore_backup_file(backup_filename: str):
     temp_dec_path = None
     with DB_LOCK:
         try:
-            create_rolling_backup(max_backups=10, label="prerestore", encrypt=True)
+            target_db = config.resolve_project_path(config.DB_FILE)
+            if os.path.isfile(target_db) and os.path.getsize(target_db) > 0:
+                pre_bak = create_rolling_backup(max_backups=10, label="prerestore", encrypt=True)
+                if not pre_bak:
+                    return False, "Refusing to restore because the pre-restore safety backup failed."
+
             src_db_path = target_path
             if target_path.endswith(".enc"):
                 with open(target_path, "rb") as ef:
@@ -411,7 +466,7 @@ def restore_backup_file(backup_filename: str):
                 src_db_path = temp_dec_path
 
             src_conn = sqlite3.connect(src_db_path)
-            with get_db_connection() as dst_conn:
+            with get_db_connection(target_db) as dst_conn:
                 dst_conn.execute("PRAGMA foreign_keys=OFF;")
                 src_conn.backup(dst_conn)
                 dst_conn.execute("PRAGMA foreign_keys=ON;")
@@ -419,7 +474,7 @@ def restore_backup_file(backup_filename: str):
 
             from db import init_sqlite_db
             init_sqlite_db()
-            return True, f"Successfully restored {safe_name} (pre-restore safety backup created)."
+            return True, f"Successfully restored {safe_name} (pre-restore safety backup verified)."
         except Exception as e:
             log_error("DB_RESTORE", f"Failed restoring {safe_name}", str(e))
             return False, str(e)
@@ -582,7 +637,7 @@ def authenticate_user(username: str, password: str, ip_addr: str = "127.0.0.1", 
 
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.isoformat()
-        idle_cutoff = (now_dt - timedelta(days=config.SESSION_IDLE_DAYS)).isoformat()
+        idle_cutoff = (now_dt - timedelta(seconds=_get_session_idle_seconds())).isoformat()
         cur.execute(
             "DELETE FROM sessions WHERE expires_at < ? OR (last_active_at != '' AND last_active_at < ?)",
             (now_iso, idle_cutoff),
@@ -590,7 +645,7 @@ def authenticate_user(username: str, password: str, ip_addr: str = "127.0.0.1", 
 
         token = secrets.token_urlsafe(32)
         csrf_token = secrets.token_urlsafe(32)
-        expires = (now_dt + timedelta(days=config.SESSION_ABSOLUTE_DAYS)).isoformat()
+        expires = (now_dt + timedelta(seconds=_get_session_absolute_seconds())).isoformat()
         cur.execute("""
             INSERT INTO sessions (token, csrf_token, user_id, created_at, last_active_at, expires_at, ip_addr, user_agent)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -614,14 +669,14 @@ def authenticate_user(username: str, password: str, ip_addr: str = "127.0.0.1", 
 def get_user_by_session(token: str, update_activity: bool = True):
     """
     Authoritative SQLite session validation. Enforces both idle timeout
-    (SESSION_IDLE_DAYS) and absolute expiration (SESSION_ABSOLUTE_DAYS).
+    (SESSION_IDLE_SECONDS) and absolute expiration (SESSION_ABSOLUTE_SECONDS).
     Invalid or malformed expiry timestamps cause immediate rejection and revocation.
     """
     if not token:
         return None
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
-    idle_cutoff_dt = now_dt - timedelta(days=config.SESSION_IDLE_DAYS)
+    idle_cutoff_dt = now_dt - timedelta(seconds=_get_session_idle_seconds())
 
     with DB_LOCK:
         conn = get_db_connection()
@@ -933,10 +988,12 @@ def delete_user_setting(user_id: str, key: str):
         conn.close()
 
 
-def rotate_all_encrypted_db_secrets():
+def rotate_all_encrypted_db_secrets(include_backups: bool = True):
     """
     Re-encrypts all enc:v1: secrets in user_settings and server_oauth_config
-    under the current primary key using MultiFernet.rotate().
+    under the current primary key using MultiFernet.rotate(), and also re-encrypts
+    retained encrypted backup files (mediavault_*.db.enc) in BACKUP_DIR so older
+    backups remain recoverable after key rotation.
     """
     rotated_count = 0
     with DB_LOCK:
@@ -955,7 +1012,7 @@ def rotate_all_encrypted_db_secrets():
         cur.execute("SELECT key, value FROM server_oauth_config")
         for k, v in cur.fetchall():
             if v and _is_sensitive_key(k):
-                new_cipher = rotate_secret_ciphertext(v)
+                new_cipher = rotate_secret_ciphertext(k_val := v)
                 cur.execute(
                     "UPDATE server_oauth_config SET value = ? WHERE key = ?",
                     (new_cipher, k),
@@ -963,6 +1020,35 @@ def rotate_all_encrypted_db_secrets():
                 rotated_count += 1
         conn.commit()
         conn.close()
+
+
+        if include_backups:
+                backup_dir = config.resolve_project_path(config.BACKUP_DIR)
+                if os.path.isdir(backup_dir):
+                    for enc_fpath in sorted(glob.glob(os.path.join(backup_dir, "mediavault_*.db.enc"))):
+                        # Must end with .enc so verify_sqlite_file() decrypts before PRAGMA integrity_check
+                        tmp_fpath = enc_fpath + ".rot_tmp.enc"
+                        try:
+                            with open(enc_fpath, "rb") as bf:
+                                raw_enc = bf.read()
+                            rotated_enc = rotate_encrypted_bytes(raw_enc)
+                            with open(tmp_fpath, "wb") as tf:
+                                tf.write(rotated_enc)
+                                tf.flush()
+                                os.fsync(tf.fileno())
+                            ok, msg = verify_sqlite_file(tmp_fpath)
+                            if not ok:
+                                raise EncryptionKeyError(
+                                    f"Rotated backup '{os.path.basename(enc_fpath)}' failed verification: {msg}"
+                                )
+                            os.replace(tmp_fpath, enc_fpath)
+                            rotated_count += 1
+                        finally:
+                            if os.path.exists(tmp_fpath):
+                                try:
+                                    os.remove(tmp_fpath)
+                                except OSError:
+                                    pass
     return rotated_count
 
 

@@ -3,14 +3,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MediaVault Pro v6.0 — Anime, Manga, Novels, Movies & TV Shows</title>
+    <title>MediaVault Pro v6.1 — Anime, Manga, Novels, Movies & TV Shows</title>
     <!-- Custom SVG App Icon, Apple Touch Icon & Mobile PWA Manifest -->
     <link rel="icon" type="image/svg+xml" href="/icon.svg">
     <link rel="apple-touch-icon" href="/icon.svg">
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#4f46e5">
 
-    <!-- Locally Compiled Tailwind CSS v4.3.4 -->
+    <!-- Locally Compiled Tailwind CSS (Built via Tailwind CLI; no Play CDN) -->
     <link rel="stylesheet" href="/static/tailwind-built.css">
 
     <!-- Local Vendor Libraries (Lucide 0.469.0, SheetJS CE 0.20.3 [CVE-2023-30533 & CVE-2024-22363 patched], QRCode 1.0.0) -->
@@ -37,14 +37,14 @@
             </div>
 
             <!-- Standard Login Form -->
-            <form id="login-form" onsubmit="handleLoginSubmit(event)" class="space-y-4">
+            <form id="login-form" class="space-y-4">
                 <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Username</label>
+                    <label for="login-username" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Username</label>
                     <input type="text" id="login-username" required autocomplete="username" placeholder="Enter username..."
                            class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:border-indigo-500 focus:outline-none">
                 </div>
                 <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Password / Passphrase</label>
+                    <label for="login-password" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Password / Passphrase</label>
                     <input type="password" id="login-password" required autocomplete="current-password" placeholder="••••••••••"
                            class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:border-indigo-500 focus:outline-none">
                 </div>
@@ -55,22 +55,22 @@
             </form>
 
             <!-- First-Time Administrator Setup Form (Shown only when database has 0 users) -->
-            <form id="first-run-setup-form" onsubmit="handleFirstRunSetupSubmit(event)" class="space-y-4 hidden">
+            <form id="first-run-setup-form" class="space-y-4 hidden">
                 <div class="p-3 bg-indigo-500/10 border border-indigo-500/30 rounded-xl text-[11px] text-indigo-300 leading-relaxed">
                     Welcome to MediaVault Pro! Create your initial Administrator account below. This setup screen disables itself permanently after creation.
                 </div>
                 <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Admin Username</label>
+                    <label for="setup-username" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Admin Username</label>
                     <input type="text" id="setup-username" required minlength="2" maxlength="50" autocomplete="username" placeholder="e.g., Pavan"
                            class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:border-indigo-500 focus:outline-none">
                 </div>
                 <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Password (Min 9 Characters)</label>
+                    <label for="setup-password" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Password (Min 9 Characters)</label>
                     <input type="password" id="setup-password" required minlength="9" maxlength="128" autocomplete="new-password" placeholder="At least 9 characters..."
                            class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:border-indigo-500 focus:outline-none">
                 </div>
                 <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Confirm Password</label>
+                    <label for="setup-password-confirm" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Confirm Password</label>
                     <input type="password" id="setup-password-confirm" required minlength="9" maxlength="128" autocomplete="new-password" placeholder="Re-enter password..."
                            class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:border-indigo-500 focus:outline-none">
                 </div>
@@ -85,21 +85,21 @@
     </div>
 
     <!-- Mobile Sidebar Backdrop -->
-    <div id="sidebar-backdrop" onclick="toggleSidebar()" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-30 hidden md:hidden transition-opacity"></div>
+    <div id="sidebar-backdrop" data-action="toggle-sidebar" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-30 hidden md:hidden transition-opacity"></div>
 
     <!-- Collapsible Side Headerbar (5 Streamlined Categories: Anime, Manga, Novels, Movies, TV Shows) -->
     <aside id="app-sidebar" class="fixed md:sticky top-0 left-0 z-40 h-screen bg-slate-900/95 backdrop-blur-md border-r border-slate-800 flex flex-col justify-between transition-all duration-200 ease-in-out -translate-x-full md:translate-x-0 w-64 md:w-16 shrink-0 select-none">
         <div class="p-2.5 space-y-4 overflow-y-auto overflow-x-hidden flex-1">
             <!-- App Icon Toggle Button -->
             <div class="flex items-center gap-3 px-0.5 pt-0.5">
-                <button onclick="toggleSidebar()" class="p-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl !text-white shadow-lg shadow-indigo-500/30 shrink-0 transition-transform active:scale-95 cursor-pointer" title="Toggle Sidebar">
+                <button type="button" id="sidebar-toggle-btn" data-action="toggle-sidebar" class="p-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl !text-white shadow-lg shadow-indigo-500/30 shrink-0 transition-transform active:scale-95 cursor-pointer" title="Toggle Sidebar">
                     <i data-lucide="library" class="w-5 h-5"></i>
                 </button>
                 <div class="sidebar-label hidden min-w-0 flex-1">
                     <h1 class="text-base font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent truncate leading-tight">
                         MediaVault
                     </h1>
-                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v6.0 Local Vault</p>
+                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v6.1 Local Vault</p>
                 </div>
             </div>
 
@@ -107,35 +107,35 @@
             <div class="space-y-1.5 border-t border-slate-800/80 pt-3">
                 <p class="sidebar-label hidden px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Library</p>
 
-                <button id="tab-btn-anime" onclick="switchType('anime'); closeSidebarOnMobile();" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-anime" data-switch-type="anime" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="tv" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Anime</span>
                     <span id="badge-anime-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Anime</span>
                 </button>
 
-                <button id="tab-btn-manga" onclick="switchType('manga'); closeSidebarOnMobile();" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-manga" data-switch-type="manga" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="book-open" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Manga & Manhwa</span>
                     <span id="badge-manga-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Manga & Manhwa</span>
                 </button>
 
-                <button id="tab-btn-novel" onclick="switchType('novel'); closeSidebarOnMobile();" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-novel" data-switch-type="novel" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="scroll-text" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Light & Web Novels</span>
                     <span id="badge-novel-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Light & Web Novels</span>
                 </button>
 
-                <button id="tab-btn-movie" onclick="switchType('movie'); closeSidebarOnMobile();" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-movie" data-switch-type="movie" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="film" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Movies</span>
                     <span id="badge-movie-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Movies (Marvel, DC & More)</span>
                 </button>
 
-                <button id="tab-btn-tv" onclick="switchType('tv'); closeSidebarOnMobile();" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-tv" data-switch-type="tv" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="clapperboard" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">TV Shows</span>
                     <span id="badge-tv-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
@@ -147,85 +147,85 @@
             <div class="space-y-1.5 border-t border-slate-800/80 pt-3">
                 <p class="sidebar-label hidden px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Actions & Tools</p>
 
-                <button onclick="closeSidebarOnMobile(); openCalendarModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="open-calendar" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="calendar" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Release Calendar</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Release Calendar</span>
                 </button>
 
-                <button onclick="closeSidebarOnMobile(); quickCaptureToInbox();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-teal-600/20 hover:bg-teal-600/30 text-teal-300 border border-teal-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="quick-capture-inbox" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-teal-600/20 hover:bg-teal-600/30 text-teal-300 border border-teal-500/30 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="bookmark-plus" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">📥 Capture to Inbox</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">📥 Capture to Inbox (To Review)</span>
                 </button>
 
-                <button onclick="closeSidebarOnMobile(); spinTheWheel();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="spin-wheel" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="shuffle" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">🎲 Pick For Me</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">🎲 Pick For Me (Randomizer)</span>
                 </button>
 
-                <button onclick="closeSidebarOnMobile(); runVaultDeduplication();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="run-deduplication" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="shield-check" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Consistency & Repair</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Library Consistency Check & Repair</span>
                 </button>
 
-                <button onclick="closeSidebarOnMobile(); openUsersModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="open-users" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="users" class="w-4 h-4 shrink-0"></i>
                     <span id="sidebar-users-btn-label" class="sidebar-label hidden flex-1 text-left truncate">Account & List Sharing</span>
                     <span id="sidebar-users-btn-tooltip" class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Account & List Sharing</span>
                 </button>
 
-                <button onclick="closeSidebarOnMobile(); openApiSearchModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="open-api-search" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="sparkles" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Central Catalog & Quick Add</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Central Catalog & Quick Add</span>
                 </button>
 
-                <button onclick="closeSidebarOnMobile(); openEditModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="open-edit" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="plus" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Add New Entry (N)</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Add New Entry (Shortcut: N)</span>
                 </button>
 
-                <button onclick="closeSidebarOnMobile(); openSyncSettingsModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="open-sync-settings" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="refresh-cw" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">1-Click OAuth & Sync</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">1-Click OAuth, Dry-Run & Rollback</span>
                 </button>
 
-                <button onclick="closeSidebarOnMobile(); syncToSQLite();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="sync-sqlite" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="database-backup" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Refresh Vault from SQLite</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Refresh Vault from SQLite</span>
                 </button>
 
-                <button onclick="closeSidebarOnMobile(); openStatsModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="open-stats" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="bar-chart-2" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Vault Statistics</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Vault Statistics</span>
                 </button>
 
-                <button onclick="closeSidebarOnMobile(); openNetworkModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="open-network" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="smartphone" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Tailscale / Mobile Access</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Tailscale / Mobile Access</span>
                 </button>
 
-                <button onclick="closeSidebarOnMobile(); openDataModal();" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="open-data" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="database" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Backup, Import & History</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Backup, Import Preview & History</span>
                 </button>
 
-                <button onclick="toggleTheme()" id="theme-toggle-btn" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="theme-toggle-btn" data-action="toggle-theme" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="sun" id="theme-icon" class="w-4 h-4 text-amber-400 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Toggle Dark / Light</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Toggle Theme</span>
                 </button>
 
-                <button onclick="lockVaultSession()" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="lock-session" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="lock" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Sign Out / Lock Vault</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Sign Out / Lock Vault</span>
@@ -238,7 +238,7 @@
             <div class="flex items-center justify-between gap-2">
                 <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Database</span>
                 <span id="db-mode-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                    SQLite v6.0
+                    SQLite v6.1
                 </span>
             </div>
         </div>
@@ -255,10 +255,10 @@
                     <span id="shared-vault-banner-text">Viewing Shared Vault (Read-Only)</span>
                 </div>
                 <div class="flex items-center gap-2">
-                    <button onclick="copyAllSharedToMyVault()" class="px-2.5 py-1 bg-purple-600 hover:bg-purple-500 !text-white rounded-lg text-[11px] font-semibold">
+                    <button type="button" data-action="copy-all-shared" class="px-2.5 py-1 bg-purple-600 hover:bg-purple-500 !text-white rounded-lg text-[11px] font-semibold">
                         Copy All to My Vault
                     </button>
-                    <button onclick="switchVaultOwner('me')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-semibold">
+                    <button type="button" data-action="switch-vault-me" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-semibold">
                         Back to My Vault
                     </button>
                 </div>
@@ -269,15 +269,15 @@
 
                 <!-- LINE 1: Dedicated Full-Width Search Bar -->
                 <div class="flex items-center gap-2.5 w-full">
-                    <button onclick="toggleSidebar()" class="md:hidden p-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl !text-white shadow-lg shadow-indigo-500/30 shrink-0 transition-transform active:scale-95" title="Toggle Sidebar">
+                    <button type="button" data-action="toggle-sidebar" class="md:hidden p-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl !text-white shadow-lg shadow-indigo-500/30 shrink-0 transition-transform active:scale-95" title="Toggle Sidebar">
                         <i data-lucide="library" class="w-4 h-4"></i>
                     </button>
                     <div class="relative flex-1 w-full">
                         <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400 pointer-events-none"></i>
-                        <input type="text" id="search-input" oninput="handleSearch(this.value)"
+                        <input type="text" id="search-input"
                                placeholder="Press '/' to search titles, alternate titles, genres, adaptation checkpoints, or personal notes..."
                                class="w-full pl-10 pr-9 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
-                        <button id="search-clear-btn" onclick="clearSearchInput()" class="hidden absolute right-3 top-2.5 text-slate-400 hover:text-white p-0.5 rounded" title="Clear Search">
+                        <button type="button" id="search-clear-btn" data-action="clear-search" class="hidden absolute right-3 top-2.5 text-slate-400 hover:text-white p-0.5 rounded" title="Clear Search">
                             <i data-lucide="x" class="w-4 h-4"></i>
                         </button>
                     </div>
@@ -286,28 +286,28 @@
                 <!-- LINE 2: Quick Action Buttons & Vault/Sort/Group/View Controls -->
                 <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-800/70">
                     <div class="flex flex-wrap items-center gap-2">
-                        <button onclick="quickCaptureToInbox()" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-teal-300 text-xs font-semibold flex items-center gap-1.5" title="Quickly save a recommendation to your 'To Review' Inbox">
+                        <button type="button" data-action="quick-capture-inbox" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-teal-300 text-xs font-semibold flex items-center gap-1.5" title="Quickly save a recommendation to your 'To Review' Inbox">
                             <i data-lucide="bookmark-plus" class="w-4 h-4"></i>
                             <span>📥 Inbox</span>
                         </button>
 
-                        <button id="bulk-mode-toggle-btn" onclick="toggleBulkSelectMode()" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5" title="Select multiple cards for atomic bulk editing">
+                        <button type="button" id="bulk-mode-toggle-btn" data-action="toggle-bulk-mode" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5" title="Select multiple cards for atomic bulk editing">
                             <i data-lucide="check-square" class="w-4 h-4 text-amber-400"></i>
                             <span>Bulk Edit</span>
                         </button>
 
-                        <button id="guest-mode-btn" onclick="toggleGuestMode()" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5" title="Guest Mode (Shortcut: G) — Hides personal notes & ratings">
+                        <button type="button" id="guest-mode-btn" data-action="toggle-guest-mode" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5" title="Guest Mode (Shortcut: G) — Hides personal notes & ratings">
                             <i data-lucide="eye-off" class="w-4 h-4 text-emerald-400"></i>
                             <span>Guest</span>
                         </button>
 
-                        <button onclick="openNotificationsModalView('reminders')" class="relative px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5" title="Season, Airing & Stalled Reminders">
+                        <button type="button" data-action="open-notifications" data-notif-tab="reminders" class="relative px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5" title="Season, Airing & Stalled Reminders">
                             <i data-lucide="bell-ring" class="w-4 h-4 text-amber-400"></i>
                             <span class="text-[11px] font-semibold text-amber-300">Reminders</span>
                             <span id="reminder-badge-count" class="px-1.5 py-0.2 bg-amber-500 text-[9px] font-bold text-slate-950 rounded-full hidden">0</span>
                         </button>
 
-                        <button onclick="openNotificationsModalView('system')" class="relative px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5" title="App & Sync Activity Notifications">
+                        <button type="button" data-action="open-notifications" data-notif-tab="system" class="relative px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5" title="App & Sync Activity Notifications">
                             <i data-lucide="inbox" class="w-4 h-4 text-indigo-400"></i>
                             <span class="text-[11px] font-semibold text-indigo-300">Activity</span>
                             <span id="notif-badge-count" class="px-1.5 py-0.2 bg-indigo-600 text-[9px] font-bold !text-white rounded-full hidden">0</span>
@@ -317,14 +317,14 @@
                     <div class="flex flex-wrap items-center gap-2">
                         <div class="flex items-center space-x-1.5">
                             <span class="text-xs text-slate-400 font-medium uppercase tracking-wider hidden sm:inline">Vault:</span>
-                            <select id="vault-owner-select" onchange="switchVaultOwner(this.value)" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-indigo-300 font-semibold focus:outline-none focus:border-indigo-500">
+                            <select id="vault-owner-select" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-indigo-300 font-semibold focus:outline-none focus:border-indigo-500">
                                 <option value="me">My Vault</option>
                             </select>
                         </div>
 
                         <div class="flex items-center space-x-1.5">
                             <span class="text-xs text-slate-400 font-medium uppercase tracking-wider hidden sm:inline">Sort:</span>
-                            <select id="sort-by-select" onchange="changeSortBy(this.value)" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-emerald-300 font-semibold focus:outline-none focus:border-indigo-500">
+                            <select id="sort-by-select" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-emerald-300 font-semibold focus:outline-none focus:border-indigo-500">
                                 <option value="default">Default Order</option>
                                 <option value="season_desc">🗓️ Season & Year (Newest)</option>
                                 <option value="season_asc">🗓️ Season & Year (Oldest)</option>
@@ -337,7 +337,7 @@
 
                         <div class="flex items-center space-x-1.5">
                             <span class="text-xs text-slate-400 font-medium uppercase tracking-wider hidden sm:inline">Group:</span>
-                            <select id="group-by-select" onchange="changeGroupBy(this.value)" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                            <select id="group-by-select" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
                                 <option value="status">By Status</option>
                                 <option value="season">🗓️ By Release Season</option>
                                 <option value="franchise">By Franchise / Series</option>
@@ -347,10 +347,10 @@
                         </div>
 
                         <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
-                            <button id="view-mode-grid" onclick="setViewMode('grid')" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition-all" title="Grid View">
+                            <button type="button" id="view-mode-grid" data-view-mode="grid" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition-all" title="Grid View">
                                 <i data-lucide="layout-grid" class="w-4 h-4"></i>
                             </button>
-                            <button id="view-mode-list" onclick="setViewMode('list')" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition-all" title="List View">
+                            <button type="button" id="view-mode-list" data-view-mode="list" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition-all" title="List View">
                                 <i data-lucide="list" class="w-4 h-4"></i>
                             </button>
                         </div>
@@ -362,16 +362,16 @@
             <div id="bulk-action-bar" class="hidden bg-amber-500/10 border border-amber-500/40 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 shadow-lg">
                 <div class="flex items-center gap-2.5">
                     <span id="bulk-selected-count" class="px-2.5 py-1 bg-amber-500 !text-slate-950 rounded-lg text-xs font-bold">0 selected</span>
-                    <button onclick="selectAllFilteredForBulk()" class="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold">Select All Visible</button>
+                    <button type="button" data-action="bulk-select-all" class="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold">Select All Visible</button>
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
-                    <button onclick="executeBulkAction({ status: 'Completed' }, 'Marked Completed')" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold">✓ Completed</button>
-                    <button onclick="executeBulkAction({ status: 'Caught Up' }, 'Marked Caught Up')" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold">⚡ Caught Up</button>
-                    <button onclick="executeBulkAction({ status: 'On Hold' }, 'Moved to On Hold')" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold">⏸️ On Hold</button>
-                    <button onclick="executeBulkAction({ is_archived: true }, 'Snoozed items')" class="px-2.5 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 rounded-lg text-xs font-semibold">💤 Snooze</button>
-                    <button onclick="executeBulkAction({ sync_locked: true }, 'Sync-Locked items')" class="px-2.5 py-1.5 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/40 rounded-lg text-xs font-semibold">🔒 Sync-Lock</button>
-                    <button onclick="executeBulkAction({ is_trashed: true }, 'Moved to Trash')" class="px-2.5 py-1.5 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40 rounded-lg text-xs font-semibold">🗑️ Trash</button>
-                    <button onclick="toggleBulkSelectMode()" class="px-2.5 py-1.5 bg-slate-900 text-slate-400 hover:text-white rounded-lg text-xs">Cancel ✕</button>
+                    <button type="button" data-bulk-status="Completed" data-bulk-label="Marked Completed" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold">✓ Completed</button>
+                    <button type="button" data-bulk-status="Caught Up" data-bulk-label="Marked Caught Up" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold">⚡ Caught Up</button>
+                    <button type="button" data-bulk-status="On Hold" data-bulk-label="Moved to On Hold" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold">⏸️ On Hold</button>
+                    <button type="button" data-bulk-flag="is_archived" data-bulk-label="Snoozed items" class="px-2.5 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 rounded-lg text-xs font-semibold">💤 Snooze</button>
+                    <button type="button" data-bulk-flag="sync_locked" data-bulk-label="Sync-Locked items" class="px-2.5 py-1.5 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/40 rounded-lg text-xs font-semibold">🔒 Sync-Lock</button>
+                    <button type="button" data-bulk-flag="is_trashed" data-bulk-label="Moved to Trash" class="px-2.5 py-1.5 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40 rounded-lg text-xs font-semibold">🗑️ Trash</button>
+                    <button type="button" data-action="toggle-bulk-mode" class="px-2.5 py-1.5 bg-slate-900 text-slate-400 hover:text-white rounded-lg text-xs">Cancel ✕</button>
                 </div>
             </div>
 
@@ -396,10 +396,10 @@
                         <span id="selected-genres-summary" class="text-[11px] text-emerald-400 font-semibold">All Genres</span>
                     </div>
                     <div class="flex items-center gap-1.5">
-                        <button id="genre-match-mode-btn" onclick="toggleGenreMatchMode()" class="px-2.5 py-1 bg-slate-950 hover:bg-slate-800 text-indigo-300 border border-slate-800 rounded-lg text-[10px] font-semibold transition-all" title="Switch between matching ALL selected genres vs ANY selected genre">
+                        <button type="button" id="genre-match-mode-btn" data-action="toggle-genre-match-mode" class="px-2.5 py-1 bg-slate-950 hover:bg-slate-800 text-indigo-300 border border-slate-800 rounded-lg text-[10px] font-semibold transition-all" title="Switch between matching ALL selected genres vs ANY selected genre">
                             Mode: Match ALL (AND)
                         </button>
-                        <button id="clear-genres-btn" onclick="clearGenreFilters()" class="hidden px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg text-[10px] font-semibold transition-all">
+                        <button type="button" id="clear-genres-btn" data-action="clear-genres" class="hidden px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg text-[10px] font-semibold transition-all">
                             Clear Genres ✕
                         </button>
                     </div>

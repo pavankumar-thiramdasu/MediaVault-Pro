@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.0 — Centralised Configuration, Argon2id & Encryption Layer
+# MediaVault Pro v6.1 — Centralised Configuration, Argon2id & Encryption Layer
 # ==============================================================================
 
 import os
@@ -58,9 +58,30 @@ class EncryptionKeyError(RuntimeError):
     """Raised when the master encryption key is missing, invalid, or cannot be persisted."""
 
 
+def _resolve_timeout_seconds(sec_env: str, days_env: str, default_seconds: int) -> int:
+    """
+    Reads session timeout in seconds from sec_env, falling back to days_env
+    (float or int days) for backward compatibility, or default_seconds.
+    """
+    raw_sec = os.getenv(sec_env, "").strip()
+    if raw_sec:
+        try:
+            return max(60, int(float(raw_sec)))
+        except ValueError:
+            pass
+    raw_days = os.getenv(days_env, "").strip()
+    if raw_days:
+        try:
+            return max(60, int(round(float(raw_days) * 86400)))
+        except ValueError:
+            pass
+    return default_seconds
+
+
 # ==============================================================================
 # CENTRALISED APPLICATION SETTINGS (PROJECT-RELATIVE BY DEFAULT)
 # ==============================================================================
+DATA_DIR = resolve_project_path(os.getenv("MEDIAVAULT_DATA_DIR", ""))
 PORT = int(os.getenv("MEDIAVAULT_PORT", "8080"))
 DB_FILE = resolve_project_path(os.getenv("MEDIAVAULT_DB_FILE", "mediavault.db"))
 BACKUP_DIR = resolve_project_path(os.getenv("MEDIAVAULT_BACKUP_DIR", "backups"))
@@ -68,11 +89,32 @@ LOG_DIR = resolve_project_path(os.getenv("MEDIAVAULT_LOG_DIR", "logs"))
 KEY_STORAGE_FILE = resolve_project_path(os.getenv("MEDIAVAULT_KEY_FILE", ".mediavault.key"))
 
 SESSION_COOKIE_NAME = "mv_session"
-SESSION_IDLE_DAYS = int(os.getenv("MEDIAVAULT_SESSION_IDLE_DAYS", "7"))
-SESSION_ABSOLUTE_DAYS = int(os.getenv("MEDIAVAULT_SESSION_ABSOLUTE_DAYS", "30"))
+# Restored 30-minute (1800s) idle and 7-day (604800s) absolute session defaults
+SESSION_IDLE_SECONDS = _resolve_timeout_seconds(
+    "MEDIAVAULT_SESSION_IDLE_SECONDS", "MEDIAVAULT_SESSION_IDLE_DAYS", 1800
+)
+SESSION_ABSOLUTE_SECONDS = _resolve_timeout_seconds(
+    "MEDIAVAULT_SESSION_ABSOLUTE_SECONDS", "MEDIAVAULT_SESSION_ABSOLUTE_DAYS", 604800
+)
+SESSION_IDLE_DAYS = SESSION_IDLE_SECONDS / 86400.0
+SESSION_ABSOLUTE_DAYS = SESSION_ABSOLUTE_SECONDS / 86400.0
 
 PASSWORD_MIN_LENGTH = max(9, int(os.getenv("MEDIAVAULT_PASSWORD_MIN_LENGTH", "9")))
 PASSWORD_MAX_LENGTH = int(os.getenv("MEDIAVAULT_PASSWORD_MAX_LENGTH", "128"))
+
+# Reverse proxy and canonical host validation settings
+TRUSTED_PROXY_COUNT = max(0, int(os.getenv("MEDIAVAULT_TRUSTED_PROXY_COUNT", "0")))
+TRUSTED_PROXY_IPS = tuple(
+    ip.strip()
+    for ip in os.getenv("MEDIAVAULT_TRUSTED_PROXIES", "127.0.0.1,::1").split(",")
+    if ip.strip()
+)
+CANONICAL_BASE_URL = os.getenv("MEDIAVAULT_CANONICAL_BASE_URL", "").strip().rstrip("/")
+ALLOWED_HOSTS = tuple(
+    h.strip().lower()
+    for h in os.getenv("MEDIAVAULT_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",")
+    if h.strip()
+)
 
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB upload limit
 ENC_PREFIX = "enc:v1:"
@@ -88,26 +130,57 @@ def database_has_encrypted_values(db_path: str = None) -> bool:
     """
     Checks whether the target SQLite database already contains any 'enc:v1:'
     encrypted rows in user_settings or server_oauth_config.
+    Fails closed by raising EncryptionKeyError if an existing non-empty database
+    cannot be opened, read, or inspected cleanly.
     """
     target_db = resolve_project_path(db_path or DB_FILE)
-    if not os.path.isfile(target_db) or os.path.getsize(target_db) == 0:
+    if not os.path.exists(target_db):
         return False
+    try:
+        if os.path.isdir(target_db):
+            raise EncryptionKeyError(f"Database path '{target_db}' is a directory, not a file.")
+        db_size = os.path.getsize(target_db)
+    except OSError as exc:
+        raise EncryptionKeyError(
+            f"Cannot stat database file '{target_db}' during encryption inspection: {exc}"
+        ) from exc
+
+    if db_size == 0:
+        return False
+
     conn = None
     try:
         conn = sqlite3.connect(target_db, timeout=5.0)
         cur = conn.cursor()
+        # Verify the file is a valid, readable SQLite database
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        existing_tables = {row[0] for row in cur.fetchall()}
+
         for tbl in ("user_settings", "server_oauth_config"):
-            cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (tbl,))
-            if cur.fetchone():
+            if tbl in existing_tables:
+                cur.execute(f"PRAGMA table_info({tbl})")
+                cols = {row[1] for row in cur.fetchall()}
+                if "value" not in cols:
+                    raise EncryptionKeyError(
+                        f"Table '{tbl}' in '{target_db}' is missing expected 'value' column."
+                    )
                 cur.execute(f"SELECT 1 FROM {tbl} WHERE value LIKE ? LIMIT 1", (f"{ENC_PREFIX}%",))
                 if cur.fetchone():
                     return True
         return False
-    except Exception:
-        return False
+    except EncryptionKeyError:
+        raise
+    except Exception as exc:
+        raise EncryptionKeyError(
+            f"CRITICAL: Unable to inspect existing database '{target_db}' for encrypted secrets: {exc}. "
+            "Failing closed and refusing to generate a replacement master key."
+        ) from exc
     finally:
         if conn:
-            conn.close()
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def _validate_fernet_key_bytes(raw_key: bytes) -> bytes:
@@ -125,7 +198,7 @@ def _load_or_create_master_key(db_path: str = None, key_file: str = None) -> byt
     Loads the Fernet master key from MEDIAVAULT_MASTER_KEY in the environment,
     or from KEY_STORAGE_FILE on disk (outside SQLite).
     - NEVER creates a new key if the database already contains encrypted values
-      and the existing key is missing.
+      or if database inspection fails (fails closed).
     - NEVER continues with an ephemeral in-memory key if writing KEY_STORAGE_FILE fails.
     """
     env_key = os.getenv("MEDIAVAULT_MASTER_KEY", "").strip()
@@ -244,16 +317,35 @@ def rotate_secret_ciphertext(stored_val: str) -> str:
         ) from exc
 
 
+def rotate_encrypted_bytes(enc_bytes: bytes) -> bytes:
+    """
+    Re-encrypts an encrypted binary payload (such as a .db.enc backup archive)
+    under the primary key in MultiFernet.
+    """
+    if not enc_bytes:
+        raise EncryptionKeyError("Cannot rotate empty encrypted backup payload.")
+    try:
+        return get_fernet().rotate(enc_bytes)
+    except InvalidToken as exc:
+        raise EncryptionKeyError(
+            "Cannot rotate encrypted backup (.db.enc): none of the configured keys in MultiFernet could decrypt it."
+        ) from exc
+
+
 def export_master_key_backup(backup_key_path: str) -> str:
     """
     Exports a verified backup copy of the active master encryption key to backup_key_path.
+    Store this key backup in a secure location separate from the encrypted database backups.
     """
     raw_key = _load_or_create_master_key()
     target = resolve_project_path(backup_key_path)
-    os.makedirs(os.path.dirname(target), exist_ok=True)
+    target_dir = os.path.dirname(target)
+    if target_dir:
+        os.makedirs(target_dir, exist_ok=True)
     with open(target, "wb") as bf:
         bf.write(raw_key)
         bf.flush()
+        os.fsync(bf.fileno())
     if os.name != "nt":
         os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
     return target
@@ -269,10 +361,13 @@ def restore_master_key_from_backup(backup_key_path: str, target_key_file: str = 
     with open(src, "rb") as bf:
         raw_key = _validate_fernet_key_bytes(bf.read().strip())
     dest = resolve_project_path(target_key_file or KEY_STORAGE_FILE)
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    dest_dir = os.path.dirname(dest)
+    if dest_dir:
+        os.makedirs(dest_dir, exist_ok=True)
     with open(dest, "wb") as kf:
         kf.write(raw_key)
         kf.flush()
+        os.fsync(kf.fileno())
     if os.name != "nt":
         os.chmod(dest, stat.S_IRUSR | stat.S_IWUSR)
     return raw_key

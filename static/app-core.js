@@ -1,10 +1,12 @@
 // ============================================================================
-// MediaVault Pro v6.0 — Core UI, Cookie Sessions, CSRF & First-Run Setup (app-core.js)
+// MediaVault Pro v6.1 — Core UI, Cookie Sessions, CSRF & First-Run Setup (app-core.js)
 // ============================================================================
-// [DEV NOTE - Security Upgrade in v6.0]:
-// - Session tokens are no longer stored in localStorage (preventing XSS theft).
+// [DEV NOTE - Security & Privacy Upgrades in v6.1]:
+// - Session tokens are never stored in localStorage (HttpOnly cookie sessions).
 // - All API requests automatically attach the X-CSRF-Token header against CSRF.
-// - Supports First-Time Administrator Setup and "Sign Out All Devices".
+// - External api.qrserver.com fallback removed; QR codes render 100% locally.
+// - Built-in sanitizeExternalUrl() blocks javascript:/data: URIs across all views.
+// - Declarative event delegation binds index.html controls without inline JS.
 // ============================================================================
 
 let isSidebarExpanded = false;
@@ -131,7 +133,7 @@ function getSessionToken() {
 }
 
 function setSessionToken(token) {
-    // No-op in v6.0 cookie architecture.
+    // No-op in v6.1 HttpOnly cookie architecture.
 }
 
 async function apiFetch(url, options = {}) {
@@ -176,7 +178,7 @@ function updateThemeIcon() {
     if (!icon) return;
     const isDark = document.documentElement.classList.contains('dark');
     icon.setAttribute('data-lucide', isDark ? 'sun' : 'moon');
-    lucide.createIcons();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function toggleGuestMode() {
@@ -185,25 +187,54 @@ function toggleGuestMode() {
     if (btn) {
         btn.className = isGuestMode
             ? 'px-2.5 py-2 bg-emerald-600 !text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow'
-            : 'px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5';
+            : 'px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5';
     }
     renderApp();
     showToast(isGuestMode ? '👁️ Guest Mode ON (Personal notes & scores hidden)' : '👁️ Guest Mode OFF', 'info');
 }
 
+// --- HTML, JS & URL SANITIZATION HELPERS ---
 function escapeHtml(str) {
     if (!str) return '';
-    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
 }
+
 function escapeJsString(str) {
     if (!str) return '';
-    return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"');
+    return String(str)
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '\\"')
+        .replace(/\r/g, '\\r')
+        .replace(/\n/g, '\\n');
+}
+
+function sanitizeExternalUrl(rawUrl, fallback = '') {
+    if (!rawUrl || typeof rawUrl !== 'string') return fallback;
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return fallback;
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+    try {
+        const parsed = new URL(trimmed, window.location.origin);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            return parsed.href;
+        }
+    } catch (e) {}
+    return fallback;
 }
 
 function formatNotesWithSpoilers(rawText) {
     if (!rawText) return '';
     const safe = escapeHtml(rawText);
-    return safe.replace(/\|\|(.+?)\|\|/g, `<span onclick="event.stopPropagation(); this.classList.toggle('blur-sm')" class="blur-sm bg-slate-800 px-1.5 py-0.5 rounded cursor-pointer select-none transition-all" title="Click to reveal spoiler">$1</span>`);
+    return safe.replace(
+        /\|\|(.+?)\|\|/g,
+        `<span data-spoiler-toggle="true" class="blur-sm bg-slate-800 px-1.5 py-0.5 rounded cursor-pointer select-none transition-all" title="Click to reveal spoiler">$1</span>`
+    );
 }
 
 // --- ALWAYS-VISIBLE TOASTS WITH INTERACTIVE "UNDO" BUTTON ---
@@ -211,15 +242,18 @@ function showToast(message, type = 'info', undoOption = null) {
     const container = document.getElementById('toast-container');
     if (container) {
         const toast = document.createElement('div');
-        const bg = type === 'success' ? 'bg-emerald-600 border-emerald-400/50' : (type === 'error' ? 'bg-red-600 border-red-400/50' : 'bg-indigo-600 border-indigo-400/50');
+        const bg = type === 'success'
+            ? 'bg-emerald-600 border-emerald-400/50'
+            : (type === 'error' ? 'bg-red-600 border-red-400/50' : 'bg-indigo-600 border-indigo-400/50');
         toast.className = `px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold !text-white transition-all transform translate-y-2 opacity-0 flex items-center justify-between gap-3 pointer-events-auto ${bg}`;
 
         const msgSpan = document.createElement('span');
-        msgSpan.innerHTML = escapeHtml(message);
+        msgSpan.textContent = String(message || '');
         toast.appendChild(msgSpan);
 
         if (undoOption) {
             const undoBtn = document.createElement('button');
+            undoBtn.type = 'button';
             undoBtn.className = 'px-2.5 py-1 bg-black/30 hover:bg-black/50 !text-white rounded-lg text-[11px] font-bold uppercase tracking-wider shrink-0 border border-white/25 transition-all';
             undoBtn.innerText = '↩ Undo';
             undoBtn.onclick = async () => {
@@ -268,6 +302,18 @@ async function triggerUndoSnapshot(snapshotId = null) {
 
 function copyToClipboard(text) {
     if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+            showToast('Copied to clipboard!', 'success');
+        }).catch(() => {
+            fallbackCopyToClipboard(text);
+        });
+        return;
+    }
+    fallbackCopyToClipboard(text);
+}
+
+function fallbackCopyToClipboard(text) {
     const el = document.createElement('textarea');
     el.value = text;
     document.body.appendChild(el);
@@ -368,7 +414,7 @@ function showLockOverlay(errorText = '', isFirstRunSetup = false) {
         }
     }
     if (overlay) overlay.classList.remove('hidden');
-    lucide.createIcons();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function hideLockOverlay() {
@@ -543,7 +589,8 @@ async function switchVaultOwner(ownerId) {
 // --- WEEKLY RELEASE CALENDAR MODAL ---
 function openCalendarModal() {
     const box = document.getElementById('calendar-days-container');
-    document.getElementById('calendar-modal').classList.remove('hidden');
+    const modal = document.getElementById('calendar-modal');
+    if (modal) modal.classList.remove('hidden');
     if (!box) return;
 
     const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Upcoming / TBA"];
@@ -559,7 +606,7 @@ function openCalendarModal() {
                     ${list.length === 0 ? `<p class="text-[11px] text-slate-500 italic">No releases scheduled</p>` : list.map(i => {
                         const safeCalThumb = escapeHtml(sanitizeExternalUrl(i.thumbnail, 'https://placehold.co/100x150'));
                         return `
-                        <div onclick="closeCalendarModal(); openDetailModal('${escapeJsString(i.id)}')" class="bg-slate-900 hover:border-indigo-500 border border-slate-800 p-2.5 rounded-lg flex items-center gap-2.5 cursor-pointer transition-all">
+                        <div data-calendar-item-id="${escapeHtml(i.id)}" onclick="closeCalendarModal(); openDetailModal('${escapeJsString(i.id)}')" class="bg-slate-900 hover:border-indigo-500 border border-slate-800 p-2.5 rounded-lg flex items-center gap-2.5 cursor-pointer transition-all">
                             <img src="${safeCalThumb}" class="w-9 h-12 object-cover rounded shrink-0">
                             <div class="min-w-0 flex-1">
                                 <p class="text-xs font-bold text-white truncate">${escapeHtml(i.title)}</p>
@@ -571,9 +618,13 @@ function openCalendarModal() {
             </div>
         `;
     }).join('');
-    lucide.createIcons();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
 }
-function closeCalendarModal() { document.getElementById('calendar-modal').classList.add('hidden'); }
+
+function closeCalendarModal() {
+    const modal = document.getElementById('calendar-modal');
+    if (modal) modal.classList.add('hidden');
+}
 
 // --- PICK FOR ME / SPIN THE WHEEL ---
 function spinTheWheel() {
@@ -718,7 +769,7 @@ function updateBulkActionBar() {
     if (toggleBtn) {
         toggleBtn.className = isBulkSelectMode
             ? 'px-2.5 py-2 bg-amber-600 !text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow'
-            : 'px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5';
+            : 'px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5';
     }
     if (!bar) return;
     if (isBulkSelectMode) {
@@ -761,7 +812,8 @@ async function openUsersModal() {
         showToast('Run python app.py to use Multi-User & List Sharing!', 'error');
         return;
     }
-    document.getElementById('users-modal').classList.remove('hidden');
+    const m = document.getElementById('users-modal');
+    if (m) m.classList.remove('hidden');
     await refreshUsersModalData();
 }
 
@@ -862,7 +914,7 @@ async function refreshUsersModalData() {
                         <p class="text-xs font-bold text-white">${escapeHtml(u.username)}</p>
                         <p class="text-[11px] text-slate-400">${u.item_count || 0} shared title(s)</p>
                     </div>
-                    <button onclick="closeUsersModal(); switchVaultOwner('${escapeJsString(u.id)}');" class="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 !text-white rounded-lg text-xs font-semibold">
+                    <button type="button" onclick="closeUsersModal(); switchVaultOwner('${escapeJsString(u.id)}');" class="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 !text-white rounded-lg text-xs font-semibold">
                         View Shared List
                     </button>
                 </div>
@@ -892,12 +944,12 @@ async function refreshUsersModalData() {
                             </div>
                         </div>
                         <div class="flex flex-wrap items-center gap-1.5">
-                            <button onclick="adminResetUserPassword('${escapeJsString(u.id)}', '${escapeJsString(u.username)}')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-medium">Reset Password</button>
+                            <button type="button" onclick="adminResetUserPassword('${escapeJsString(u.id)}', '${escapeJsString(u.username)}')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-medium">Reset Password</button>
                             ${!isSelf ? `
-                                <button onclick="adminToggleUserLock('${escapeJsString(u.id)}', ${!u.is_locked})" class="px-2.5 py-1 ${u.is_locked ? 'bg-emerald-600/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'} rounded-lg text-[11px] font-semibold">
+                                <button type="button" onclick="adminToggleUserLock('${escapeJsString(u.id)}', ${!u.is_locked})" class="px-2.5 py-1 ${u.is_locked ? 'bg-emerald-600/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'} rounded-lg text-[11px] font-semibold">
                                     ${u.is_locked ? 'Unlock' : 'Lock'}
                                 </button>
-                                <button onclick="adminDeleteUser('${escapeJsString(u.id)}', '${escapeJsString(u.username)}')" class="px-2.5 py-1 bg-red-500/20 text-red-300 rounded-lg text-[11px] font-semibold">Delete</button>
+                                <button type="button" onclick="adminDeleteUser('${escapeJsString(u.id)}', '${escapeJsString(u.username)}')" class="px-2.5 py-1 bg-red-500/20 text-red-300 rounded-lg text-[11px] font-semibold">Delete</button>
                             ` : `<span class="text-[10px] text-slate-500 px-2">Current Admin</span>`}
                         </div>
                     </div>
@@ -913,9 +965,9 @@ async function refreshUsersModalData() {
                             <span class="text-slate-500 text-[10px] ml-2">${b.size_kb} KB • ${escapeHtml(b.created_at)}</span>
                         </div>
                         <div class="flex items-center gap-1.5">
-                            <button onclick="downloadAdminBackupSnapshot('${escapeJsString(b.filename)}', false)" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Download .enc</button>
-                            ${b.encrypted ? `<button onclick="downloadAdminBackupSnapshot('${escapeJsString(b.filename)}', true)" class="px-2 py-1 bg-slate-900 hover:bg-slate-800 text-slate-400 border border-slate-700 rounded text-[10px] font-medium" title="Requires explicit confirmation">Decrypt .db</button>` : ''}
-                            ${b.verified ? `<button onclick="restoreAdminBackupSnapshot('${escapeJsString(b.filename)}')" class="px-2 py-1 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded text-[10px] font-semibold">Restore</button>` : ''}
+                            <button type="button" onclick="downloadAdminBackupSnapshot('${escapeJsString(b.filename)}', false)" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Download .enc</button>
+                            ${b.encrypted ? `<button type="button" onclick="downloadAdminBackupSnapshot('${escapeJsString(b.filename)}', true)" class="px-2 py-1 bg-slate-900 hover:bg-slate-800 text-slate-400 border border-slate-700 rounded text-[10px] font-medium" title="Requires explicit confirmation">Decrypt .db</button>` : ''}
+                            ${b.verified ? `<button type="button" onclick="restoreAdminBackupSnapshot('${escapeJsString(b.filename)}')" class="px-2 py-1 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded text-[10px] font-semibold">Restore</button>` : ''}
                         </div>
                     </div>
                 `).join('') || '<p class="text-xs text-slate-500">No backup snapshots yet.</p>';
@@ -949,7 +1001,7 @@ async function refreshUsersModalData() {
         } else {
             adminSec.classList.add('hidden');
         }
-        lucide.createIcons();
+        if (typeof lucide !== 'undefined') lucide.createIcons();
     } catch (e) {}
 }
 
@@ -1125,7 +1177,7 @@ async function checkPythonBackend() {
         if (res.ok) {
             const data = await res.json();
             usePythonSQLite = true;
-            if (badge) badge.innerText = 'SQLite v6.0';
+            if (badge) badge.innerText = 'SQLite v6.1';
 
             // Check if first-run setup is required (0 users in database)
             if (data.setup_required) {
@@ -1235,7 +1287,7 @@ async function syncToSQLite() {
     if (!usePythonSQLite || isReadOnlyVault()) return;
     await loadItems();
     renderApp();
-    showToast(`Refreshed Vault from SQLite DB!`, 'success');
+    showToast('Refreshed Vault from SQLite DB!', 'success');
 }
 
 // --- 5-CATEGORY LIBRARY SWITCHER, STATUS TABS (WITH INBOX/SNOOZE/TRASH) & FILTERS ---
@@ -1283,16 +1335,16 @@ function renderStatusTabs() {
             ? 'bg-indigo-600 !text-white font-bold shadow'
             : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800';
         const label = s === 'ALL' ? 'All Active' : (s === 'To Review' ? `📥 Inbox (${inboxCnt})` : s);
-        return `<button onclick="setStatusFilter('${s}')" class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap ${activeClass}">${label}</button>`;
+        return `<button type="button" data-status-filter="${escapeHtml(s)}" onclick="setStatusFilter('${escapeJsString(s)}')" class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap ${activeClass}">${escapeHtml(label)}</button>`;
     }).join('');
 
     if (archivedCnt > 0 || currentStatusFilter === '__ARCHIVED__') {
         const isArch = currentStatusFilter === '__ARCHIVED__';
-        html += `<button onclick="setStatusFilter('__ARCHIVED__')" class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap ${isArch ? 'bg-amber-600 !text-white font-bold shadow' : 'bg-slate-900 text-amber-400/80 border border-slate-800 hover:text-amber-300'}">💤 Snoozed (${archivedCnt})</button>`;
+        html += `<button type="button" data-status-filter="__ARCHIVED__" onclick="setStatusFilter('__ARCHIVED__')" class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap ${isArch ? 'bg-amber-600 !text-white font-bold shadow' : 'bg-slate-900 text-amber-400/80 border border-slate-800 hover:text-amber-300'}">💤 Snoozed (${archivedCnt})</button>`;
     }
     if (trashedCnt > 0 || currentStatusFilter === '__TRASH__') {
         const isTr = currentStatusFilter === '__TRASH__';
-        html += `<button onclick="setStatusFilter('__TRASH__')" class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap ${isTr ? 'bg-rose-600 !text-white font-bold shadow' : 'bg-slate-900 text-rose-400/80 border border-slate-800 hover:text-rose-300'}">🗑️ Trash (${trashedCnt})</button>`;
+        html += `<button type="button" data-status-filter="__TRASH__" onclick="setStatusFilter('__TRASH__')" class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap ${isTr ? 'bg-rose-600 !text-white font-bold shadow' : 'bg-slate-900 text-rose-400/80 border border-slate-800 hover:text-rose-300'}">🗑️ Trash (${trashedCnt})</button>`;
     }
     container.innerHTML = html;
 }
@@ -1326,7 +1378,7 @@ function renderTagFilterPills() {
     container.innerHTML = allPills.map(tag => {
         const isActive = currentTagFilter === tag;
         const cls = isActive ? 'bg-purple-600 !text-white font-bold' : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white';
-        return `<button onclick="setTagFilter('${escapeJsString(tag)}')" class="px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap ${cls}">${escapeHtml(tag)}</button>`;
+        return `<button type="button" data-tag-filter="${escapeHtml(tag)}" onclick="setTagFilter('${escapeJsString(tag)}')" class="px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap ${cls}">${escapeHtml(tag)}</button>`;
     }).join('');
 }
 
@@ -1389,7 +1441,7 @@ function renderGenreFilterBar() {
             ? 'bg-emerald-600 !text-white font-bold border border-emerald-400 shadow-sm'
             : 'bg-slate-950 text-slate-300 hover:text-white hover:border-slate-700 border border-slate-800';
         return `
-            <button onclick="toggleGenreSelection('${escapeJsString(g)}')" class="px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap flex items-center gap-1 transition-all ${cls}">
+            <button type="button" data-genre-filter="${escapeHtml(g)}" onclick="toggleGenreSelection('${escapeJsString(g)}')" class="px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap flex items-center gap-1 transition-all ${cls}">
                 ${isSelected ? '<span>✓</span>' : ''}
                 <span>${escapeHtml(g)}</span>
                 <span class="text-[9px] opacity-75">(${cnt})</span>
@@ -1598,7 +1650,7 @@ function renderApp() {
         }));
         Object.keys(map).sort().forEach(g => renderGroupBlock(container, g, map[g]));
     }
-    lucide.createIcons();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function renderGroupBlock(container, title, items) {
@@ -1637,7 +1689,9 @@ function createGridCard(item) {
             toggleBulkItemSelection(item.id);
             return;
         }
-        if (!e.target.closest('.no-click')) openDetailModal(item.id);
+        if (!e.target.closest('.no-click') && !e.target.closest('[data-spoiler-toggle]')) {
+            openDetailModal(item.id);
+        }
     };
 
     card.innerHTML = `
@@ -1652,7 +1706,7 @@ function createGridCard(item) {
                 </div>
             ` : (!readOnly ? `
                 <div class="no-click absolute top-1 left-1 flex items-center gap-1">
-                    <button onclick="toggleItemShare('${safeIdJs}')" title="${isShared ? 'Shared' : 'Private'}"
+                    <button type="button" onclick="toggleItemShare('${safeIdJs}')" title="${isShared ? 'Shared' : 'Private'}"
                             class="p-1 rounded-md border ${isShared ? 'bg-purple-600/90 !text-white border-purple-400' : 'bg-slate-950/80 text-slate-400 border-slate-800 hover:text-white'}">
                         <i data-lucide="share-2" class="w-3 h-3"></i>
                     </button>
@@ -1670,16 +1724,16 @@ function createGridCard(item) {
             </div>
             <div class="flex items-center justify-between no-click pt-1 border-t border-slate-800">
                 ${item.is_trashed ? `
-                    <button onclick="restoreItemFromTrash('${safeIdJs}')" class="px-2 py-0.5 bg-emerald-600 !text-white rounded text-[9px] font-semibold">Restore</button>
-                    <button onclick="permanentlyDeleteItem('${safeIdJs}')" class="px-2 py-0.5 bg-red-600 !text-white rounded text-[9px] font-semibold">Delete Forever</button>
+                    <button type="button" onclick="restoreItemFromTrash('${safeIdJs}')" class="px-2 py-0.5 bg-emerald-600 !text-white rounded text-[9px] font-semibold">Restore</button>
+                    <button type="button" onclick="permanentlyDeleteItem('${safeIdJs}')" class="px-2 py-0.5 bg-red-600 !text-white rounded text-[9px] font-semibold">Delete Forever</button>
                 ` : (readOnly ? `
-                    <span class="text-[9px] sm:text-xs font-bold text-indigo-400">${prog}/${tot || '?'} ${unitShort}</span>
-                    <button onclick="copyByIdToMyVault('${safeIdJs}')" class="px-1.5 py-0.5 bg-purple-600 !text-white rounded text-[9px] font-semibold">+ Copy</button>
+                    <span class="text-[9px] sm:text-xs font-bold text-indigo-400">${prog}/${tot || '?'} ${escapeHtml(unitShort)}</span>
+                    <button type="button" onclick="copyByIdToMyVault('${safeIdJs}')" class="px-1.5 py-0.5 bg-purple-600 !text-white rounded text-[9px] font-semibold">+ Copy</button>
                 ` : `
                     <div class="flex items-center space-x-1 bg-slate-950 p-0.5 rounded border border-slate-800">
-                        <button onclick="adjustProgress('${safeIdJs}', -1)" class="p-0.5 hover:bg-slate-800 text-slate-300 rounded"><i data-lucide="minus" class="w-2.5 h-2.5"></i></button>
+                        <button type="button" onclick="adjustProgress('${safeIdJs}', -1)" class="p-0.5 hover:bg-slate-800 text-slate-300 rounded"><i data-lucide="minus" class="w-2.5 h-2.5"></i></button>
                         <span data-progress-id="${safeIdAttr}" class="text-[9px] sm:text-xs font-bold text-indigo-400 px-0.5">${prog}/${tot || '?'}</span>
-                        <button onclick="adjustProgress('${safeIdJs}', 1)" class="p-0.5 bg-indigo-600 !text-white rounded"><i data-lucide="plus" class="w-2.5 h-2.5"></i></button>
+                        <button type="button" onclick="adjustProgress('${safeIdJs}', 1)" class="p-0.5 bg-indigo-600 !text-white rounded"><i data-lucide="plus" class="w-2.5 h-2.5"></i></button>
                     </div>
                     <span class="text-[8px] text-slate-500 hidden sm:inline">${escapeHtml(unitShort)}</span>
                 `)}
@@ -1711,7 +1765,9 @@ function createListItem(item) {
             toggleBulkItemSelection(item.id);
             return;
         }
-        if (!e.target.closest('.no-click')) openDetailModal(item.id);
+        if (!e.target.closest('.no-click') && !e.target.closest('[data-spoiler-toggle]')) {
+            openDetailModal(item.id);
+        }
     };
     row.innerHTML = `
         <div class="flex items-center space-x-3 flex-1 min-w-0">
@@ -1727,15 +1783,15 @@ function createListItem(item) {
         </div>
         <div class="flex items-center space-x-2 no-click">
             ${!readOnly ? `
-                <button onclick="toggleItemShare('${safeIdJs}')" class="p-1.5 rounded-lg border ${isShared ? 'bg-purple-600/20 text-purple-300 border-purple-500/40' : 'bg-slate-950 text-slate-500 border-slate-800'}">
+                <button type="button" onclick="toggleItemShare('${safeIdJs}')" class="p-1.5 rounded-lg border ${isShared ? 'bg-purple-600/20 text-purple-300 border-purple-500/40' : 'bg-slate-950 text-slate-500 border-slate-800'}">
                     <i data-lucide="share-2" class="w-3.5 h-3.5"></i>
                 </button>
             ` : ''}
             <span class="text-xs px-2 py-1 rounded bg-slate-950 text-slate-300 border border-slate-800">${escapeHtml(item.status)}</span>
             <div class="flex items-center space-x-1 bg-slate-950 p-1 rounded border border-slate-800">
-                <button onclick="adjustProgress('${safeIdJs}', -1)" class="p-1 text-slate-300"><i data-lucide="minus" class="w-3 h-3"></i></button>
-                <span data-progress-id="${safeIdAttr}" class="text-xs font-bold text-indigo-400 px-2">${item.progress || 0}/${item.total || '?'} ${unitShort}</span>
-                <button onclick="adjustProgress('${safeIdJs}', 1)" class="p-1 bg-indigo-600 !text-white rounded"><i data-lucide="plus" class="w-3 h-3"></i></button>
+                <button type="button" onclick="adjustProgress('${safeIdJs}', -1)" class="p-1 text-slate-300"><i data-lucide="minus" class="w-3 h-3"></i></button>
+                <span data-progress-id="${safeIdAttr}" class="text-xs font-bold text-indigo-400 px-2">${item.progress || 0}/${item.total || '?'} ${escapeHtml(unitShort)}</span>
+                <button type="button" onclick="adjustProgress('${safeIdJs}', 1)" class="p-1 bg-indigo-600 !text-white rounded"><i data-lucide="plus" class="w-3 h-3"></i></button>
             </div>
         </div>
     `;
@@ -2047,7 +2103,7 @@ async function openDetailModal(id) {
             provBox.innerHTML = `
                 <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                     <span>Field Provenance: <code class="text-slate-300">${escapeHtml(provEntries.join(' • '))}</code></span>
-                    ${(item.anilistId || item.malId) ? `<button onclick="restoreFieldToApiDefault('${escapeJsString(item.id)}', 'title')" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Reset Title to API</button>` : ''}
+                    ${(item.anilistId || item.malId) ? `<button type="button" onclick="restoreFieldToApiDefault('${escapeJsString(item.id)}', 'title')" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Reset Title to API</button>` : ''}
                 </div>
             `;
             provBox.classList.remove('hidden');
@@ -2122,7 +2178,7 @@ async function openDetailModal(id) {
 
     switchDetailTab('overview');
     document.getElementById('detail-modal').classList.remove('hidden');
-    lucide.createIcons();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function closeDetailModal() { document.getElementById('detail-modal').classList.add('hidden'); activeDetailItem = null; }
@@ -2132,11 +2188,11 @@ function switchDetailTab(tab) {
         const el = document.getElementById(`detail-tab-${t}`);
         const btn = document.getElementById(`detail-tab-btn-${t}`);
         if (t === tab) {
-            el.classList.remove('hidden');
-            btn.className = "px-4 py-2.5 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500";
+            if (el) el.classList.remove('hidden');
+            if (btn) btn.className = "px-4 py-2.5 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500";
         } else {
-            el.classList.add('hidden');
-            btn.className = "px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white";
+            if (el) el.classList.add('hidden');
+            if (btn) btn.className = "px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white";
         }
     });
 }
@@ -2144,7 +2200,7 @@ function switchDetailTab(tab) {
 function populateEditStatusOptions(type, selectedStatus = null) {
     const sSel = document.getElementById('edit-status');
     const statuses = getStatusesForType(type);
-    sSel.innerHTML = statuses.map(s => `<option value="${s}">${s}</option>`).join('');
+    sSel.innerHTML = statuses.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
     if (selectedStatus && statuses.includes(selectedStatus)) sSel.value = selectedStatus;
 }
 
@@ -2313,7 +2369,7 @@ async function triggerAdminDBSnapshot() {
     const data = await res.json();
     if (res.ok && data.success) {
         await refreshUsersModalData();
-        showToast(`Created verified encrypted backup snapshot!`, 'success');
+        showToast('Created verified encrypted backup snapshot!', 'success');
     } else {
         showToast(data.error || 'Backup failed', 'error');
     }
@@ -2416,6 +2472,7 @@ async function confirmApplyImport(conflictMode = 'preserve_local') {
     }
 }
 
+// --- 100% LOCAL QR CODE GENERATOR (NO EXTERNAL API.QRSERVER.COM CALLS) ---
 function renderQrOrPlaceholder(boxId, url, placeholderHtml) {
     const box = document.getElementById(boxId);
     if (!box) return;
@@ -2435,10 +2492,8 @@ function renderQrOrPlaceholder(boxId, url, placeholderHtml) {
                 correctLevel: QRCode.CorrectLevel.M
             });
         } else {
-            const img = document.createElement('img');
-            img.src = `https://api.qrserver.com/v1/create-qr-code/?size=124x124&data=${encodeURIComponent(safeQrUrl)}`;
-            img.className = 'w-[124px] h-[124px]';
-            wrapper.appendChild(img);
+            wrapper.className = 'w-36 h-36 rounded-xl border border-slate-800 bg-slate-900/50 flex items-center justify-center p-3 text-center text-[11px] text-amber-400 leading-relaxed';
+            wrapper.textContent = 'Local QR library (/static/vendor/qrcode.min.js) unavailable.';
         }
     } else {
         box.innerHTML = `
@@ -2451,7 +2506,7 @@ function renderQrOrPlaceholder(boxId, url, placeholderHtml) {
 
 async function openNetworkModal() {
     document.getElementById('network-modal').classList.remove('hidden');
-    lucide.createIcons();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
     try {
         const res = await apiFetch('/api/network-info', { cache: 'no-store' });
         if (!res.ok) return;
@@ -2535,6 +2590,218 @@ async function toggleTailscaleServeFromUI(action = 'start') {
     else showToast(data.error || 'Failed', 'error');
 }
 
+
+// --- DECLARATIVE EVENT LISTENERS & UNIVERSAL MODAL CLOSE HANDLER ---
+let declarativeEventsBound = false;
+
+const ALL_MODAL_IDS = [
+    'detail-modal',
+    'edit-modal',
+    'api-modal',
+    'data-modal',
+    'stats-modal',
+    'calendar-modal',
+    'notifications-modal',
+    'users-modal',
+    'anilist-modal',
+    'network-modal'
+];
+
+function closeModalById(modalId) {
+    const el = document.getElementById(modalId);
+    if (!el) return;
+    el.classList.add('hidden');
+    if (modalId === 'detail-modal') {
+        activeDetailItem = null;
+    }
+}
+
+function bindDeclarativeIndexEvents() {
+    if (declarativeEventsBound) return;
+    declarativeEventsBound = true;
+
+    const loginForm = document.getElementById('login-form');
+    if (loginForm) loginForm.addEventListener('submit', handleLoginSubmit);
+
+    const setupForm = document.getElementById('first-run-setup-form');
+    if (setupForm) setupForm.addEventListener('submit', handleFirstRunSetupSubmit);
+
+    const searchInput = document.getElementById('search-input');
+    if (searchInput) {
+        searchInput.addEventListener('input', (e) => handleSearch(e.target.value));
+    }
+
+    const vaultOwnerSelect = document.getElementById('vault-owner-select');
+    if (vaultOwnerSelect) {
+        vaultOwnerSelect.addEventListener('change', (e) => switchVaultOwner(e.target.value));
+    }
+
+    const sortBySelect = document.getElementById('sort-by-select');
+    if (sortBySelect) {
+        sortBySelect.addEventListener('change', (e) => changeSortBy(e.target.value));
+    }
+
+    const groupBySelect = document.getElementById('group-by-select');
+    if (groupBySelect) {
+        groupBySelect.addEventListener('change', (e) => changeGroupBy(e.target.value));
+    }
+
+    document.addEventListener('click', (e) => {
+        // 1. Close sub-window when clicking on the blank backdrop space outside the modal card
+        if (e.target && e.target.id && ALL_MODAL_IDS.includes(e.target.id)) {
+            closeModalById(e.target.id);
+            return;
+        }
+
+        // 2. Close sub-window when clicking any modal 'X' / 'Close' / 'Cancel' button
+        const modalCloseBtn = e.target.closest(
+            '[data-close-modal], button[onclick*="closeNotificationsModal"], button[onclick*="closeUsersModal"], button[onclick*="closeAniListModal"], button[onclick*="closeNetworkModal"], button[onclick*="closeCalendarModal"], button[onclick*="closeStatsModal"], button[onclick*="closeEditModal"], button[onclick*="closeDetailModal"], button[onclick*="closeApiSearchModal"], button[onclick*="closeDataModal"]'
+        );
+        if (modalCloseBtn) {
+            const parentModal = modalCloseBtn.closest(ALL_MODAL_IDS.map(id => `#${id}`).join(', '));
+            if (parentModal) {
+                e.preventDefault();
+                closeModalById(parentModal.id);
+                return;
+            }
+        }
+
+        const spoilerEl = e.target.closest('[data-spoiler-toggle]');
+        if (spoilerEl) {
+            e.stopPropagation();
+            spoilerEl.classList.toggle('blur-sm');
+            return;
+        }
+
+        const switchTypeBtn = e.target.closest('[data-switch-type]');
+        if (switchTypeBtn) {
+            const targetType = switchTypeBtn.getAttribute('data-switch-type');
+            if (targetType) {
+                switchType(targetType);
+                closeSidebarOnMobile();
+            }
+            return;
+        }
+
+        const viewModeBtn = e.target.closest('[data-view-mode]');
+        if (viewModeBtn) {
+            const mode = viewModeBtn.getAttribute('data-view-mode');
+            if (mode) setViewMode(mode);
+            return;
+        }
+
+        const bulkStatusBtn = e.target.closest('[data-bulk-status]');
+        if (bulkStatusBtn) {
+            const st = bulkStatusBtn.getAttribute('data-bulk-status');
+            const lbl = bulkStatusBtn.getAttribute('data-bulk-label') || 'Bulk update';
+            if (st) executeBulkAction({ status: st }, lbl);
+            return;
+        }
+
+        const bulkFlagBtn = e.target.closest('[data-bulk-flag]');
+        if (bulkFlagBtn) {
+            const flag = bulkFlagBtn.getAttribute('data-bulk-flag');
+            const lbl = bulkFlagBtn.getAttribute('data-bulk-label') || 'Bulk update';
+            if (flag) executeBulkAction({ [flag]: true }, lbl);
+            return;
+        }
+
+        const actionEl = e.target.closest('[data-action]');
+        if (!actionEl) return;
+        const action = actionEl.getAttribute('data-action');
+
+        switch (action) {
+            case 'toggle-sidebar':
+                toggleSidebar();
+                break;
+            case 'open-calendar':
+                closeSidebarOnMobile();
+                openCalendarModal();
+                break;
+            case 'quick-capture-inbox':
+                closeSidebarOnMobile();
+                quickCaptureToInbox();
+                break;
+            case 'spin-wheel':
+                closeSidebarOnMobile();
+                spinTheWheel();
+                break;
+            case 'run-deduplication':
+                closeSidebarOnMobile();
+                runVaultDeduplication();
+                break;
+            case 'open-users':
+                closeSidebarOnMobile();
+                openUsersModal();
+                break;
+            case 'open-api-search':
+                closeSidebarOnMobile();
+                if (typeof openApiSearchModal === 'function') openApiSearchModal();
+                break;
+            case 'open-edit':
+                closeSidebarOnMobile();
+                openEditModal();
+                break;
+            case 'open-sync-settings':
+                closeSidebarOnMobile();
+                if (typeof openSyncSettingsModal === 'function') openSyncSettingsModal();
+                break;
+            case 'sync-sqlite':
+                closeSidebarOnMobile();
+                syncToSQLite();
+                break;
+            case 'open-stats':
+                closeSidebarOnMobile();
+                openStatsModal();
+                break;
+            case 'open-network':
+                closeSidebarOnMobile();
+                openNetworkModal();
+                break;
+            case 'open-data':
+                closeSidebarOnMobile();
+                openDataModal();
+                break;
+            case 'toggle-theme':
+                toggleTheme();
+                break;
+            case 'lock-session':
+                lockVaultSession();
+                break;
+            case 'copy-all-shared':
+                copyAllSharedToMyVault();
+                break;
+            case 'switch-vault-me':
+                switchVaultOwner('me');
+                break;
+            case 'clear-search':
+                clearSearchInput();
+                break;
+            case 'toggle-bulk-mode':
+                toggleBulkSelectMode();
+                break;
+            case 'toggle-guest-mode':
+                toggleGuestMode();
+                break;
+            case 'open-notifications':
+                openNotificationsModalView(actionEl.getAttribute('data-notif-tab') || 'all');
+                break;
+            case 'bulk-select-all':
+                selectAllFilteredForBulk();
+                break;
+            case 'toggle-genre-match-mode':
+                toggleGenreMatchMode();
+                break;
+            case 'clear-genres':
+                clearGenreFilters();
+                break;
+            default:
+                break;
+        }
+    });
+}
+
+
 // --- KEYBOARD SHORTCUTS (/, N, G, ESC) ---
 window.addEventListener('keydown', (e) => {
     const tag = (e.target.tagName || '').toLowerCase();
@@ -2563,6 +2830,7 @@ window.addEventListener('keydown', (e) => {
 
 window.onload = async () => {
     initTheme();
+    bindDeclarativeIndexEvents();
     await loadHtmlPartials();
     applySidebarState();
     await initDB();
@@ -2589,8 +2857,9 @@ window.onload = async () => {
 };
 
 window.addEventListener('message', async (event) => {
+    if (event.origin !== window.location.origin) return;
     if (event.data && event.data.type === 'OAUTH_SUCCESS') {
-        const prov = event.data.provider.toUpperCase();
+        const prov = String(event.data.provider || '').toUpperCase();
         await checkPythonBackend();
         showToast(`${prov} OAuth Connected Successfully!`, 'success');
         if (typeof refreshOAuthStatusBadges === 'function') {
