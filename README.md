@@ -5,6 +5,11 @@ A local-first, self-hosted media tracker for anime, manga, manhwa, manhua, light
 Track your progress, organize your library, and keep connected trackers in sync from one interface.
 
 ![MediaVault Pro Library Dashboard](docs/img/dashboard.png)
+[![Tests](https://github.com/pavankumar-thiramdasu/MediaVault-Pro/actions/workflows/tests.yml/badge.svg)](https://github.com/pavankumar-thiramdasu/MediaVault-Pro/actions/workflows/tests.yml)
+![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-Modular-009688?logo=fastapi&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-WAL%20Mode-003B57?logo=sqlite&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ## Features
 
@@ -112,3 +117,9 @@ See the setup and operations guide for the full maintenance command reference.
 - [Project structure](docs/Project_Structure.md)
 - [Screenshot gallery](docs/screenshots.md)
 - **Interactive API docs (FastAPI Swagger UI):** Start the app and visit [http://localhost:8080/docs](http://localhost:8080/docs) (`https://localhost:8080/docs` in `--lan` mode)
+
+## Roadmap (v7.1)
+
+- **`Ctrl+K` Command Palette & Saved Smart Lists** — Global keyboard launcher paired with reusable custom filter presets.
+- **Per-Title Cadence & Catch-Up Cost** — Release/consumption pacing with estimated time and sessions to catch up.
+- **Yearly Wrapped & Custom Collections** — Annual recap powered by `consumption_log` heatmap data alongside manual title collections.

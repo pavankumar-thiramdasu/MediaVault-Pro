@@ -135,3 +135,20 @@ MediaVault Pro v7.0/
 ## Interactive API Documentation
 
 Once the server is running (`python app.py`), open FastAPI's built-in interactive Swagger UI docs at [http://localhost:8080/docs](http://localhost:8080/docs) (or `https://localhost:8080/docs` when running with `--lan`).
+
+## Architecture & Security
+
+```mermaid
+flowchart TD
+    Client["Browser / Mobile PWA<br/>(Vanilla JS + IndexedDB + Service Worker)"]
+    Access["Localhost / LAN HTTPS / Tailscale Serve (.ts.net)"]
+    Security["FastAPI App & Security Middleware<br/>(Argon2id, HttpOnly Sessions, CSRF, CSP, Rate Limit)"]
+    Routers["APIRouters<br/>(core, auth, media, catalog, sync, sharing, admin)"]
+    Services["Service Layer<br/>(auth, media, sync, backup, sharing)"]
+    DB[("SQLite WAL + MultiFernet<br/>(Domain Repositories & Encrypted .db.enc Backups)")]
+    Trackers["External Integrations<br/>(AniList, MAL, Comick, MangaBaka, Simkl, Trakt, MU)"]
+
+    Client --> Access --> Security --> Routers --> Services
+    Services --> DB
+    Services --> Trackers
+```
