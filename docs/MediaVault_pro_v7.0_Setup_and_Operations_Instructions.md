@@ -1,3 +1,5 @@
+[← Back to README](../README.md)
+
 # MediaVault Pro v7.0 — Setup, Operations & Verification Guide
 
 **FastAPI • SQLite WAL • Argon2id • MultiFernet • 30-Site Registry • Offline PWA + Tailscale Auto-Sync**

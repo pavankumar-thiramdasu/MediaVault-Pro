@@ -1,3 +1,5 @@
+[← Back to README](../README.md)
+
 # MediaVault Pro v7.0 — FastAPI Architecture, Security & Study Guide
 
 **Release v7.0.0 • Windows (Python 3.14+) & Ubuntu Linux VM • Local-First Non-Destructive Workflows**

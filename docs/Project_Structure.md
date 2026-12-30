@@ -1,3 +1,12 @@
+[← Back to README](../README.md)
+
+# MediaVault Pro v7.0 — Project Structure
+
+Modular directory map for the **FastAPI** edition of **MediaVault Pro** (`v7.0`).
+
+## Directory Tree
+
+```text
 MediaVault Pro v7.0/
 │
 ├── app.py                       # FastAPI application factory, CSRF/CSP middleware (incl. /sw.js cover CSP) & server runner
@@ -11,7 +20,7 @@ MediaVault Pro v7.0/
 ├── package.json                 # Tailwind CSS v3 local build scripts
 ├── tailwind.config.js           # Tailwind content scan config
 ├── README.md                    # Setup, v7.0 feature overview, Tailscale/mobile usage & CLI reference
-├── ProjectStucture.md           # Modular project directory map (v7.0)
+├── Project_Structure.md         # Modular project directory map (v7.0)
 │
 ├── scripts/                     # Local Developer & Asset Utilities
 │   └── build_site_icons.py      # Resizes local icons (32x32) & builds Base64 static/js/site-icons.js (supports --fetch)
@@ -107,3 +116,22 @@ MediaVault Pro v7.0/
     ├── test_migrations.py
     ├── test_sharing.py
     └── test_v7_features.py
+```
+
+## Layer Overview
+
+| Path | Role |
+| --- | --- |
+| Root (`*.py`, `*.json`, `*.js`) | FastAPI entry point, ASGI/CLI runners, config, Pydantic schemas, network/TLS helpers, and build configs |
+| `scripts/` | Local asset utility for resizing icons and generating Base64 `site-icons.js` |
+| `security/` | Argon2id password hashing, MultiFernet encryption, rate limiting, session cookies, and CSRF/Origin/Host guards |
+| `database/` | SQLite WAL connection management, schema migrations (`v5`→`v7.0`), and 6 domain repositories |
+| `services/` | Core business workflows separating route handlers from SQLite queries and external APIs |
+| `integrations/` | Isolated API clients (6 trackers + MangaUpdates), enrichment, auto-link finder, release checker, and recommendations |
+| `routers/` | FastAPI `APIRouter` modules exposing core HTML/PWA assets and `/api/*` endpoints |
+| `static/` | Modular vanilla JS frontend, Tailwind/custom stylesheets, modal HTML partials, and offline vendor libraries |
+| `tests/` | Pytest verification suite covering 24 automated tests across auth, security, media, sync, OAuth, backups, migrations, sharing, and v7 features |
+
+## Interactive API Documentation
+
+Once the server is running (`python app.py`), open FastAPI's built-in interactive Swagger UI docs at [http://localhost:8080/docs](http://localhost:8080/docs) (or `https://localhost:8080/docs` when running with `--lan`).
