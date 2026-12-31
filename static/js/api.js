@@ -1091,11 +1091,13 @@ async function deleteItemFromDB(id, permanent = false) {
     });
 }
 
+
 async function loadItems() {
     mediaItems = await getAllItemsFromDB();
     if (typeof updateCounts === 'function') updateCounts();
     if (typeof updateSharedCounterLabel === 'function') updateSharedCounterLabel();
     if (typeof refreshUnreadFromVault === 'function') refreshUnreadFromVault();
+    if (typeof loadUserCollections === 'function') loadUserCollections();
 }
 
 async function syncToSQLite() {
