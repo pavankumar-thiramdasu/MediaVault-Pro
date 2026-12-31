@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v6.2 (FastAPI) — Encryption, Key Rotation, CSRF & Proxy Tests
+# MediaVault Pro v7.1 (FastAPI) — Encryption, Key Rotation, CSRF & Hardening Tests
 # ==============================================================================
 
 import os
@@ -14,6 +14,7 @@ from security.encryption import (
     restore_master_key_from_backup,
     database_has_encrypted_values,
 )
+from security.sessions import hash_session_token
 
 
 def test_encryption_key_safety_and_multifernet_rotation_with_backups(mv_env):
@@ -75,14 +76,27 @@ def test_database_has_encrypted_values_fails_closed_on_corrupted_db(mv_env):
 
 def test_malformed_session_expiry_rejected(mv_env):
     mv_env.setup_admin()
+    hashed_bad = hash_session_token("bad-tok-hashed")
     with db.get_db_connection(mv_env.db_path) as conn:
         conn.execute(
             "INSERT INTO sessions (token, csrf_token, user_id, created_at, last_active_at, expires_at) "
             "VALUES ('bad-tok', 'csrf', 'user-admin', 'now', 'not-a-date', 'not-a-date')"
         )
+        conn.execute(
+            "INSERT INTO sessions (token, csrf_token, user_id, created_at, last_active_at, expires_at) "
+            "VALUES (?, 'csrf', 'user-admin', 'now', 'not-a-date', 'not-a-date')",
+            (hashed_bad,),
+        )
         conn.commit()
 
     assert db.get_user_by_session("bad-tok") is None
+    assert db.get_user_by_session("bad-tok-hashed") is None
+
+    with db.get_db_connection(mv_env.db_path) as conn:
+        remaining = conn.execute(
+            "SELECT COUNT(*) FROM sessions WHERE token = ?", (hashed_bad,)
+        ).fetchone()[0]
+        assert remaining == 0
 
 
 def test_untrusted_proxy_headers_and_host_validation(mv_env):
@@ -103,3 +117,48 @@ def test_untrusted_proxy_headers_and_host_validation(mv_env):
     auth_url = r_oauth.json().get("auth_url", "")
     assert "evil-attacker.example.com" not in auth_url
     assert "redirect_uri=http%3A%2F%2Flocalhost" in auth_url
+
+
+def test_settings_endpoint_enforces_strict_allowlist(mv_env):
+    _, setup_data = mv_env.setup_admin("admin", "AdminPassword9")
+    csrf = setup_data["csrf_token"]
+
+    r_ok = mv_env.client.post(
+        "/api/settings",
+        json={"theme": "dark", "anilist_username": "pavan"},
+        headers={**mv_env.hdrs, "X-CSRF-Token": csrf},
+    )
+    assert r_ok.status_code == 200
+
+    # Arbitrary and internal keys must be rejected
+    for bad_payload in (
+        {"arbitrary_injected_key": "value"},
+        {"comick_hid_map": '{"hack": 1}'},
+        {"theme": "x" * 5000},
+    ):
+        r_bad = mv_env.client.post(
+            "/api/settings",
+            json=bad_payload,
+            headers={**mv_env.hdrs, "X-CSRF-Token": csrf},
+        )
+        assert r_bad.status_code == 400
+
+
+def test_quick_link_requires_explicit_confirmation_and_valid_http_url(mv_env):
+    mv_env.setup_admin("admin", "AdminPassword9")
+
+    # 1. Valid URL renders explicit confirmation button and does NOT auto-submit on load
+    r_valid = mv_env.client.get(
+        "/quick-link?url=https%3A%2F%2Fmangadex.org%2Ftitle%2F123&title=Solo%20Leveling"
+    )
+    assert r_valid.status_code == 200
+    body = r_valid.text
+    assert 'id="ql-confirm-btn"' in body
+    assert "\nsendQuickLink();\n" not in body
+    assert "onclick=" not in body
+
+    # 2. Non-HTTP(S) URLs like javascript: are rejected cleanly without a save button
+    r_bad = mv_env.client.get("/quick-link?url=javascript%3Aalert(1)&title=Bad")
+    assert r_bad.status_code == 200
+    assert 'id="ql-confirm-btn"' not in r_bad.text
+    assert "Invalid URL" in r_bad.text

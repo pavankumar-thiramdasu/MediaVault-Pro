@@ -1,14 +1,18 @@
 # ==============================================================================
-# MediaVault Pro v6.2 (FastAPI) — Auth, Setup, Sessions & Preferences Router
+# MediaVault Pro v7.1 (FastAPI) — Auth, Setup, Sessions & Preferences Router
 # ==============================================================================
 
-from typing import Any, Dict
+import os
+import secrets
 from fastapi import APIRouter, Request, Depends, Body
 from fastapi.responses import JSONResponse
 
-import config
 import network
-from schemas import AuthCredentialsRequest, UserPreferencesRequest
+from schemas import (
+    AuthCredentialsRequest,
+    UserPreferencesRequest,
+    UserSettingsUpdateRequest,
+)
 from dependencies import (
     get_active_session_token,
     get_client_ip,
@@ -41,6 +45,22 @@ from services.auth_service import (
 
 router = APIRouter(tags=["Authentication & User Preferences"])
 
+_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost", "testclient"}
+
+
+def _is_loopback_request(request: Request, client_ip: str = "") -> bool:
+    """Returns True only when both the immediate TCP peer and resolved client IP are loopback."""
+    peer_host = (request.client.host if getattr(request, "client", None) else "").strip().lower()
+    resolved_ip = (client_ip or get_client_ip(request) or "").strip().lower()
+    return peer_host in _LOOPBACK_HOSTS and resolved_ip in _LOOPBACK_HOSTS
+
+
+def _get_expected_setup_token(request: Request) -> str:
+    env_tok = (os.getenv("MEDIAVAULT_SETUP_TOKEN") or "").strip()
+    if env_tok:
+        return env_tok
+    return str(getattr(request.app.state, "mv_setup_token", "") or "").strip()
+
 
 @router.get("/api/status")
 def api_status(request: Request):
@@ -51,7 +71,7 @@ def api_status(request: Request):
             "ok": True,
             "authenticated": False,
             "setup_required": setup_req,
-            "db": config.DB_FILE,
+            "setup_token_required": bool(setup_req and not _is_loopback_request(request)),
         }
     return build_authenticated_status_payload(user)
 
@@ -61,14 +81,38 @@ def api_first_run_setup(
     request: Request,
     payload: AuthCredentialsRequest = Body(default=AuthCredentialsRequest()),
 ):
+    client_ip = get_client_ip(request)
+    if not _is_loopback_request(request, client_ip=client_ip):
+        expected_token = _get_expected_setup_token(request)
+        provided_token = (
+            str(payload.setup_token or "").strip()
+            or (request.headers.get("x-setup-token") or "").strip()
+        )
+        if not expected_token or not provided_token or not secrets.compare_digest(
+            expected_token, provided_token
+        ):
+            log_security_event(None, "setup", "SETUP_BLOCKED_NON_LOCALHOST", client_ip)
+            return JSONResponse(
+                {
+                    "error": (
+                        "First-run setup is restricted to localhost. "
+                        "Open http://localhost to finish setup or provide the one-time setup token."
+                    )
+                },
+                status_code=403,
+            )
+
     username = str(payload.username or "").strip()
     password = str(payload.password or "")
-    client_ip = get_client_ip(request)
 
     auth_res, err = create_first_admin_user(username, password, ip_addr=client_ip)
     if err or not auth_res:
         status_code = 403 if "already completed" in str(err) else 400
         return JSONResponse({"error": err or "Setup failed"}, status_code=status_code)
+
+    # Consume one-time LAN setup token once initial admin is created
+    if hasattr(request.app.state, "mv_setup_token"):
+        request.app.state.mv_setup_token = ""
 
     user_obj = auth_res["user"]
     user_obj["csrf_token"] = auth_res["csrf_token"]
@@ -158,8 +202,10 @@ def api_update_user_preferences(
 
 @router.post("/api/settings")
 def api_save_user_settings(
-    data: Dict[str, Any] = Body(default_factory=dict),
+    payload: UserSettingsUpdateRequest = Body(default=UserSettingsUpdateRequest()),
     user: dict = Depends(get_current_user),
 ):
-    update_user_settings(user["id"], data)
+    data = payload.model_dump(exclude_unset=True)
+    if data:
+        update_user_settings(user["id"], data)
     return {"success": True, "settings": get_user_settings_public(user["id"])}

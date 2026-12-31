@@ -1,9 +1,9 @@
 # ==============================================================================
-# MediaVault Pro v7.0 (FastAPI) — Shared Pydantic Schemas (schemas.py)
+# MediaVault Pro v7.1 (FastAPI) — Shared Pydantic Schemas (schemas.py)
 # ==============================================================================
 
 from typing import Any, Dict, List, Optional, Union
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class FlexibleModel(BaseModel):
@@ -15,12 +15,86 @@ class FlexibleModel(BaseModel):
 class AuthCredentialsRequest(FlexibleModel):
     username: str = Field(default="", description="Account username")
     password: str = Field(default="", description="Account password or passphrase")
+    setup_token: Optional[str] = Field(
+        default=None,
+        description="One-time setup token required for non-localhost first-run setup",
+    )
 
 
 class UserPreferencesRequest(FlexibleModel):
     share_list: Optional[bool] = None
     new_username: Optional[str] = None
     new_password: Optional[str] = None
+
+
+SettingScalar = Optional[Union[str, int, bool]]
+
+
+class UserSettingsUpdateRequest(BaseModel):
+    """Strict allowlist schema for POST /api/settings (blocks arbitrary & internal keys)."""
+    model_config = ConfigDict(extra="forbid")
+
+    # 6-Provider OAuth tokens & profile settings
+    anilist_access_token: SettingScalar = None
+    anilist_refresh_token: SettingScalar = None
+    anilist_token_expires_at: SettingScalar = None
+    anilist_username: SettingScalar = None
+    anilist_user_id: SettingScalar = None
+    anilist_auto_sync: SettingScalar = None
+
+    mal_access_token: SettingScalar = None
+    mal_refresh_token: SettingScalar = None
+    mal_token_expires_at: SettingScalar = None
+    mal_username: SettingScalar = None
+    mal_user_id: SettingScalar = None
+    mal_auto_sync: SettingScalar = None
+
+    simkl_access_token: SettingScalar = None
+    simkl_refresh_token: SettingScalar = None
+    simkl_token_expires_at: SettingScalar = None
+    simkl_username: SettingScalar = None
+    simkl_user_id: SettingScalar = None
+    simkl_auto_sync: SettingScalar = None
+
+    trakt_access_token: SettingScalar = None
+    trakt_refresh_token: SettingScalar = None
+    trakt_token_expires_at: SettingScalar = None
+    trakt_username: SettingScalar = None
+    trakt_user_id: SettingScalar = None
+    trakt_auto_sync: SettingScalar = None
+
+    comick_access_token: SettingScalar = None
+    comick_refresh_token: SettingScalar = None
+    comick_token_expires_at: SettingScalar = None
+    comick_username: SettingScalar = None
+    comick_user_id: SettingScalar = None
+    comick_auto_sync: SettingScalar = None
+
+    mangabaka_access_token: SettingScalar = None
+    mangabaka_refresh_token: SettingScalar = None
+    mangabaka_token_expires_at: SettingScalar = None
+    mangabaka_username: SettingScalar = None
+    mangabaka_user_id: SettingScalar = None
+    mangabaka_auto_sync: SettingScalar = None
+
+    # Known UI / local user preferences
+    theme: SettingScalar = None
+    view_mode: SettingScalar = None
+    default_type: SettingScalar = None
+    hide_hiatus: SettingScalar = None
+    title_language: SettingScalar = None
+    auto_enrich: SettingScalar = None
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _validate_setting_value(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, (dict, list, tuple, set)):
+            raise ValueError("Setting values must be scalar strings, numbers, or booleans")
+        if len(str(v)) > 4096:
+            raise ValueError("Setting value exceeds maximum length of 4096 characters")
+        return v
 
 
 class AdminUserActionRequest(FlexibleModel):

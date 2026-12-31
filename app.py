@@ -1,17 +1,18 @@
 # ==============================================================================
-# MediaVault Pro v7.0 (FastAPI) — Application Factory, Middleware & Server Runner
+# MediaVault Pro v7.1 (FastAPI) — Application Factory, Middleware & Server Runner
 # ==============================================================================
 
 import os
 import argparse
+import secrets
 import threading
 import webbrowser
 import urllib.parse
 from fastapi import FastAPI, Request, HTTPException
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 import uvicorn
-
 import config
 from config import (
     PORT as DEFAULT_PORT,
@@ -30,7 +31,7 @@ from network import (
     ensure_windows_firewall_rule,
     ensure_ssl_certificate,
 )
-from database import init_sqlite_db, log_error
+from database import init_sqlite_db, is_first_run_setup_required, log_error
 from dependencies import get_active_session_token
 from integrations.catalog_search import prefetch_central_catalog
 from routers import ALL_ROUTERS
@@ -46,9 +47,9 @@ def create_app(test_config: dict = None) -> FastAPI:
     restore_baseline_config()
 
     app = FastAPI(
-        title="MediaVault Pro v7.0",
+        title="MediaVault Pro v7.1",
         description="Local-First Media Tracker with Auto-Link Finder, Hiatus/Unread Tracking, Bookmarklet, Heatmap, Argon2id, MultiFernet & Tailscale Offline PWA",
-        version="7.0.0",
+        version="7.1.0",
     )
 
     runtime_cfg = dict(_BASELINE_CONFIG)
@@ -70,6 +71,7 @@ def create_app(test_config: dict = None) -> FastAPI:
                 runtime_cfg[val_key] = test_config[val_key]
 
     app.state.mv_runtime_config = runtime_cfg
+    app.state.mv_setup_token = ""
     apply_config_mapping(runtime_cfg)
 
     init_sqlite_db()
@@ -81,10 +83,26 @@ def create_app(test_config: dict = None) -> FastAPI:
             status_code=exc.status_code,
         )
 
+    # @app.exception_handler(RequestValidationError)
+    # async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    #     return JSONResponse(
+    #         {"error": "Invalid request payload", "detail": exc.errors()},
+    #         status_code=400,
+    #     )
+
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError):
+        safe_errors = []
+        for err in exc.errors():
+            item = dict(err)
+            if isinstance(item.get("ctx"), dict):
+                item["ctx"] = {
+                    k: (str(v) if isinstance(v, BaseException) else v)
+                    for k, v in item["ctx"].items()
+                }
+            safe_errors.append(item)
         return JSONResponse(
-            {"error": "Invalid request payload", "detail": exc.errors()},
+            {"error": "Invalid request payload", "detail": jsonable_encoder(safe_errors)},
             status_code=400,
         )
 
@@ -205,7 +223,7 @@ def background_catalog_sync_loop():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="MediaVault Pro v7.0 — FastAPI, Argon2id, Cookie/CSRF & Multi-User Server"
+        description="MediaVault Pro v7.1 — FastAPI, Argon2id, Cookie/CSRF & Multi-User Server"
     )
     parser.add_argument("--lan", action="store_true", help="Enable HTTPS serving over Wi-Fi & Tailscale IP")
     parser.add_argument("--tailscale", action="store_true", help="Automatically start 'tailscale serve --bg <port>'")
@@ -221,6 +239,10 @@ if __name__ == "__main__":
     os.makedirs(config.BACKUP_DIR, exist_ok=True)
 
     fastapi_app = create_app()
+
+    if network.LAN_MODE and is_first_run_setup_required():
+        env_setup_tok = (os.getenv("MEDIAVAULT_SETUP_TOKEN") or "").strip()
+        fastapi_app.state.mv_setup_token = env_setup_tok or secrets.token_urlsafe(18)
 
     lan_ip = detect_lan_ip()
     ts_ip = detect_tailscale_ip()
@@ -244,13 +266,15 @@ if __name__ == "__main__":
     local_url = f"{scheme}://localhost:{network.PORT}/index.html"
 
     print("=" * 76)
-    print("  MediaVault Pro v7.0 — FastAPI, Argon2id, Cookie/CSRF & Encrypted SQLite")
+    print("  MediaVault Pro v7.1 — FastAPI, Argon2id, Cookie/CSRF & Encrypted SQLite")
     print("=" * 76)
     print(f"  Local SQLite DB        : {os.path.abspath(config.DB_FILE)}")
     print(f"  Encrypted Backups Dir  : {os.path.abspath(config.BACKUP_DIR)}")
     print("  Redacted Error Logs    : ./logs/mediavault_errors.log (and Admin UI)")
     print(f"  Laptop Browser URL     : {local_url}")
     print(f"  Interactive API Docs   : {scheme}://localhost:{network.PORT}/docs")
+    if getattr(fastapi_app.state, "mv_setup_token", ""):
+        print(f"  One-Time LAN Setup Key : {fastapi_app.state.mv_setup_token}")
     print("=" * 76)
 
     if not args.no_browser:

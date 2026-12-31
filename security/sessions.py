@@ -1,16 +1,23 @@
 # ==============================================================================
-# MediaVault Pro v6.2 — Authoritative SQLite Cookie Sessions & Expiry Management
+# MediaVault Pro v7.1 — Authoritative SQLite Cookie Sessions & Expiry Management
 # ==============================================================================
 # [STUDY NOTE]:
-# - Sessions are stored in SQLite (`sessions` table) and referenced strictly via
-#   an HttpOnly, SameSite=Lax cookie (`mv_session`).
+# - Session cookies (`mv_session`) carry a random token, while SQLite stores
+#   only its SHA-256 hex digest (`sessions.token`) so DB copies never expose
+#   usable session credentials.
 # - Enforces both a 30-minute sliding idle timeout and a 7-day absolute lifetime.
 # ==============================================================================
 
+import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 
 import config
+
+
+def hash_session_token(token: str) -> str:
+    """Returns the SHA-256 hex digest of a raw session cookie token for DB storage."""
+    return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
 
 
 def get_session_idle_seconds() -> int:
@@ -38,8 +45,8 @@ _get_session_absolute_seconds = get_session_absolute_seconds
 
 def create_session_record(cur, user_id: str, ip_addr: str = "127.0.0.1", user_agent: str = ""):
     """
-    Purges expired/idle sessions and inserts a new session + CSRF token in SQLite.
-    Returns (session_token, csrf_token).
+    Purges expired/idle sessions and inserts a hashed session + CSRF token in SQLite.
+    Returns (raw_session_token, csrf_token).
     """
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
@@ -49,7 +56,8 @@ def create_session_record(cur, user_id: str, ip_addr: str = "127.0.0.1", user_ag
         (now_iso, idle_cutoff),
     )
 
-    token = secrets.token_urlsafe(32)
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hash_session_token(raw_token)
     csrf_token = secrets.token_urlsafe(32)
     expires = (now_dt + timedelta(seconds=get_session_absolute_seconds())).isoformat()
     cur.execute(
@@ -57,21 +65,23 @@ def create_session_record(cur, user_id: str, ip_addr: str = "127.0.0.1", user_ag
         INSERT INTO sessions (token, csrf_token, user_id, created_at, last_active_at, expires_at, ip_addr, user_agent)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (token, csrf_token, user_id, now_iso, now_iso, expires, ip_addr, str(user_agent or "")[:200]),
+        (token_hash, csrf_token, user_id, now_iso, now_iso, expires, ip_addr, str(user_agent or "")[:200]),
     )
-    return token, csrf_token
+    return raw_token, csrf_token
 
 
 def get_user_by_session(token: str, update_activity: bool = True):
     """
-    Authoritative SQLite session validation. Enforces both idle timeout
-    (SESSION_IDLE_SECONDS) and absolute expiration (SESSION_ABSOLUTE_SECONDS).
-    Invalid or malformed expiry timestamps cause immediate rejection and revocation.
+    Authoritative SQLite session validation. Looks up sessions by SHA-256 hash
+    and enforces both idle timeout (SESSION_IDLE_SECONDS) and absolute expiration
+    (SESSION_ABSOLUTE_SECONDS). Invalid or malformed expiry timestamps cause
+    immediate rejection and revocation.
     """
     if not token:
         return None
     from database.connection import DB_LOCK, get_db_connection
 
+    token_hash = hash_session_token(token)
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
     idle_cutoff_dt = now_dt - timedelta(seconds=get_session_idle_seconds())
@@ -87,7 +97,7 @@ def get_user_by_session(token: str, update_activity: bool = True):
                 JOIN users u ON u.id = s.user_id
                 WHERE s.token = ?
                 """,
-                (token,),
+                (token_hash,),
             )
             row = cur.fetchone()
             if not row:
@@ -114,7 +124,7 @@ def get_user_by_session(token: str, update_activity: bool = True):
                     if act_dt < idle_cutoff_dt:
                         raise ValueError("Session idle timeout")
             except Exception:
-                cur.execute("DELETE FROM sessions WHERE token = ?", (token,))
+                cur.execute("DELETE FROM sessions WHERE token = ?", (token_hash,))
                 conn.commit()
                 return None
 
@@ -123,13 +133,13 @@ def get_user_by_session(token: str, update_activity: bool = True):
                 csrf_tok = secrets.token_urlsafe(32)
                 cur.execute(
                     "UPDATE sessions SET csrf_token = ?, last_active_at = ? WHERE token = ?",
-                    (csrf_tok, now_iso, token),
+                    (csrf_tok, now_iso, token_hash),
                 )
                 conn.commit()
             elif update_activity:
                 cur.execute(
                     "UPDATE sessions SET last_active_at = ? WHERE token = ?",
-                    (now_iso, token),
+                    (now_iso, token_hash),
                 )
                 conn.commit()
 
@@ -148,9 +158,13 @@ def revoke_session(token: str):
         return
     from database.connection import DB_LOCK, get_db_connection
 
+    token_hash = hash_session_token(token)
     with DB_LOCK:
         with get_db_connection() as conn:
-            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            conn.execute(
+                "DELETE FROM sessions WHERE token = ? OR token = ?",
+                (token_hash, token),
+            )
             conn.commit()
 
 
@@ -162,9 +176,10 @@ def revoke_all_user_sessions(user_id: str, except_token: str = None):
     with DB_LOCK:
         with get_db_connection() as conn:
             if except_token:
+                except_hash = hash_session_token(except_token)
                 conn.execute(
-                    "DELETE FROM sessions WHERE user_id = ? AND token != ?",
-                    (user_id, except_token),
+                    "DELETE FROM sessions WHERE user_id = ? AND token != ? AND token != ?",
+                    (user_id, except_hash, except_token),
                 )
             else:
                 conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))

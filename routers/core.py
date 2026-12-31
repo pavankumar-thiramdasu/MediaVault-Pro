@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v7.0 (FastAPI) — Core Static Shell, PWA, Cover Proxy,
+# MediaVault Pro v7.1 (FastAPI) — Core Static Shell, PWA, Cover Proxy,
 # 1-Click Bookmarklet Bridge (/quick-link) & MAL OAuth Callback
 # ==============================================================================
 
@@ -34,7 +34,7 @@ APP_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" 
 </svg>"""
 
 PWA_MANIFEST_JSON = """{
-  "name": "MediaVault Pro v7.0",
+  "name": "MediaVault Pro v7.1",
   "short_name": "MediaVault",
   "start_url": "/index.html",
   "scope": "/",
@@ -53,6 +53,14 @@ PWA_MANIFEST_JSON = """{
 
 def _safe_json_for_script(obj) -> str:
     return json.dumps(obj).replace("</", "<\\/")
+
+
+def _is_valid_http_url(url: str) -> bool:
+    try:
+        parsed = urllib.parse.urlparse(str(url or "").strip())
+        return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+    except Exception:
+        return False
 
 
 @router.get("/favicon.ico")
@@ -74,8 +82,8 @@ def serve_manifest():
 def serve_quick_link_popup(request: Request):
     """
     Same-origin 1-Click Browser Bookmarklet popup bridge.
-    Works across Cloudflare & strict-CSP sites (Qimanga, AsuraScans, MangaFire,
-    Anime Nexus) while keeping HttpOnly cookies & CSRF protection 100% intact.
+    Works across Cloudflare & strict-CSP sites while keeping HttpOnly cookies,
+    CSRF protection, and explicit user confirmation intact before writing.
     """
     raw_url = (request.query_params.get("url") or "").strip()
     raw_title = (request.query_params.get("title") or "").strip()
@@ -83,7 +91,7 @@ def serve_quick_link_popup(request: Request):
 
     if not user:
         return HTMLResponse(
-            content=f"""<!DOCTYPE html>
+            content="""<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MediaVault Quick-Link</title></head>
@@ -98,15 +106,28 @@ def serve_quick_link_popup(request: Request):
             status_code=200,
         )
 
+    valid_url = _is_valid_http_url(raw_url)
     boot_data = {
-        "url": raw_url,
+        "url": raw_url if valid_url else "",
         "page_title": raw_title,
+        "valid_url": valid_url,
         "csrf": user.get("csrf_token", ""),
         "username": user.get("username", ""),
     }
 
-    safe_url_disp = html.escape(raw_url[:160])
+    safe_url_disp = html.escape(raw_url[:160] or "(missing URL)")
     safe_title_disp = html.escape(raw_title[:160] or "Active Tab")
+    initial_status_cls = "status" if valid_url else "status err"
+    initial_status_msg = (
+        "Review this page and click Save Link to match or add it to your vault."
+        if valid_url
+        else "Invalid URL: only http:// and https:// links can be saved."
+    )
+    confirm_btn_html = (
+        '<button id="ql-confirm-btn" type="button" class="btn btn-primary">Match &amp; Save Link</button>'
+        if valid_url
+        else ""
+    )
 
     html_doc = f"""<!DOCTYPE html>
 <html lang="en">
@@ -125,6 +146,7 @@ def serve_quick_link_popup(request: Request):
   .err {{ border-color:rgba(244,63,94,0.45); color:#fda4af; background:rgba(244,63,94,0.1); }}
   .cand {{ display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 10px; border-radius:10px; background:#020617; border:1px solid #1e293b; margin-bottom:8px; }}
   .btn {{ cursor:pointer; border:none; border-radius:9px; padding:7px 12px; font-size:12px; font-weight:700; }}
+  .btn:disabled {{ opacity:0.6; cursor:not-allowed; }}
   .btn-primary {{ background:#4f46e5; color:#fff; }}
   .btn-emerald {{ background:#059669; color:#fff; }}
   .btn-ghost {{ background:#1e293b; color:#cbd5e1; }}
@@ -133,12 +155,15 @@ def serve_quick_link_popup(request: Request):
 </head>
 <body>
   <div class="card">
-    <span class="badge">MediaVault v7.0 • Quick-Link</span>
+    <span class="badge">MediaVault v7.1 • Quick-Link</span>
     <div class="title">{safe_title_disp}</div>
     <div class="url">{safe_url_disp}</div>
-    <div id="ql-status" class="status">Matching title in your SQLite vault...</div>
+    <div id="ql-status" class="{initial_status_cls}">{initial_status_msg}</div>
     <div id="ql-candidates"></div>
-    <div id="ql-actions" class="row"></div>
+    <div id="ql-actions" class="row">
+      {confirm_btn_html}
+      <button id="ql-cancel-btn" type="button" class="btn btn-ghost">Cancel</button>
+    </div>
   </div>
 <script>
 const BOOT = {_safe_json_for_script(boot_data)};
@@ -147,10 +172,21 @@ const candsEl = document.getElementById('ql-candidates');
 const actionsEl = document.getElementById('ql-actions');
 
 function esc(s) {{
-  return String(s || '').replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>').replace(/"/g,'"');
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}}
+
+function bindCloseButtons(root) {{
+  (root || document).querySelectorAll('[data-close-window]').forEach((btn) => {{
+    btn.addEventListener('click', () => window.close());
+  }});
 }}
 
 async function sendQuickLink(extraPayload) {{
+  if (!BOOT.valid_url || !BOOT.url) {{
+    statusEl.className = 'status err';
+    statusEl.textContent = 'Invalid URL: only http:// and https:// links can be saved.';
+    return;
+  }}
   statusEl.className = 'status';
   statusEl.textContent = 'Saving link to MediaVault...';
   try {{
@@ -172,7 +208,8 @@ async function sendQuickLink(extraPayload) {{
     }}
     if (data.matched) {{
       candsEl.innerHTML = '';
-      actionsEl.innerHTML = '<button class="btn btn-ghost" onclick="window.close()">Close Window</button>';
+      actionsEl.innerHTML = '<button type="button" class="btn btn-ghost" data-close-window="1">Close Window</button>';
+      bindCloseButtons(actionsEl);
       statusEl.className = 'status ok';
       if (data.action === 'added_to_inbox') {{
         statusEl.textContent = '📥 Added "' + data.item.title + '" to your Inbox (To Review) with ' + data.label + ' link!';
@@ -191,25 +228,36 @@ async function sendQuickLink(extraPayload) {{
       '<div class="cand">' +
         '<div><div style="font-size:12px;font-weight:700;color:#fff;">' + esc(c.title) + '</div>' +
         '<div style="font-size:10px;color:#94a3b8;">' + esc(c.type) + ' • ' + esc(c.status) + ' • Ch/Ep ' + (c.progress || 0) + '</div></div>' +
-        '<button class="btn btn-primary" data-pick-id="' + esc(c.id) + '">Link Here</button>' +
+        '<button type="button" class="btn btn-primary" data-pick-id="' + esc(c.id) + '">Link Here</button>' +
       '</div>'
     )).join('');
     candsEl.querySelectorAll('[data-pick-id]').forEach((b) => {{
       b.addEventListener('click', () => sendQuickLink({{ item_id: b.getAttribute('data-pick-id') }}));
     }});
     actionsEl.innerHTML =
-      '<button id="ql-add-inbox" class="btn btn-emerald">📥 Add "' + esc(data.cleaned_title || 'Title') + '" to Inbox</button>' +
-      '<button class="btn btn-ghost" onclick="window.close()">Cancel</button>';
+      '<button id="ql-add-inbox" type="button" class="btn btn-emerald">📥 Add "' + esc(data.cleaned_title || 'Title') + '" to Inbox</button>' +
+      '<button type="button" class="btn btn-ghost" data-close-window="1">Cancel</button>';
     document.getElementById('ql-add-inbox').addEventListener('click', () => {{
       sendQuickLink({{ add_to_inbox_if_missing: true, media_type: data.inferred_type || 'manga' }});
     }});
+    bindCloseButtons(actionsEl);
   }} catch (err) {{
     statusEl.className = 'status err';
     statusEl.textContent = 'Network error communicating with MediaVault.';
   }}
 }}
 
-sendQuickLink();
+const confirmBtn = document.getElementById('ql-confirm-btn');
+if (confirmBtn) {{
+  confirmBtn.addEventListener('click', () => {{
+    confirmBtn.disabled = true;
+    sendQuickLink();
+  }});
+}}
+const cancelBtn = document.getElementById('ql-cancel-btn');
+if (cancelBtn) {{
+  cancelBtn.addEventListener('click', () => window.close());
+}}
 </script>
 </body>
 </html>"""
@@ -241,7 +289,7 @@ def proxy_mangadex_cover(request: Request, url: str = Query(..., min_length=12, 
             resp = client.get(
                 clean_url,
                 headers={
-                    "User-Agent": "MediaVaultPro/7.0 (local-first personal media tracker)",
+                    "User-Agent": "MediaVaultPro/7.1 (local-first personal media tracker)",
                     "Accept": "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8",
                 },
             )
@@ -321,9 +369,13 @@ def serve_index_or_mal_callback(request: Request):
 
 @router.get("/static/{filename:path}")
 def serve_static_files(filename: str):
-    safe_dir = config.resolve_project_path("static")
+    safe_dir = os.path.abspath(config.resolve_project_path("static"))
     target = os.path.abspath(os.path.join(safe_dir, filename))
-    if not target.startswith(safe_dir) or not os.path.isfile(target):
+    try:
+        inside_safe_dir = os.path.commonpath([safe_dir, target]) == safe_dir
+    except ValueError:
+        inside_safe_dir = False
+    if not inside_safe_dir or not os.path.isfile(target):
         return Response(content="Static file not found", status_code=404)
     cache_hdr = "no-cache" if filename.endswith((".js", ".css", ".html")) else "public, max-age=3600"
     return FileResponse(target, headers={"Cache-Control": cache_hdr})
