@@ -1,11 +1,43 @@
 // ============================================================================
-// MediaVault Pro v7.1 — Edit / Add Entry Modal, Multi-Source Metadata Matcher
-// & Delegated Vault Modal Event Router (static/js/modal-edit.js)
+// MediaVault Pro v7.1 — Short +Add / Full Edit Modal, Progressive Disclosure,
+// Multi-Source Metadata Matcher & Delegated Vault Modal Event Router
+// (static/js/modal-edit.js)
 // ============================================================================
 
 let pendingEditExternalMeta = {};
 let editMatchCandidates = [];
 let vaultModalEventsBound = false;
+
+function toggleEditMoreDetails(forceExpanded = null) {
+    const sec = document.getElementById('edit-more-details-section');
+    const toggleBtn = document.getElementById('edit-more-details-toggle');
+    const chev = document.getElementById('edit-more-details-chevron');
+    const hint = document.getElementById('edit-more-details-hint');
+    if (!sec) return;
+
+    const shouldOpen = (forceExpanded !== null) ? !!forceExpanded : sec.classList.contains('hidden');
+    sec.classList.toggle('hidden', !shouldOpen);
+    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+    if (chev) chev.innerText = shouldOpen ? '▾' : '▸';
+    if (hint) hint.innerText = shouldOpen ? 'Hide' : 'Optional';
+}
+
+function toggleEditAutofillPanel(forceOpen = null) {
+    const panel = document.getElementById('edit-autofill-panel');
+    if (!panel) return;
+    const shouldOpen = (forceOpen !== null) ? !!forceOpen : panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !shouldOpen);
+
+    if (shouldOpen) {
+        const titleVal = (document.getElementById('edit-title')?.value || '').trim();
+        const matchIn = document.getElementById('edit-match-query');
+        if (titleVal) {
+            searchMetadataForEditModal();
+        } else if (matchIn) {
+            matchIn.focus();
+        }
+    }
+}
 
 function insertNextTemplatePlaceholder() {
     const ta = document.getElementById('edit-links');
@@ -42,12 +74,14 @@ function openEditModal(id = null) {
     }
     const matchIn = document.getElementById('edit-match-query');
     if (matchIn) matchIn.value = '';
+    const autoPanel = document.getElementById('edit-autofill-panel');
+    if (autoPanel) autoPanel.classList.add('hidden');
     editMatchCandidates = [];
 
     if (id) {
         const item = mediaItems.find(i => i.id === id);
         if (item) {
-            document.getElementById('edit-modal-heading').innerText = 'Edit Entry';
+            document.getElementById('edit-modal-heading').innerText = 'Edit Title';
             document.getElementById('edit-id').value = item.id;
             document.getElementById('edit-type').value = item.type || currentType;
             populateEditStatusOptions(item.type || currentType, item.status);
@@ -83,8 +117,10 @@ function openEditModal(id = null) {
             if (document.getElementById('edit-sync-locked')) document.getElementById('edit-sync-locked').checked = !!item.sync_locked;
             if (document.getElementById('edit-local-only')) document.getElementById('edit-local-only').checked = !!item.local_only;
         }
+        // Full form opens expanded when editing an existing item
+        toggleEditMoreDetails(true);
     } else {
-        document.getElementById('edit-modal-heading').innerText = 'Add New Entry';
+        document.getElementById('edit-modal-heading').innerText = 'Add Title';
         document.getElementById('edit-id').value = 'item-' + Date.now();
         document.getElementById('edit-type').value = currentType;
         populateEditStatusOptions(currentType);
@@ -102,8 +138,16 @@ function openEditModal(id = null) {
         document.getElementById('edit-is-shared').checked = false;
         if (document.getElementById('edit-sync-locked')) document.getElementById('edit-sync-locked').checked = false;
         if (document.getElementById('edit-local-only')) document.getElementById('edit-local-only').checked = false;
+        // Progressive disclosure: short 4-field form when adding a brand-new title
+        toggleEditMoreDetails(false);
     }
+
     document.getElementById('edit-modal').classList.remove('hidden');
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    const titleEl = document.getElementById('edit-title');
+    if (titleEl && !id) {
+        requestAnimationFrame(() => titleEl.focus());
+    }
 }
 
 function closeEditModal() {
@@ -121,7 +165,9 @@ async function searchMetadataForEditModal() {
     const titleInput = document.getElementById('edit-title');
     const typeInput = document.getElementById('edit-type');
     const box = document.getElementById('edit-match-results');
+    const panel = document.getElementById('edit-autofill-panel');
     if (!box) return;
+    if (panel) panel.classList.remove('hidden');
 
     const query = (qInput && qInput.value.trim()) || (titleInput && titleInput.value.trim()) || '';
     const mtype = (typeInput && typeInput.value) || currentType;
@@ -131,7 +177,7 @@ async function searchMetadataForEditModal() {
     }
 
     box.classList.remove('hidden');
-    box.innerHTML = `<p class="text-[11px] text-indigo-400 p-2">Searching AniList, MangaBaka, Comick, MangaDex, MangaUpdates & MAL for "${escapeHtml(query)}"...</p>`;
+    box.innerHTML = `<p class="text-[11px] text-indigo-400 p-2">Searching AniList, MangaBaka, Comick, MangaDex, MangaUpdates &amp; MAL for "${escapeHtml(query)}"...</p>`;
 
     try {
         const res = await apiFetch(`/api/enrich/search?q=${encodeURIComponent(query)}&type=${encodeURIComponent(mtype)}`);
@@ -198,6 +244,11 @@ function applyEditMatchCandidate(idx) {
     const m = editMatchCandidates[idx];
     if (!m) return;
 
+    const titleEl = document.getElementById('edit-title');
+    if (titleEl && !titleEl.value.trim() && m.title) {
+        titleEl.value = m.title;
+    }
+
     if (m.thumbnail) document.getElementById('edit-thumbnail').value = m.thumbnail;
     if (m.description) document.getElementById('edit-description').value = m.description;
     if (m.genres && m.genres.length) {
@@ -236,7 +287,7 @@ function applyEditMatchCandidate(idx) {
 
     const box = document.getElementById('edit-match-results');
     if (box) box.classList.add('hidden');
-    showToast(`Applied cover & metadata from ${m.source_api}! Click "Save Entry" to keep changes.`, 'success');
+    showToast(`Applied cover & metadata from ${m.source_api}! Click "Save" to keep changes.`, 'success');
 }
 
 async function handleSaveItem(e) {
@@ -297,6 +348,18 @@ function bindVaultModalEvents() {
     vaultModalEventsBound = true;
 
     document.addEventListener('click', (e) => {
+        // Close the Detail Modal's Sync Tracker dropdown on outside click
+        const syncDrop = document.getElementById('detail-sync-dropdown-menu');
+        if (
+            syncDrop &&
+            !syncDrop.classList.contains('hidden') &&
+            !e.target.closest('#detail-sync-dropdown-wrap')
+        ) {
+            syncDrop.classList.add('hidden');
+            const syncBtn = document.getElementById('detail-sync-dropdown-btn');
+            if (syncBtn) syncBtn.setAttribute('aria-expanded', 'false');
+        }
+
         const tabBtn = e.target.closest('[data-detail-tab]');
         if (tabBtn) {
             const tab = tabBtn.getAttribute('data-detail-tab');
@@ -309,6 +372,12 @@ function bindVaultModalEvents() {
         const action = actionEl.getAttribute('data-modal-action');
 
         switch (action) {
+            case 'toggle-edit-more-details':
+                toggleEditMoreDetails();
+                break;
+            case 'toggle-edit-autofill':
+                toggleEditAutofillPanel();
+                break;
             case 'search-edit-metadata':
                 searchMetadataForEditModal();
                 break;
@@ -320,6 +389,28 @@ function bindVaultModalEvents() {
             case 'insert-next-placeholder':
                 insertNextTemplatePlaceholder();
                 break;
+            case 'toggle-detail-sync-menu': {
+                const menu = document.getElementById('detail-sync-dropdown-menu');
+                const btn = document.getElementById('detail-sync-dropdown-btn');
+                if (menu) {
+                    const willOpen = menu.classList.contains('hidden');
+                    menu.classList.toggle('hidden', !willOpen);
+                    if (btn) btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+                }
+                break;
+            }
+            case 'refresh-rich-details':
+                if (typeof loadDetailRichMetadata === 'function' && activeDetailItem) {
+                    loadDetailRichMetadata(activeDetailItem, true);
+                }
+                break;
+            case 'save-malsync-link': {
+                const url = actionEl.getAttribute('data-url') || '';
+                if (url && typeof appendLinkToActiveDetailItem === 'function') {
+                    appendLinkToActiveDetailItem(url, '', false);
+                }
+                break;
+            }
             case 'run-detail-auto-link':
                 if (typeof runDetailAutoLinkFinder === 'function') {
                     runDetailAutoLinkFinder(actionEl.getAttribute('data-force') === '1');

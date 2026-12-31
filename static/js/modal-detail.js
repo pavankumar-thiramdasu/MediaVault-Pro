@@ -1,15 +1,83 @@
 // ============================================================================
-// MediaVault Pro v7.1 — Detail Modal, Linked-ID Strip, Auto-Link Finder,
-// Hiatus Toggle, Quicksearch & Anime Adaptation Lookup (static/js/modal-detail.js)
+// MediaVault Pro v7.1 — Sleek 6-Tab Detail Modal, Lazy-Loaded Rich Details,
+// Synopsis <br> Cleaner, MAL-Sync Note Handler, Auto-Link Finder & Quicksearch
+// (static/js/modal-detail.js)
 // ============================================================================
 
 const ADAPTATION_CACHE_KEY = 'mv_anime_adaptation_cache_v1';
 const ADAPTATION_FOUND_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const ADAPTATION_MISS_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 
-let lastDetailDiscoveryResult = null;
+const DETAIL_TABS = ['overview', 'links', 'characters', 'staff', 'stats', 'provenance'];
+const MALSYNC_TOKEN_RE = /,?\s*malSync::([A-Za-z0-9+/=_-]+)::/g;
 
-// --- LINKED-ID PILL STRIP ---
+let lastDetailDiscoveryResult = null;
+const richDetailsMemoryCache = new Map();
+
+// ============================================================================
+// SYNOPSIS CLEANER (<br> & HTML TAG STRIPPER) + MAL-SYNC NOTE PARSER
+// ============================================================================
+
+function cleanSynopsisText(rawDesc) {
+    if (!rawDesc) return 'No description available.';
+    let text = String(rawDesc)
+        .replace(/\r\n/g, '\n')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/p>\s*<p[^>]*>/gi, '\n\n')
+        .replace(/<\/?(?:p|div|i|b|em|strong|u|span|blockquote|ul|ol|li|a)[^>]*>/gi, '')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#0?39;|&apos;/gi, "'")
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    return text || 'No description available.';
+}
+
+function parseMalSyncNotes(rawNotes) {
+    const raw = String(rawNotes || '');
+    const tokens = [];
+    let match;
+    MALSYNC_TOKEN_RE.lastIndex = 0;
+    while ((match = MALSYNC_TOKEN_RE.exec(raw)) !== null) {
+        const b64 = match[1];
+        let decodedObj = null;
+        let decodedUrl = '';
+        try {
+            const normalizedB64 = b64.replace(/-/g, '+').replace(/_/g, '/');
+            const padded = normalizedB64 + '='.repeat((4 - (normalizedB64.length % 4)) % 4);
+            const decodedStr = atob(padded);
+            decodedObj = JSON.parse(decodedStr);
+            const candUrl = decodedObj && (decodedObj.u || decodedObj.url || '');
+            if (candUrl && /^https?:\/\//i.test(String(candUrl).trim())) {
+                decodedUrl = sanitizeExternalUrl(String(candUrl).trim(), '');
+            }
+        } catch (_) {}
+        tokens.push({
+            rawToken: match[0].trim(),
+            decodedObj,
+            decodedUrl
+        });
+    }
+
+    const cleanNote = raw
+        .replace(MALSYNC_TOKEN_RE, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .replace(/^[,;\s]+|[,;\s]+$/g, '')
+        .trim();
+
+    return {
+        cleanNote,
+        malSyncTokens: tokens
+    };
+}
+
+// ============================================================================
+// LINKED-ID PILL STRIP & SAVED LINKS
+// ============================================================================
+
 function renderDetailLinkedIdsStrip(item) {
     const strip = document.getElementById('detail-linked-ids-strip');
     if (!strip || !item) return;
@@ -18,7 +86,7 @@ function renderDetailLinkedIdsStrip(item) {
     const mediaPath = (mtype === 'manga' || mtype === 'novel') ? 'manga' : 'anime';
     const linksStr = String(item.links || '');
     const comickMatch = linksStr.match(/https?:\/\/(?:www\.)?comick\.(?:dev|io)\/[^\s]+/i);
-    const comickUrl = comickMatch ? comickMatch[0] : (String(item.id || '').startsWith('comick-') ? `https://comick.dev/` : '');
+    const comickUrl = comickMatch ? comickMatch[0] : (String(item.id || '').startsWith('comick-') ? 'https://comick.dev/' : '');
 
     const pills = [];
     const addPill = (code, name, url, linked) => {
@@ -60,7 +128,7 @@ function renderDetailLinks(item) {
 
     const entries = (typeof parseItemLinks === 'function') ? parseItemLinks(item) : [];
     if (entries.length === 0) {
-        linksBox.innerHTML = '<span class="text-xs text-slate-500">No links saved yet. Use Auto-Find Links, Quicksearch, or paste a URL below.</span>';
+        linksBox.innerHTML = '<span class="text-xs text-slate-500">No reading/watching links saved yet. Open the <b>Links &amp; Finder</b> tab to discover or paste links.</span>';
         return;
     }
 
@@ -122,7 +190,347 @@ function renderDetailLinks(item) {
     if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
-// --- OPT-IN DETAIL AUTO-LINK FINDER ---
+// ============================================================================
+// LAZY-LOADED RICH METADATA (4-CARD STRIP, CHARACTERS, STAFF, COMMUNITY STATS)
+// ============================================================================
+
+function renderDetailFourCardMeta(item, richDetails = null, loading = false) {
+    const grid = document.getElementById('detail-rich-meta-grid');
+    if (!grid || !item) return;
+
+    const mtype = String(item.type || 'anime').toLowerCase();
+    const d = richDetails || {};
+    const pendingVal = loading ? 'Loading...' : '—';
+
+    let cards = [];
+    if (mtype === 'anime') {
+        cards = [
+            { label: 'DIRECTOR / CREATOR', value: d.author || pendingVal },
+            { label: 'STUDIO', value: d.studio || d.artist || pendingVal },
+            { label: 'COUNTRY', value: d.country ? `${d.country}${d.origin_format ? ` • ${d.origin_format}` : ''}` : pendingVal },
+            { label: 'SOURCE', value: d.source_material || d.adaptation || pendingVal }
+        ];
+    } else if (mtype === 'manga' || mtype === 'novel') {
+        const countryVal = d.country
+            ? `${d.country}${d.origin_format ? ` • ${d.origin_format}` : ''}`
+            : (typeof detectItemOriginFormat === 'function' ? detectItemOriginFormat(item) : pendingVal);
+        const adaptVal = d.adaptation || (item.adaptation_note ? String(item.adaptation_note).trim() : '') || (loading ? 'Loading...' : 'None');
+        cards = [
+            { label: 'AUTHOR', value: d.author || pendingVal },
+            { label: 'ARTIST', value: d.artist || pendingVal },
+            { label: 'COUNTRY', value: countryVal },
+            { label: 'ADAPTATION', value: adaptVal }
+        ];
+    } else {
+        const sBadge = (typeof formatSeasonBadge === 'function') ? formatSeasonBadge(item) : '';
+        cards = [
+            { label: 'CATEGORY', value: mtype.toUpperCase() },
+            { label: 'YEAR / SEASON', value: sBadge || '—' },
+            { label: 'TOTAL', value: item.total ? `${item.total} ${getShortUnitLabel(item)}` : '—' },
+            { label: 'STATUS', value: item.status || '—' }
+        ];
+    }
+
+    grid.innerHTML = cards.map((c) => `
+        <div class="mv-detail-meta-card">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500">${escapeHtml(c.label)}</p>
+            <p title="${escapeHtml(c.value)}" class="text-xs sm:text-sm font-semibold text-slate-100 mt-1 truncate">${escapeHtml(c.value)}</p>
+        </div>
+    `).join('');
+}
+
+function renderDetailCharactersTab(details, loading = false, message = '') {
+    const grid = document.getElementById('detail-characters-grid');
+    if (!grid) return;
+
+    if (loading) {
+        grid.innerHTML = `<p class="col-span-full text-xs text-indigo-400 animate-pulse py-6 text-center">Loading characters from AniList / MAL...</p>`;
+        return;
+    }
+
+    const chars = (details && Array.isArray(details.characters)) ? details.characters : [];
+    if (chars.length === 0) {
+        grid.innerHTML = `<p class="col-span-full text-xs text-slate-500 italic py-6 text-center">${escapeHtml(message || 'No character data available for this title.')}</p>`;
+        return;
+    }
+
+    const fallbackAvatar = 'https://placehold.co/80x110/1e293b/94a3b8?text=Char';
+    grid.innerHTML = chars.map((c) => {
+        const safeImg = escapeHtml(sanitizeExternalUrl(c.image, fallbackAvatar));
+        const roleCls = String(c.role || '').toUpperCase() === 'MAIN'
+            ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40'
+            : 'bg-slate-800 text-slate-400 border-slate-700';
+        return `
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                    <img src="${safeImg}" data-rich-avatar="1" loading="lazy" alt="${escapeHtml(c.name)}" class="w-11 h-14 object-cover rounded-lg border border-slate-800 shrink-0">
+                    <div class="min-w-0 flex-1">
+                        <p class="text-xs font-bold text-slate-100 truncate">${escapeHtml(c.name)}</p>
+                        ${c.native_name ? `<p class="text-[10px] text-slate-500 truncate">${escapeHtml(c.native_name)}</p>` : ''}
+                        <span class="inline-block mt-1 px-1.5 py-0.2 text-[9px] font-bold uppercase rounded border ${roleCls}">${escapeHtml(c.role || 'Supporting')}</span>
+                    </div>
+                </div>
+                ${c.voice_actor ? `
+                    <div class="text-right min-w-0 shrink-0 max-w-[42%]">
+                        <p class="text-[10px] text-slate-400 truncate">${escapeHtml(c.voice_actor)}</p>
+                        <p class="text-[9px] text-slate-500 uppercase">JP Voice</p>
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    }).join('');
+
+    grid.querySelectorAll('img[data-rich-avatar]').forEach((img) => {
+        img.addEventListener('error', () => { img.src = fallbackAvatar; }, { once: true });
+    });
+}
+
+function renderDetailStaffTab(details, loading = false, message = '') {
+    const grid = document.getElementById('detail-staff-grid');
+    if (!grid) return;
+
+    if (loading) {
+        grid.innerHTML = `<p class="col-span-full text-xs text-indigo-400 animate-pulse py-6 text-center">Loading staff &amp; authors from AniList / MAL...</p>`;
+        return;
+    }
+
+    const staff = (details && Array.isArray(details.staff)) ? details.staff : [];
+    const studios = (details && Array.isArray(details.studios)) ? details.studios : [];
+
+    if (staff.length === 0 && studios.length === 0) {
+        grid.innerHTML = `<p class="col-span-full text-xs text-slate-500 italic py-6 text-center">${escapeHtml(message || 'No staff or author data available for this title.')}</p>`;
+        return;
+    }
+
+    const fallbackAvatar = 'https://placehold.co/80x110/1e293b/94a3b8?text=Staff';
+    let html = '';
+
+    if (studios.length > 0) {
+        html += `
+            <div class="col-span-full bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Studios &amp; Producers</p>
+                <div class="flex flex-wrap gap-1.5">
+                    ${studios.map((s) => `
+                        <span class="px-2.5 py-1 rounded-lg text-xs font-semibold border ${s.is_animation_studio ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/40' : 'bg-slate-900 text-slate-300 border-slate-800'}">
+                            ${escapeHtml(s.name)}${s.is_main ? ' ★' : ''}
+                        </span>
+                    `).join('')}
+                </div>
+            </div>
+        `;
+    }
+
+    html += staff.map((st) => {
+        const safeImg = escapeHtml(sanitizeExternalUrl(st.image, fallbackAvatar));
+        return `
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5 flex items-center gap-3">
+                <img src="${safeImg}" data-rich-avatar="1" loading="lazy" alt="${escapeHtml(st.name)}" class="w-11 h-14 object-cover rounded-lg border border-slate-800 shrink-0">
+                <div class="min-w-0 flex-1">
+                    <p class="text-xs font-bold text-slate-100 truncate">${escapeHtml(st.name)}</p>
+                    <p class="text-[11px] text-indigo-300 font-medium truncate mt-0.5">${escapeHtml(st.role || 'Creator')}</p>
+                    ${st.native_name ? `<p class="text-[10px] text-slate-500 truncate">${escapeHtml(st.native_name)}</p>` : ''}
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    grid.innerHTML = html;
+    grid.querySelectorAll('img[data-rich-avatar]').forEach((img) => {
+        img.addEventListener('error', () => { img.src = fallbackAvatar; }, { once: true });
+    });
+}
+
+function renderDetailStatsTab(details, loading = false, message = '') {
+    const box = document.getElementById('detail-stats-container');
+    if (!box) return;
+
+    if (loading) {
+        box.innerHTML = `<p class="text-xs text-indigo-400 animate-pulse py-6 text-center">Loading community scores &amp; rankings...</p>`;
+        return;
+    }
+
+    const st = (details && details.stats) ? details.stats : null;
+    const hasAnyStat = st && (
+        st.mean_score > 0 ||
+        st.average_score > 0 ||
+        st.popularity > 0 ||
+        st.favourites > 0 ||
+        (st.score_distribution && st.score_distribution.length > 0)
+    );
+
+    if (!hasAnyStat) {
+        box.innerHTML = `<p class="text-xs text-slate-500 italic py-6 text-center">${escapeHtml(message || 'No community statistics available for this title.')}</p>`;
+        return;
+    }
+
+    const scoreVal = st.average_score || st.mean_score || 0;
+    const rankings = Array.isArray(st.rankings) ? st.rankings : [];
+    const scoreDist = Array.isArray(st.score_distribution) ? st.score_distribution : [];
+    const statusDist = Array.isArray(st.status_distribution) ? st.status_distribution : [];
+
+    let html = `
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
+                <p class="text-[10px] font-bold uppercase text-slate-400">Community Score</p>
+                <p class="text-xl font-bold text-amber-400 mt-1">${scoreVal ? `${scoreVal}%` : '—'}</p>
+            </div>
+            <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
+                <p class="text-[10px] font-bold uppercase text-slate-400">Mean Score</p>
+                <p class="text-xl font-bold text-indigo-400 mt-1">${st.mean_score ? `${(st.mean_score / 10).toFixed(1)}/10` : '—'}</p>
+            </div>
+            <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
+                <p class="text-[10px] font-bold uppercase text-slate-400">Popularity</p>
+                <p class="text-xl font-bold text-emerald-400 mt-1">${st.popularity ? st.popularity.toLocaleString() : '—'}</p>
+            </div>
+            <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
+                <p class="text-[10px] font-bold uppercase text-slate-400">Favourites</p>
+                <p class="text-xl font-bold text-rose-400 mt-1">${st.favourites ? st.favourites.toLocaleString() : '—'}</p>
+            </div>
+        </div>
+    `;
+
+    if (rankings.length > 0) {
+        html += `
+            <div class="flex flex-wrap gap-2">
+                ${rankings.map((r) => `
+                    <span class="px-2.5 py-1 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200">
+                        <b class="text-amber-400">#${int(r.rank)}</b> ${escapeHtml(r.context)}${r.year ? ` (${int(r.year)})` : ''}
+                    </span>
+                `).join('')}
+            </div>
+        `;
+    }
+
+    if (scoreDist.length > 0) {
+        const maxAmt = Math.max(1, ...scoreDist.map((x) => int(x.amount)));
+        html += `
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Score Distribution</p>
+                <div class="space-y-1.5">
+                    ${[...scoreDist].reverse().map((s) => {
+                        const pct = Math.max(3, Math.round((int(s.amount) / maxAmt) * 100));
+                        return `
+                            <div class="flex items-center gap-2 text-xs">
+                                <span class="w-9 text-right font-mono font-bold text-amber-300">${int(s.score)}</span>
+                                <div class="flex-1 h-2.5 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
+                                    <div class="h-full bg-gradient-to-r from-indigo-500 to-amber-400" style="width:${pct}%"></div>
+                                </div>
+                                <span class="w-16 text-[10px] text-slate-400 font-mono text-right">${int(s.amount).toLocaleString()}</span>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            </div>
+        `;
+    }
+
+    if (statusDist.length > 0) {
+        const statusColors = {
+            CURRENT: 'text-indigo-400',
+            COMPLETED: 'text-emerald-400',
+            PLANNING: 'text-cyan-400',
+            PAUSED: 'text-amber-400',
+            DROPPED: 'text-rose-400'
+        };
+        html += `
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Community Status Breakdown</p>
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    ${statusDist.map((s) => `
+                        <div class="bg-slate-900 p-2.5 rounded-lg border border-slate-800">
+                            <p class="text-[10px] uppercase text-slate-400">${escapeHtml(s.status)}</p>
+                            <p class="text-sm font-bold ${statusColors[s.status] || 'text-white'} mt-0.5">${int(s.amount).toLocaleString()}</p>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+        `;
+    }
+
+    box.innerHTML = html;
+}
+
+async function loadDetailRichMetadata(item, force = false) {
+    if (!item) return;
+    const itemId = String(item.id);
+    const cacheStatusEl = document.getElementById('detail-rich-cache-status');
+
+    if (!['anime', 'manga', 'novel'].includes(item.type)) {
+        renderDetailFourCardMeta(item, null, false);
+        renderDetailCharactersTab(null, false, 'Characters are available for Anime, Manga, and Novels.');
+        renderDetailStaffTab(null, false, 'Staff / Authors are available for Anime, Manga, and Novels.');
+        renderDetailStatsTab(null, false, 'Community Stats are available for Anime, Manga, and Novels.');
+        return;
+    }
+
+    if (!force && richDetailsMemoryCache.has(itemId)) {
+        const cached = richDetailsMemoryCache.get(itemId);
+        renderDetailFourCardMeta(item, cached.details, false);
+        renderDetailCharactersTab(cached.details, false, cached.message);
+        renderDetailStaffTab(cached.details, false, cached.message);
+        renderDetailStatsTab(cached.details, false, cached.message);
+        if (cacheStatusEl && cached.fetched_at) {
+            cacheStatusEl.innerText = `Cached from ${String(cached.source || 'AniList').toUpperCase()} (${String(cached.fetched_at).slice(0, 10)})`;
+        }
+        return;
+    }
+
+    if (!usePythonSQLite || isCurrentlyOffline()) {
+        renderDetailFourCardMeta(item, null, false);
+        const offMsg = 'Offline Mode — connect to your MediaVault server once to cache Characters, Staff & Stats.';
+        renderDetailCharactersTab(null, false, offMsg);
+        renderDetailStaffTab(null, false, offMsg);
+        renderDetailStatsTab(null, false, offMsg);
+        return;
+    }
+
+    renderDetailFourCardMeta(item, null, true);
+    renderDetailCharactersTab(null, true);
+    renderDetailStaffTab(null, true);
+    renderDetailStatsTab(null, true);
+
+    try {
+        const res = await apiFetch(
+            `/api/items/${encodeURIComponent(itemId)}/rich-details?force=${force ? 'true' : 'false'}`,
+            { cache: 'no-store' }
+        );
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        if (!activeDetailItem || String(activeDetailItem.id) !== itemId) return;
+
+        richDetailsMemoryCache.set(itemId, data);
+        renderDetailFourCardMeta(item, data.details, false);
+        renderDetailCharactersTab(data.details, false, data.message);
+        renderDetailStaffTab(data.details, false, data.message);
+        renderDetailStatsTab(data.details, false, data.message);
+
+        if (cacheStatusEl) {
+            if (data.available && data.fetched_at) {
+                const modeLbl = data.cached ? 'SQLite cache' : 'fresh fetch';
+                cacheStatusEl.innerText = `Source: ${String(data.source || 'AniList').toUpperCase()} (${modeLbl} • ${String(data.fetched_at).slice(0, 10)})`;
+            } else {
+                cacheStatusEl.innerText = data.message || 'No AniList / MAL rich metadata matched this entry.';
+            }
+        }
+        if (force && data.available) {
+            showToast('Refreshed Characters, Staff & Community Stats!', 'success');
+        }
+    } catch (_) {
+        if (!activeDetailItem || String(activeDetailItem.id) !== itemId) return;
+        renderDetailFourCardMeta(item, null, false);
+        const errMsg = 'Could not load rich details right now. Click Refresh Rich Details in Provenance to retry.';
+        renderDetailCharactersTab(null, false, errMsg);
+        renderDetailStaffTab(null, false, errMsg);
+        renderDetailStatsTab(null, false, errMsg);
+    }
+}
+
+// ============================================================================
+// OPT-IN DETAIL AUTO-LINK FINDER
+// ============================================================================
+
 async function runDetailAutoLinkFinder(forceRefresh = false) {
     if (isReadOnlyVault() || !activeDetailItem || !usePythonSQLite) return;
     if (isCurrentlyOffline()) {
@@ -298,7 +706,10 @@ async function toggleDetailHiatusStatus(id) {
     );
 }
 
-// --- QUICKSEARCH & MANUAL / CLIPBOARD LINK ADD ---
+// ============================================================================
+// QUICKSEARCH & MANUAL / CLIPBOARD LINK ADD
+// ============================================================================
+
 function getTitleVariantsForQuicksearch(item) {
     const out = [];
     const seen = new Set();
@@ -522,7 +933,10 @@ async function pasteAndSaveDetailLink(preferredSiteName = '') {
     if (ok && input) input.value = '';
 }
 
-// --- INFO-ONLY ANIME ADAPTATION LOOKUP ---
+// ============================================================================
+// INFO-ONLY ANIME ADAPTATION LOOKUP (MANGA / NOVELS)
+// ============================================================================
+
 function readAdaptationCache() {
     try {
         return JSON.parse(localStorage.getItem(ADAPTATION_CACHE_KEY) || '{}') || {};
@@ -714,20 +1128,157 @@ async function loadAnimeAdaptationInfo(item) {
     } catch (_) {}
 }
 
-// --- DETAIL MODAL LIFECYCLE ---
+// ============================================================================
+// PROVENANCE TAB RENDERING (SYNC AUDIT, EXTERNAL IDS & TUCKED MAL-SYNC NOTES)
+// ============================================================================
+
+function renderDetailProvenanceTab(item, parsedNotes, readOnly) {
+    const provBox = document.getElementById('detail-provenance-box');
+    const idsBox = document.getElementById('detail-provenance-ids');
+    const malSyncBox = document.getElementById('detail-malsync-box');
+    const malSyncHint = document.getElementById('detail-malsync-link-hint');
+
+    if (provBox) {
+        const prov = item.provenance || {};
+        const provEntries = Object.entries(prov);
+        const flags = [];
+        if (item.sync_locked) flags.push('🔒 Sync-Locked (Protected on Pull)');
+        if (item.local_only) flags.push('🛡️ Local-Only (Excluded from Push)');
+        if (item.source_credit) flags.push(`📌 Source: ${item.source_credit}`);
+        if (item.updated_at) flags.push(`Updated: ${String(item.updated_at).replace('T', ' ').slice(0, 19)}`);
+
+        provBox.innerHTML = `
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <p class="text-xs font-bold uppercase tracking-wider text-indigo-300">Field Provenance &amp; Sync Flags</p>
+                ${(!readOnly && (item.anilistId || item.malId || item.mangabakaId)) ? `
+                    <button type="button" data-modal-action="restore-api-field" data-item-id="${escapeHtml(item.id)}" data-field="title" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded-lg text-[11px] font-semibold">
+                        Reset Title to API
+                    </button>
+                ` : ''}
+            </div>
+            ${flags.length ? `<div class="flex flex-wrap gap-1.5 pt-1">${flags.map(f => `<span class="px-2 py-0.5 bg-slate-900 border border-slate-800 rounded text-[11px] text-slate-300">${escapeHtml(f)}</span>`).join('')}</div>` : ''}
+            ${provEntries.length > 0 ? `
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-2">
+                    ${provEntries.map(([field, info]) => `
+                        <div class="bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-800 flex items-center justify-between text-[11px]">
+                            <span class="font-semibold text-slate-200 capitalize">${escapeHtml(field)}</span>
+                            <span class="font-mono text-slate-400">${escapeHtml(info.source || 'manual')} • ${escapeHtml(info.at || '')}</span>
+                        </div>
+                    `).join('')}
+                </div>
+            ` : `<p class="text-xs text-slate-500 italic pt-1">No field-level provenance changes recorded yet.</p>`}
+        `;
+    }
+
+    if (idsBox) {
+        const idPairs = [
+            ['Local ID', item.id],
+            ['AniList ID', item.anilistId],
+            ['MAL ID', item.malId],
+            ['MangaBaka ID', item.mangabakaId],
+            ['MangaUpdates ID', item.mangaupdatesId],
+            ['Simkl ID', item.simklId],
+            ['Trakt ID', item.traktId],
+            ['TMDB ID', item.tmdbId],
+            ['IMDb ID', item.imdbId],
+            ['Release Checked', item.release_checked_at ? String(item.release_checked_at).slice(0, 10) : ''],
+            ['MU Enriched', item.mu_enriched_at ? String(item.mu_enriched_at).slice(0, 10) : '']
+        ].filter(([, val]) => val !== null && val !== undefined && String(val).trim() !== '');
+
+        idsBox.innerHTML = `
+            <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Linked External IDs &amp; Timestamps</p>
+            <div class="flex flex-wrap gap-2 pt-1">
+                ${idPairs.map(([lbl, val]) => `
+                    <span class="px-2.5 py-1 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-slate-300">
+                        <span class="text-slate-500">${escapeHtml(lbl)}:</span> ${escapeHtml(String(val))}
+                    </span>
+                `).join('')}
+            </div>
+        `;
+    }
+
+    const tokens = (parsedNotes && parsedNotes.malSyncTokens) ? parsedNotes.malSyncTokens : [];
+    if (malSyncBox) {
+        if (tokens.length > 0) {
+            malSyncBox.classList.remove('hidden');
+            malSyncBox.innerHTML = `
+                <details class="text-xs">
+                    <summary class="cursor-pointer font-bold text-amber-300 flex items-center justify-between gap-2">
+                        <span>📦 Imported MAL-Sync Metadata (${tokens.length} tucked from Notes)</span>
+                        <span class="text-[10px] font-normal text-slate-400">Click to inspect</span>
+                    </summary>
+                    <div class="mt-2.5 space-y-2">
+                        ${tokens.map((t) => `
+                            <div class="bg-slate-900 p-2.5 rounded-lg border border-slate-800 space-y-1">
+                                ${t.decodedUrl ? `
+                                    <div class="flex items-center justify-between gap-2">
+                                        <a href="${escapeHtml(t.decodedUrl)}" target="_blank" rel="noopener noreferrer" class="text-indigo-300 hover:underline font-mono truncate">${escapeHtml(t.decodedUrl)}</a>
+                                        ${!readOnly ? `<button type="button" data-modal-action="save-malsync-link" data-url="${escapeHtml(t.decodedUrl)}" class="px-2 py-0.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded text-[10px] font-semibold shrink-0">+ Save Link</button>` : ''}
+                                    </div>
+                                ` : ''}
+                                <code class="block text-[10px] text-slate-500 break-all">${escapeHtml(t.rawToken)}</code>
+                            </div>
+                        `).join('')}
+                    </div>
+                </details>
+            `;
+        } else {
+            malSyncBox.classList.add('hidden');
+            malSyncBox.innerHTML = '';
+        }
+    }
+
+    if (malSyncHint) {
+        const savedUrls = new Set(
+            ((typeof parseItemLinks === 'function') ? parseItemLinks(item) : [])
+                .map((e) => e.url.replace(/\/+$/, '').toLowerCase())
+        );
+        const firstNewUrl = tokens
+            .map((t) => t.decodedUrl)
+            .find((u) => u && !savedUrls.has(u.replace(/\/+$/, '').toLowerCase()));
+
+        if (firstNewUrl && !readOnly) {
+            malSyncHint.classList.remove('hidden');
+            malSyncHint.innerHTML = `
+                <div class="min-w-0 flex-1">
+                    <p class="font-bold text-indigo-300">📦 URL found inside imported MAL-Sync note</p>
+                    <p class="text-[11px] text-slate-400 font-mono truncate">${escapeHtml(firstNewUrl)}</p>
+                </div>
+                <button type="button" data-modal-action="save-malsync-link" data-url="${escapeHtml(firstNewUrl)}" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shrink-0">
+                    + Save to Links
+                </button>
+            `;
+        } else {
+            malSyncHint.classList.add('hidden');
+            malSyncHint.innerHTML = '';
+        }
+    }
+}
+
+// ============================================================================
+// DETAIL MODAL LIFECYCLE & 6-TAB SWITCHER
+// ============================================================================
+
 function refreshDetailShareBadge(item) {
     const sBadge = document.getElementById('detail-shared-badge');
     const sBtnText = document.getElementById('detail-toggle-share-text');
     if (!sBadge || !sBtnText) return;
     if (item.is_shared) {
         sBadge.innerText = 'Shared';
-        sBadge.className = 'px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/30';
+        sBadge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/30';
         sBtnText.innerText = 'Unshare';
     } else {
         sBadge.innerText = 'Private';
-        sBadge.className = 'px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-slate-800 text-slate-400';
-        sBtnText.innerText = 'Share Title';
+        sBadge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-slate-800 text-slate-400';
+        sBtnText.innerText = 'Share';
     }
+}
+
+function closeDetailSyncDropdown() {
+    const menu = document.getElementById('detail-sync-dropdown-menu');
+    const btn = document.getElementById('detail-sync-dropdown-btn');
+    if (menu) menu.classList.add('hidden');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
 }
 
 async function openDetailModal(id) {
@@ -736,6 +1287,7 @@ async function openDetailModal(id) {
     activeDetailItem = item;
     const readOnly = isReadOnlyVault();
 
+    closeDetailSyncDropdown();
     const autoLinkPanel = document.getElementById('detail-auto-link-panel');
     if (autoLinkPanel) autoLinkPanel.classList.add('hidden');
 
@@ -749,6 +1301,7 @@ async function openDetailModal(id) {
             });
         }
         detailImg.src = sanitizeExternalUrl(item.thumbnail, fallbackCover);
+        detailImg.alt = item.title || 'Cover';
     }
 
     document.getElementById('detail-title').innerText = item.title;
@@ -768,7 +1321,8 @@ async function openDetailModal(id) {
     const unreadBadge = document.getElementById('detail-unread-badge');
     if (unreadBadge) {
         if (unreadCnt > 0) {
-            unreadBadge.innerText = `+${unreadCnt} New (Latest: ${int(item.latest_released)})`;
+            unreadBadge.innerText = `+${unreadCnt} New`;
+            unreadBadge.title = `Latest released: ${int(item.latest_released)}`;
             unreadBadge.classList.remove('hidden');
         } else {
             unreadBadge.classList.add('hidden');
@@ -778,7 +1332,7 @@ async function openDetailModal(id) {
     const scoreBadge = document.getElementById('detail-score-badge');
     if (scoreBadge) {
         if (!isGuestMode && int(item.score) > 0) {
-            scoreBadge.innerText = `★ ${item.score} / 10`;
+            scoreBadge.innerText = `★ ${item.score}/10`;
             scoreBadge.classList.remove('hidden');
         } else {
             scoreBadge.classList.add('hidden');
@@ -787,17 +1341,35 @@ async function openDetailModal(id) {
 
     renderDetailLinkedIdsStrip(item);
 
+    // Unified metadata line next to tracker pills (Season, Started, Last Active, Rewatches, Lock)
+    const metaDatesEl = document.getElementById('detail-history-meta');
+    const metaDivider = document.getElementById('detail-meta-divider');
+    if (metaDatesEl) {
+        const metaPills = [];
+        const sBadge = formatSeasonBadge(item);
+        if (sBadge) metaPills.push(`🗓️ ${sBadge}`);
+        if (item.started_at) metaPills.push(`Started: ${item.started_at}`);
+        if (item.completed_at) metaPills.push(`Finished: ${item.completed_at}`);
+        if (item.last_consumed_at) metaPills.push(`Last Active: ${item.last_consumed_at}`);
+        if (int(item.rewatch_count) > 0) metaPills.push(`🔄 ${item.rewatch_count}x`);
+        if (item.sync_locked || item.local_only) metaPills.push(`🔒 ${item.local_only ? 'Local-Only' : 'Sync-Locked'}`);
+        metaDatesEl.innerHTML = metaPills.map(p => `<span class="px-2 py-0.5 bg-slate-950/90 border border-slate-800 rounded text-[10px] text-slate-300 whitespace-nowrap">${escapeHtml(p)}</span>`).join('');
+        if (metaDivider) metaDivider.classList.toggle('hidden', metaPills.length === 0);
+    }
+
+    // Parse personal notes, cleanly excluding raw malSync:: tokens from header banner
+    const parsedNotes = parseMalSyncNotes(item.notes);
     const notesBox = document.getElementById('detail-notes-box');
     if (notesBox) {
         const parts = [];
-        if (!isGuestMode && item.notes && item.notes.trim()) {
-            parts.push(`📝 Note: ${formatNotesWithSpoilers(item.notes)}`);
+        if (!isGuestMode && parsedNotes.cleanNote) {
+            parts.push(`📝 ${formatNotesWithSpoilers(parsedNotes.cleanNote)}`);
         }
         if (item.adaptation_note && item.adaptation_note.trim()) {
-            parts.push(`📖 Adaptation / Novel Checkpoint: ${escapeHtml(item.adaptation_note)}`);
+            parts.push(`📖 Checkpoint: ${escapeHtml(item.adaptation_note)}`);
         }
         if (item.drop_reason && item.drop_reason.trim()) {
-            parts.push(`⏸️ Drop/Hold Reason: ${escapeHtml(item.drop_reason)}`);
+            parts.push(`⏸️ Reason: ${escapeHtml(item.drop_reason)}`);
         }
         if (parts.length > 0) {
             notesBox.innerHTML = parts.join('<br>');
@@ -807,39 +1379,11 @@ async function openDetailModal(id) {
         }
     }
 
-    const metaDatesEl = document.getElementById('detail-history-meta');
-    if (metaDatesEl) {
-        const metaPills = [];
-        const sBadge = formatSeasonBadge(item);
-        if (sBadge) metaPills.push(`🗓️ Season: ${sBadge}`);
-        if (int(item.rewatch_count) > 0) metaPills.push(`🔄 Rewatches: ${item.rewatch_count}`);
-        if (item.started_at) metaPills.push(`▶️ Started: ${item.started_at}`);
-        if (item.completed_at) metaPills.push(`✓ Finished: ${item.completed_at}`);
-        if (item.last_consumed_at) metaPills.push(`🕒 Last Active: ${item.last_consumed_at}`);
-        if (item.sync_locked || item.local_only) metaPills.push(`🔒 ${item.local_only ? 'Local-Only (Excluded from Push)' : 'Sync-Locked'}`);
-        metaDatesEl.innerHTML = metaPills.map(p => `<span class="px-2 py-1 bg-slate-950 border border-slate-800 rounded text-[11px] text-slate-300">${escapeHtml(p)}</span>`).join('');
-    }
-
-    const provBox = document.getElementById('detail-provenance-box');
-    if (provBox) {
-        const prov = item.provenance || {};
-        const provEntries = Object.entries(prov).map(([k, v]) => `${k}: ${v.source} (${v.at})`);
-        if (provEntries.length > 0 && !readOnly) {
-            provBox.innerHTML = `
-                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-                    <span>Field Provenance: <code class="text-slate-300">${escapeHtml(provEntries.join(' • '))}</code></span>
-                    ${(item.anilistId || item.malId || item.mangabakaId) ? `<button type="button" data-modal-action="restore-api-field" data-item-id="${escapeHtml(item.id)}" data-field="title" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Reset Title to API</button>` : ''}
-                </div>
-            `;
-            provBox.classList.remove('hidden');
-        } else {
-            provBox.classList.add('hidden');
-        }
-    }
+    renderDetailProvenanceTab(item, parsedNotes, readOnly);
 
     document.getElementById('copy-title-btn').onclick = () => copyToClipboard(item.title);
-    document.getElementById('detail-description').innerText = item.description || 'No description available.';
-    document.getElementById('detail-type-badge').innerText = item.type === 'novel' ? 'Light / Web Novel' : item.type;
+    document.getElementById('detail-description').textContent = cleanSynopsisText(item.description);
+    document.getElementById('detail-type-badge').innerText = item.type === 'novel' ? 'Novel' : item.type;
     document.getElementById('detail-status-badge').innerText = item.status;
     refreshDetailShareBadge(item);
 
@@ -905,6 +1449,7 @@ async function openDetailModal(id) {
     const rewatchBtn = document.getElementById('detail-rewatch-btn');
     if (rewatchBtn) {
         rewatchBtn.classList.toggle('hidden', readOnly);
+        rewatchBtn.innerText = (item.type === 'manga' || item.type === 'novel') ? '🔄 Reread' : '🔄 Rewatch';
         rewatchBtn.onclick = () => startRewatchWizard(item.id);
     }
 
@@ -933,7 +1478,7 @@ async function openDetailModal(id) {
     cloneBtn.classList.toggle('hidden', !readOnly);
     cloneBtn.onclick = () => copySharedItemToMyVault(item);
 
-    document.getElementById('detail-genres').innerHTML = (item.genres || []).map(g => `<span class="px-2 py-1 text-xs bg-slate-950 border border-slate-800 text-slate-300 rounded">${escapeHtml(g)}</span>`).join('') || '<span class="text-xs text-slate-500">None</span>';
+    document.getElementById('detail-genres').innerHTML = (item.genres || []).map(g => `<span class="px-2.5 py-1 text-xs bg-slate-950 border border-slate-800 text-slate-300 rounded-lg">${escapeHtml(g)}</span>`).join('') || '<span class="text-xs text-slate-500">None</span>';
 
     renderDetailLinks(item);
     renderDetailQuicksearchSection(item);
@@ -958,30 +1503,48 @@ async function openDetailModal(id) {
         openEditModal(item.id);
     };
 
+    // Single Consolidated "Sync Tracker" Dropdown
+    const syncWrap = document.getElementById('detail-sync-dropdown-wrap');
+    if (syncWrap) syncWrap.classList.toggle('hidden', readOnly);
+
     const guardOfflineSync = (fn) => () => {
+        closeDetailSyncDropdown();
         if (isCurrentlyOffline()) {
             showToast('Offline Mode — reconnect to Tailscale to push to external trackers.', 'info');
             return;
         }
         if (typeof fn === 'function') fn(item);
     };
-    document.getElementById('detail-sync-anilist-btn').onclick = guardOfflineSync(syncSingleToAniList);
-    document.getElementById('detail-sync-mal-btn').onclick = guardOfflineSync(syncSingleToMAL);
-    document.getElementById('detail-sync-simkl-btn').onclick = guardOfflineSync(syncSingleToSimkl);
-    document.getElementById('detail-sync-trakt-btn').onclick = guardOfflineSync(syncSingleToTrakt);
 
+    const aniBtn = document.getElementById('detail-sync-anilist-btn');
+    if (aniBtn) {
+        aniBtn.classList.toggle('hidden', !['anime', 'manga', 'novel'].includes(item.type));
+        aniBtn.onclick = guardOfflineSync(typeof syncSingleToAniList === 'function' ? syncSingleToAniList : null);
+    }
+    const malBtn = document.getElementById('detail-sync-mal-btn');
+    if (malBtn) {
+        malBtn.classList.toggle('hidden', !['anime', 'manga', 'novel'].includes(item.type));
+        malBtn.onclick = guardOfflineSync(typeof syncSingleToMAL === 'function' ? syncSingleToMAL : null);
+    }
     const comickBtn = document.getElementById('detail-sync-comick-btn');
     if (comickBtn) {
-        const supportsComick = ['anime', 'manga', 'novel'].includes(item.type);
-        comickBtn.classList.toggle('hidden', !supportsComick);
+        comickBtn.classList.toggle('hidden', !['anime', 'manga', 'novel'].includes(item.type));
         comickBtn.onclick = guardOfflineSync(typeof syncSingleToComick === 'function' ? syncSingleToComick : null);
     }
-
     const mbBtn = document.getElementById('detail-sync-mangabaka-btn');
     if (mbBtn) {
-        const supportsMangaBaka = ['manga', 'novel'].includes(item.type);
-        mbBtn.classList.toggle('hidden', !supportsMangaBaka);
+        mbBtn.classList.toggle('hidden', !['manga', 'novel'].includes(item.type));
         mbBtn.onclick = guardOfflineSync(typeof syncSingleToMangaBaka === 'function' ? syncSingleToMangaBaka : null);
+    }
+    const simklBtn = document.getElementById('detail-sync-simkl-btn');
+    if (simklBtn) {
+        simklBtn.classList.toggle('hidden', !['anime', 'movie', 'tv'].includes(item.type));
+        simklBtn.onclick = guardOfflineSync(typeof syncSingleToSimkl === 'function' ? syncSingleToSimkl : null);
+    }
+    const traktBtn = document.getElementById('detail-sync-trakt-btn');
+    if (traktBtn) {
+        traktBtn.classList.toggle('hidden', !['movie', 'tv'].includes(item.type));
+        traktBtn.onclick = guardOfflineSync(typeof syncSingleToTrakt === 'function' ? syncSingleToTrakt : null);
     }
 
     switchDetailTab('overview');
@@ -989,22 +1552,25 @@ async function openDetailModal(id) {
     if (typeof lucide !== 'undefined') lucide.createIcons();
 
     loadAnimeAdaptationInfo(item);
+    loadDetailRichMetadata(item, false);
 }
 
 function closeDetailModal() {
+    closeDetailSyncDropdown();
     closeModalById('detail-modal');
 }
 
 function switchDetailTab(tab) {
-    ['overview', 'characters', 'staff', 'stats'].forEach(t => {
+    DETAIL_TABS.forEach(t => {
         const el = document.getElementById(`detail-tab-${t}`);
         const btn = document.getElementById(`detail-tab-btn-${t}`);
-        if (t === tab) {
-            if (el) el.classList.remove('hidden');
-            if (btn) btn.className = "px-4 py-2.5 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500";
-        } else {
-            if (el) el.classList.add('hidden');
-            if (btn) btn.className = "px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white";
+        const isActive = t === tab;
+        if (el) el.classList.toggle('hidden', !isActive);
+        if (btn) {
+            btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+            btn.className = isActive
+                ? 'px-3.5 py-2.5 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500 whitespace-nowrap'
+                : 'px-3.5 py-2.5 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap';
         }
     });
 }

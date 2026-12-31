@@ -1,18 +1,17 @@
 <!-- ==========================================================================
-     MediaVault Pro v7.1 — HTML Partial 2: Calendar, Stats + Heatmap, Edit,
-     Detail (Linked-ID Strip + Auto-Link Finder + Quicksearch), Catalog
-     ("For You 8+") & Maintenance (Bookmarklet, Domain Swapper, Health & Enricher)
+     MediaVault Pro v7.1 — HTML Partial 2: Calendar, Stats + Heatmap, Short Add
+     / Edit Modal, Sleek 6-Tab Detail Modal, Catalog & Link Maintenance Tools
      ========================================================================== -->
 
 <!-- 1. Weekly Release Calendar Modal -->
-<div id="calendar-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+<div id="calendar-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-label="Weekly Release Calendar">
     <div class="mv-modal-card bg-slate-900 border border-slate-800 w-full max-w-5xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[92vh]">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
             <div class="flex items-center space-x-2">
                 <i data-lucide="calendar" class="w-5 h-5 text-indigo-400"></i>
                 <h3 class="text-lg font-bold text-white">Weekly Release Calendar & Airing Schedule</h3>
             </div>
-            <button type="button" data-close-modal="calendar-modal" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+            <button type="button" data-close-modal="calendar-modal" aria-label="Close calendar" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
         </div>
         <div class="p-6 overflow-y-auto flex-1">
             <div id="calendar-days-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"></div>
@@ -21,14 +20,14 @@
 </div>
 
 <!-- 2. Vault Statistics Modal (5 Categories + Consumption + Activity Heatmap & Streaks + 1-10 ★ Chart) -->
-<div id="stats-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+<div id="stats-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-label="Vault Statistics">
     <div class="mv-modal-card bg-slate-900 border border-slate-800 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
             <div class="flex items-center space-x-2">
                 <i data-lucide="bar-chart-2" class="w-5 h-5 text-amber-400"></i>
                 <h3 class="text-lg font-bold text-white">Vault Statistics, Activity Heatmap & Score Distribution</h3>
             </div>
-            <button type="button" data-close-modal="stats-modal" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+            <button type="button" data-close-modal="stats-modal" aria-label="Close statistics" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
         </div>
         <div class="p-6 overflow-y-auto flex-1 space-y-6">
             <!-- 5-Category Counts -->
@@ -61,7 +60,7 @@
                 <div id="stat-deep-consumption-metrics" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
             </div>
 
-            <!-- v7.0: Reading / Watching Activity Heatmap, Streaks & 12-Week Trend -->
+            <!-- Reading / Watching Activity Heatmap, Streaks & 12-Week Trend -->
             <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <h4 class="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
@@ -100,15 +99,15 @@
     </div>
 </div>
 
-<!-- 3. Manual Edit / Add Entry Modal -->
-<div id="edit-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+<!-- 3. Short +Add / Full Edit Modal (Progressive Disclosure) -->
+<div id="edit-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="edit-modal-heading">
     <div class="mv-modal-card bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
-            <h3 id="edit-modal-heading" class="text-lg font-bold text-white">Add New Title</h3>
-            <button type="button" data-close-modal="edit-modal" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+            <h3 id="edit-modal-heading" class="text-lg font-bold text-white">Add Title</h3>
+            <button type="button" data-close-modal="edit-modal" aria-label="Close add or edit modal" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
         </div>
 
-        <form id="edit-form" class="p-6 overflow-y-auto flex-1 space-y-4">
+        <form id="edit-form" class="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
             <input type="hidden" id="edit-id">
             <input type="hidden" id="edit-anilist-id">
             <input type="hidden" id="edit-mal-id">
@@ -117,286 +116,367 @@
             <input type="hidden" id="edit-tmdb-id">
             <input type="hidden" id="edit-imdb-id">
 
-            <!-- Category & Sync Ownership / Sharing Flags -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Category *</label>
-                    <select id="edit-type" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:border-indigo-500 focus:outline-none">
-                        <option value="anime">Anime</option>
-                        <option value="manga">Manga & Manhwa</option>
-                        <option value="novel">Light Novel & Web Novel</option>
-                        <option value="movie">Movie</option>
-                        <option value="tv">TV Show (Includes K-Drama)</option>
-                    </select>
-                </div>
-                <div class="bg-slate-950 px-3 py-2 rounded-xl border border-slate-800 flex flex-col justify-center gap-1.5">
-                    <label class="flex items-center justify-between text-xs text-slate-200 cursor-pointer">
-                        <span class="flex items-center gap-1.5"><i data-lucide="share-2" class="w-3.5 h-3.5 text-purple-400"></i> Share in Shared Vault</span>
-                        <input type="checkbox" id="edit-is-shared" class="rounded text-purple-600 focus:ring-0 w-4 h-4">
-                    </label>
-                    <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
-                        <label class="flex items-center gap-1.5 text-[11px] text-amber-300 cursor-pointer" title="Prevents API Pulls from overwriting your local status, progress, score, or notes">
-                            <input type="checkbox" id="edit-sync-locked" class="rounded text-amber-500 focus:ring-0">
-                            <span>🔒 Lock Edits (Pull-Safe)</span>
-                        </label>
-                        <label class="flex items-center gap-1.5 text-[11px] text-cyan-300 cursor-pointer" title="Keeps this entry 100% local and excludes it from external Pushes">
-                            <input type="checkbox" id="edit-local-only" class="rounded text-cyan-500 focus:ring-0">
-                            <span>🛡️ Local-Only (No Push)</span>
-                        </label>
-                    </div>
-                </div>
-            </div>
-
+            <!-- Primary 4-Field Core (Always Visible) -->
             <div>
-                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Primary Title *</label>
-                <input type="text" id="edit-title" required class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
+                <label for="edit-title" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Title *</label>
+                <div class="flex items-center gap-2">
+                    <input type="text" id="edit-title" required placeholder="e.g., Solo Leveling..."
+                           class="flex-1 min-w-0 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
+                    <button type="button" data-modal-action="toggle-edit-autofill"
+                            class="px-3 py-2 bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 border border-indigo-500/40 rounded-xl text-xs font-semibold shrink-0 flex items-center gap-1.5 transition-all"
+                            title="Search AniList, MangaBaka, Comick, MangaDex, MangaUpdates & MAL to auto-fill cover and metadata">
+                        <span>🔍 Auto-Fill</span>
+                    </button>
+                </div>
             </div>
 
-            <!-- Quick Match Cover & Metadata -->
-            <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 space-y-2">
+            <!-- Inline Auto-Fill Drawer (Revealed on Click or During Edit) -->
+            <div id="edit-autofill-panel" class="hidden bg-slate-950/75 border border-slate-800 rounded-xl p-2.5 space-y-2">
                 <div class="flex items-center gap-2">
                     <input type="text" id="edit-match-query"
                            placeholder="Leave blank to search Primary Title, or type a shorter/alternate title..."
                            class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:border-indigo-500 focus:outline-none">
                     <button type="button" data-modal-action="search-edit-metadata" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shrink-0">
-                        🔍 Fetch Cover & Info
+                        Search APIs
                     </button>
                 </div>
                 <div id="edit-match-results" class="hidden max-h-52 overflow-y-auto space-y-1.5"></div>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div class="sm:col-span-2">
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Alternate Titles (separated with '|')</label>
-                    <input type="text" id="edit-alt-titles" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                <div>
+                    <label for="edit-type" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Type *</label>
+                    <select id="edit-type" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:border-indigo-500 focus:outline-none">
+                        <option value="anime">Anime</option>
+                        <option value="manga">Manga & Manhwa</option>
+                        <option value="novel">Light & Web Novel</option>
+                        <option value="movie">Movie</option>
+                        <option value="tv">TV Show (K-Drama)</option>
+                    </select>
                 </div>
-                <div class="grid grid-cols-2 gap-2">
+                <div>
+                    <label for="edit-status" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Status *</label>
+                    <select id="edit-status" required class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white"></select>
+                </div>
+                <div>
+                    <label for="edit-progress" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Progress</label>
+                    <input type="number" min="0" id="edit-progress" value="0" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
+                </div>
+            </div>
+
+            <!-- Progressive Disclosure Toggle (Collapsed on +Add, Expanded on Edit) -->
+            <button type="button" id="edit-more-details-toggle" data-modal-action="toggle-edit-more-details"
+                    aria-expanded="false" aria-controls="edit-more-details-section"
+                    class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-950/80 hover:bg-slate-800/80 border border-slate-800 rounded-xl text-xs font-semibold text-slate-300 transition-all">
+                <span class="flex items-center gap-2">
+                    <span id="edit-more-details-chevron" class="text-indigo-400">▸</span>
+                    <span>More details (Links, Score, Alt Titles, Notes, Hiatus, Sync Lock &amp; Synopsis)</span>
+                </span>
+                <span id="edit-more-details-hint" class="text-[10px] text-slate-500 uppercase tracking-wider">Optional</span>
+            </button>
+
+            <!-- Advanced Details Section -->
+            <div id="edit-more-details-section" class="hidden space-y-4 pt-1">
+                <!-- Total, Progress Unit, Score, Rewatches & Hiatus -->
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                     <div>
-                        <label class="block text-xs font-semibold text-indigo-400 uppercase tracking-wider mb-1">Season</label>
-                        <select id="edit-release-season" class="w-full px-2 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
-                            <option value="">TBA / Any</option>
-                            <option value="WINTER">Winter</option>
-                            <option value="SPRING">Spring</option>
-                            <option value="SUMMER">Summer</option>
-                            <option value="FALL">Fall</option>
+                        <label for="edit-total" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Total</label>
+                        <input type="number" min="0" id="edit-total" placeholder="0" class="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-indigo-500 focus:outline-none text-white">
+                    </div>
+                    <div>
+                        <label for="edit-progress-unit" class="block text-xs font-semibold text-indigo-400 uppercase tracking-wider mb-1">Unit</label>
+                        <select id="edit-progress-unit" class="w-full px-2 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-indigo-300 font-semibold focus:border-indigo-500 focus:outline-none">
+                            <option value="episodes">Episodes</option>
+                            <option value="chapters">Chapters</option>
+                            <option value="volumes">Volumes</option>
+                            <option value="pages">Pages</option>
+                            <option value="minutes">Minutes</option>
+                            <option value="percent">Percent (%)</option>
                         </select>
                     </div>
                     <div>
-                        <label class="block text-xs font-semibold text-indigo-400 uppercase tracking-wider mb-1">Year</label>
-                        <input type="number" min="1950" max="2040" id="edit-season-year" placeholder="2026" class="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
-                    </div>
-                </div>
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div class="sm:col-span-2">
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Cover Thumbnail Image URL</label>
-                    <input type="url" id="edit-thumbnail" placeholder="https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
-                </div>
-                <div>
-                    <label class="block text-xs font-semibold text-amber-400 uppercase tracking-wider mb-1">⏸️ Hiatus Status</label>
-                    <select id="edit-manual-hiatus" class="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-amber-300 font-semibold focus:border-amber-500 focus:outline-none" title="Overrides publication hiatus locally without affecting tracker list status on push">
-                        <option value="0">Auto-Detect (API)</option>
-                        <option value="1">Force Hiatus (ON)</option>
-                        <option value="-1">Force Active (OFF)</option>
-                    </select>
-                </div>
-            </div>
-
-            <!-- Status, Progress, Total, Configurable Progress Unit, Score & Rewatches -->
-            <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
-                <div class="col-span-2 sm:col-span-2">
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Status *</label>
-                    <select id="edit-status" required class="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-indigo-500 focus:outline-none text-white"></select>
-                </div>
-                <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Progress</label>
-                    <input type="number" min="0" id="edit-progress" value="0" class="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-indigo-500 focus:outline-none text-white">
-                </div>
-                <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Total</label>
-                    <input type="number" min="0" id="edit-total" placeholder="0" class="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-indigo-500 focus:outline-none text-white">
-                </div>
-                <div>
-                    <label class="block text-xs font-semibold text-indigo-400 uppercase tracking-wider mb-1">Unit</label>
-                    <select id="edit-progress-unit" class="w-full px-2 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-indigo-300 font-semibold focus:border-indigo-500 focus:outline-none">
-                        <option value="episodes">Episodes</option>
-                        <option value="chapters">Chapters</option>
-                        <option value="volumes">Volumes</option>
-                        <option value="pages">Pages</option>
-                        <option value="minutes">Minutes</option>
-                        <option value="percent">Percent (%)</option>
-                    </select>
-                </div>
-                <div class="grid grid-cols-2 gap-1.5">
-                    <div>
-                        <label class="block text-[10px] font-semibold text-amber-400 uppercase mb-1">★ (0-10)</label>
-                        <input type="number" min="0" max="10" id="edit-score" value="0" class="w-full px-2 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-amber-300 font-bold focus:outline-none">
+                        <label for="edit-score" class="block text-xs font-semibold text-amber-400 uppercase tracking-wider mb-1">★ (0-10)</label>
+                        <input type="number" min="0" max="10" id="edit-score" value="0" class="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-amber-300 font-bold focus:outline-none">
                     </div>
                     <div>
-                        <label class="block text-[10px] font-semibold text-emerald-400 uppercase mb-1">🔄 Rw</label>
-                        <input type="number" min="0" id="edit-rewatch-count" value="0" class="w-full px-2 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-emerald-300 font-bold focus:outline-none" title="Rewatch / Reread count">
+                        <label for="edit-rewatch-count" class="block text-xs font-semibold text-emerald-400 uppercase tracking-wider mb-1">🔄 Rw</label>
+                        <input type="number" min="0" id="edit-rewatch-count" value="0" class="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-emerald-300 font-bold focus:outline-none" title="Rewatch / Reread count">
+                    </div>
+                    <div class="col-span-2 sm:col-span-1">
+                        <label for="edit-manual-hiatus" class="block text-xs font-semibold text-amber-400 uppercase tracking-wider mb-1">⏸️ Hiatus</label>
+                        <select id="edit-manual-hiatus" class="w-full px-2 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-amber-300 font-semibold focus:border-amber-500 focus:outline-none">
+                            <option value="0">Auto</option>
+                            <option value="1">Force ON</option>
+                            <option value="-1">Force OFF</option>
+                        </select>
                     </div>
                 </div>
-            </div>
 
-            <!-- Personal Notes + Adaptation Checkpoint & Drop Reason -->
-            <div class="space-y-3 bg-slate-950/60 p-3.5 rounded-xl border border-slate-800/80">
-                <div>
-                    <label class="block text-xs font-semibold text-amber-400 uppercase tracking-wider mb-1">📝 Personal Notes / Timestamp (Wrap spoilers in ||text|| to blur!)</label>
-                    <input type="text" id="edit-notes" placeholder="e.g., Paused Ep 4 at 14:20 • ||Spoiler: The butler did it||" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-amber-500 focus:outline-none text-slate-200">
+                <!-- Alternate Titles, Season & Year -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div class="sm:col-span-2">
+                        <label for="edit-alt-titles" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Alternate Titles (separated with '|')</label>
+                        <input type="text" id="edit-alt-titles" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-indigo-500 focus:outline-none text-slate-200">
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label for="edit-release-season" class="block text-xs font-semibold text-indigo-400 uppercase tracking-wider mb-1">Season</label>
+                            <select id="edit-release-season" class="w-full px-2 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
+                                <option value="">TBA / Any</option>
+                                <option value="WINTER">Winter</option>
+                                <option value="SPRING">Spring</option>
+                                <option value="SUMMER">Summer</option>
+                                <option value="FALL">Fall</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="edit-season-year" class="block text-xs font-semibold text-indigo-400 uppercase tracking-wider mb-1">Year</label>
+                            <input type="number" min="1950" max="2040" id="edit-season-year" placeholder="2026" class="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:border-indigo-500 focus:outline-none">
+                        </div>
+                    </div>
                 </div>
+
+                <!-- Cover URL & Sync/Sharing Flags -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                        <label class="block text-[11px] font-semibold text-cyan-400 uppercase tracking-wider mb-1">📖 Manga ↔ Novel / Anime Checkpoint</label>
-                        <input type="text" id="edit-adaptation-note" placeholder="e.g., Manga Ch 45 = Light Novel Vol 3 Ch 4" class="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-cyan-500 focus:outline-none text-slate-200">
+                        <label for="edit-thumbnail" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Cover Thumbnail Image URL</label>
+                        <input type="url" id="edit-thumbnail" placeholder="https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-indigo-500 focus:outline-none text-slate-200">
+                    </div>
+                    <div class="bg-slate-950 px-3 py-2 rounded-xl border border-slate-800 flex flex-col justify-center gap-1.5">
+                        <label class="flex items-center justify-between text-xs text-slate-200 cursor-pointer">
+                            <span class="flex items-center gap-1.5"><i data-lucide="share-2" class="w-3.5 h-3.5 text-purple-400"></i> Share in Shared Vault</span>
+                            <input type="checkbox" id="edit-is-shared" class="rounded text-purple-600 focus:ring-0 w-4 h-4">
+                        </label>
+                        <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
+                            <label class="flex items-center gap-1.5 text-[11px] text-amber-300 cursor-pointer" title="Prevents API Pulls from overwriting your local status, progress, score, or notes">
+                                <input type="checkbox" id="edit-sync-locked" class="rounded text-amber-500 focus:ring-0">
+                                <span>🔒 Sync-Lock</span>
+                            </label>
+                            <label class="flex items-center gap-1.5 text-[11px] text-cyan-300 cursor-pointer" title="Keeps this entry 100% local and excludes it from external Pushes">
+                                <input type="checkbox" id="edit-local-only" class="rounded text-cyan-500 focus:ring-0">
+                                <span>🛡️ Local-Only</span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Personal Notes + Adaptation Checkpoint & Drop Reason -->
+                <div class="space-y-3 bg-slate-950/60 p-3.5 rounded-xl border border-slate-800/80">
+                    <div>
+                        <label for="edit-notes" class="block text-xs font-semibold text-amber-400 uppercase tracking-wider mb-1">📝 Personal Notes / Timestamp (Wrap spoilers in ||text|| to blur!)</label>
+                        <input type="text" id="edit-notes" placeholder="e.g., Paused Ep 4 at 14:20 • ||Spoiler: The butler did it||" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-amber-500 focus:outline-none text-slate-200">
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label for="edit-adaptation-note" class="block text-[11px] font-semibold text-cyan-400 uppercase tracking-wider mb-1">📖 Manga ↔ Novel / Anime Checkpoint</label>
+                            <input type="text" id="edit-adaptation-note" placeholder="e.g., Manga Ch 45 = Light Novel Vol 3 Ch 4" class="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-cyan-500 focus:outline-none text-slate-200">
+                        </div>
+                        <div>
+                            <label for="edit-drop-reason" class="block text-[11px] font-semibold text-rose-400 uppercase tracking-wider mb-1">⏸️ Structured On-Hold / Drop Reason</label>
+                            <select id="edit-drop-reason" class="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 focus:border-rose-500 focus:outline-none">
+                                <option value="">— None —</option>
+                                <option value="Waiting for new chapters / season batch">Waiting for new chapters / season batch</option>
+                                <option value="Switched to Light Novel / Web Novel">Switched to Light Novel / Web Novel</option>
+                                <option value="Busy / Life schedule">Busy / Life schedule</option>
+                                <option value="Lost interest / Pacing">Lost interest / Pacing</option>
+                                <option value="Lost streaming / translation access">Lost streaming / translation access</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Genres & Tags -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label for="edit-genres" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Genres (comma separated)</label>
+                        <input type="text" id="edit-genres" placeholder="Action, Fantasy, K-Drama, Superhero" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-indigo-500 focus:outline-none text-slate-200">
                     </div>
                     <div>
-                        <label class="block text-[11px] font-semibold text-rose-400 uppercase tracking-wider mb-1">⏸️ Structured On-Hold / Drop Reason</label>
-                        <select id="edit-drop-reason" class="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 focus:border-rose-500 focus:outline-none">
-                            <option value="">— None —</option>
-                            <option value="Waiting for new chapters / season batch">Waiting for new chapters / season batch</option>
-                            <option value="Switched to Light Novel / Web Novel">Switched to Light Novel / Web Novel</option>
-                            <option value="Busy / Life schedule">Busy / Life schedule</option>
-                            <option value="Lost interest / Pacing">Lost interest / Pacing</option>
-                            <option value="Lost streaming / translation access">Lost streaming / translation access</option>
-                        </select>
+                        <label for="edit-tags" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Custom Tags (e.g. Binge, Favorite)</label>
+                        <input type="text" id="edit-tags" placeholder="Binge, Favorite" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-indigo-500 focus:outline-none text-slate-200">
                     </div>
                 </div>
-            </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <!-- Links -->
                 <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Genres (comma separated, e.g. K-Drama, Action)</label>
-                    <input type="text" id="edit-genres" placeholder="Action, Fantasy, K-Drama, Superhero" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                    <div class="flex items-center justify-between gap-2 mb-1">
+                        <label for="edit-links" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider">Streaming / Reading &amp; Wiki Links (one per line)</label>
+                        <button type="button" data-modal-action="insert-next-placeholder" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold" title="Optional template placeholder for unlisted sites (e.g., https://site.com/title/ch-{next})">
+                            + Insert {next}
+                        </button>
+                    </div>
+                    <textarea id="edit-links" rows="3" placeholder="Harimanga: https://...
+Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl focus:border-indigo-500 focus:outline-none text-slate-200 font-mono text-xs"></textarea>
                 </div>
+
+                <!-- Description / Synopsis -->
                 <div>
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Custom Tags (e.g. Binge, Favorite)</label>
-                    <input type="text" id="edit-tags" placeholder="Binge, Favorite" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                    <label for="edit-description" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Description / Synopsis</label>
+                    <textarea id="edit-description" rows="3" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs focus:border-indigo-500 focus:outline-none text-slate-200"></textarea>
                 </div>
-            </div>
-
-            <div>
-                <div class="flex items-center justify-between gap-2 mb-1">
-                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider">Streaming / Reading & Wiki Links (one per line)</label>
-                    <button type="button" data-modal-action="insert-next-placeholder" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold" title="Optional template placeholder for unlisted sites (e.g., https://site.com/title/ch-{next})">
-                        + Insert {next}
-                    </button>
-                </div>
-                <textarea id="edit-links" rows="3" placeholder="MangaRead: https://...
-Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200 font-mono text-xs"></textarea>
-            </div>
-
-            <div>
-                <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Description / Synopsis</label>
-                <textarea id="edit-description" rows="3" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200"></textarea>
             </div>
 
             <div class="pt-4 flex justify-end space-x-3 border-t border-slate-800">
-                <button type="button" data-close-modal="edit-modal" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-sm font-medium">Cancel</button>
-                <button type="submit" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-sm font-medium shadow-md">Save Entry</button>
+                <button type="button" data-close-modal="edit-modal" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-sm font-medium">Cancel</button>
+                <button type="submit" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-xl text-sm font-semibold shadow-md">Save</button>
             </div>
         </form>
     </div>
 </div>
 
-<!-- 4. Detailed View Modal (Linked-ID Strip, Hiatus Toggle, Opt-In Auto-Link Finder & Intact Quicksearch) -->
-<div id="detail-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-    <div class="mv-modal-card bg-slate-900 border border-slate-800 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
-        <div id="detail-header-bg" class="p-4 sm:p-5 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border-b border-slate-800 relative shrink-0">
-            <button type="button" data-close-modal="detail-modal" class="absolute top-3 right-3 text-slate-400 hover:text-white p-1.5 rounded-lg bg-slate-900/60"><i data-lucide="x" class="w-5 h-5"></i></button>
+<!-- 4. Sleek Redesigned Detail Modal (Unified Header Line, 6 Subtabs, Spacious Bottom Synopsis, Single Sync Menu) -->
+<div id="detail-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+    <div class="mv-modal-card bg-slate-900 border border-slate-800 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-6 max-h-[92vh] flex flex-col">
+        <!-- Compact Sleek Header -->
+        <div id="detail-header-bg" class="p-4 sm:p-5 bg-gradient-to-r from-slate-900 via-indigo-950/90 to-slate-900 border-b border-slate-800 shrink-0">
             <div class="flex flex-col sm:flex-row gap-4 items-start">
-                <img id="detail-img" src="" class="w-24 h-36 object-cover rounded-xl shadow-lg border border-slate-700/50 shrink-0">
-                <div class="space-y-1.5 flex-1 min-w-0">
-                    <div class="flex items-center space-x-2 flex-wrap gap-y-1">
-                        <span id="detail-type-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-indigo-600/30 text-indigo-300"></span>
-                        <span id="detail-status-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-slate-800 text-slate-300"></span>
-                        <span id="detail-hiatus-badge" class="hidden mv-status-pill mv-status-hiatus">⏸️ HIATUS</span>
-                        <span id="detail-unread-badge" class="hidden mv-unread-pill"></span>
-                        <span id="detail-score-badge" class="hidden px-2 py-0.5 text-xs font-bold rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40"></span>
-                        <span id="detail-shared-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md"></span>
+                <img id="detail-img" src="" alt="" class="w-20 h-28 sm:w-24 sm:h-36 object-cover rounded-xl shadow-lg border border-slate-700/60 shrink-0">
+                <div class="space-y-2 flex-1 min-w-0 w-full">
+                    <!-- Row 1: Compact Badges Left + Edit / Copy / Close Right -->
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="flex items-center flex-wrap gap-1.5">
+                            <span id="detail-type-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-indigo-600/35 text-indigo-200 border border-indigo-500/40"></span>
+                            <span id="detail-status-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-slate-800 text-slate-200"></span>
+                            <span id="detail-hiatus-badge" class="hidden mv-status-pill mv-status-hiatus">⏸️ HIATUS</span>
+                            <span id="detail-unread-badge" class="hidden mv-unread-pill"></span>
+                            <span id="detail-score-badge" class="hidden px-2 py-0.5 text-[10px] font-bold rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40"></span>
+                            <span id="detail-shared-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-md"></span>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" id="detail-edit-btn" aria-label="Edit title" title="Edit Entry"
+                                    class="px-2.5 py-1 bg-slate-800/90 hover:bg-indigo-600 text-slate-200 hover:!text-white border border-slate-700/80 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all">
+                                <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
+                                <span class="hidden sm:inline">Edit</span>
+                            </button>
+                            <button type="button" id="copy-title-btn" aria-label="Copy title" title="Copy Title"
+                                    class="p-1.5 bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700/80 rounded-lg transition-all">
+                                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                            </button>
+                            <button type="button" data-close-modal="detail-modal" aria-label="Close detail modal" title="Close (Esc)"
+                                    class="p-1.5 bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700/80 rounded-lg transition-all">
+                                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                            </button>
+                        </div>
                     </div>
-                    <div class="flex items-center gap-2">
-                        <h2 id="detail-title" class="text-lg sm:text-xl font-bold text-white leading-tight"></h2>
-                        <button type="button" id="copy-title-btn" class="text-slate-400 hover:text-indigo-400 p-1 shrink-0" title="Copy Title"><i data-lucide="copy" class="w-4 h-4"></i></button>
+
+                    <!-- Row 2: Title -->
+                    <h2 id="detail-title" class="text-lg sm:text-xl font-bold text-white leading-snug"></h2>
+
+                    <!-- Row 3: Single Unified Tracker Pills + Season / Started / Last Active Line -->
+                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                        <div id="detail-linked-ids-strip" class="mv-id-strip"></div>
+                        <span id="detail-meta-divider" class="hidden sm:inline text-slate-700 select-none">|</span>
+                        <div id="detail-history-meta" class="flex flex-wrap items-center gap-1.5"></div>
                     </div>
-                    <!-- v7.0: Clickable Linked-ID Pill Strip (AL, MAL, MB, MU, CK, SK, TK) -->
-                    <div id="detail-linked-ids-strip" class="mv-id-strip"></div>
-                    <div id="detail-history-meta" class="flex flex-wrap gap-1.5"></div>
+
+                    <!-- Row 4: Slim Alternate Titles Strip -->
+                    <div id="detail-alt-container" class="hidden">
+                        <p id="detail-alt-titles" class="mv-detail-alt-scroll text-[11px] text-slate-400 font-mono bg-slate-950/70 px-2.5 py-1 rounded-lg border border-slate-800/80 break-words"></p>
+                    </div>
+
+                    <!-- Optional Personal Notes / Checkpoint Banner (malSync:: automatically excluded and tucked into Provenance) -->
                     <div id="detail-notes-box" class="hidden text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2.5 py-1.5 rounded-lg font-medium leading-relaxed"></div>
-                    <div id="detail-alt-container" class="space-y-1">
-                        <p id="detail-alt-titles" class="mv-detail-alt-scroll text-[11px] text-slate-300 font-mono bg-slate-950/80 p-1.5 rounded-lg border border-slate-800/80 break-words"></p>
-                    </div>
-                    <div id="detail-description" class="mv-detail-desc-scroll text-xs text-slate-300 leading-relaxed"></div>
                 </div>
             </div>
         </div>
 
-        <div class="flex items-center space-x-1 px-4 sm:px-6 bg-slate-950 border-b border-slate-800 overflow-x-auto shrink-0">
-            <button type="button" data-detail-tab="overview" id="detail-tab-btn-overview" class="px-4 py-2.5 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500">Overview</button>
-            <button type="button" data-detail-tab="characters" id="detail-tab-btn-characters" class="px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white">Characters</button>
-            <button type="button" data-detail-tab="staff" id="detail-tab-btn-staff" class="px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white">Staff / Authors</button>
-            <button type="button" data-detail-tab="stats" id="detail-tab-btn-stats" class="px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white">Community Stats</button>
+        <!-- 6 Subtabs Bar -->
+        <div class="flex items-center space-x-1 px-4 sm:px-6 bg-slate-950 border-b border-slate-800 overflow-x-auto shrink-0" role="tablist">
+            <button type="button" role="tab" data-detail-tab="overview" id="detail-tab-btn-overview" class="px-3.5 py-2.5 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500 whitespace-nowrap">Overview</button>
+            <button type="button" role="tab" data-detail-tab="links" id="detail-tab-btn-links" class="px-3.5 py-2.5 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap">Links &amp; Finder</button>
+            <button type="button" role="tab" data-detail-tab="characters" id="detail-tab-btn-characters" class="px-3.5 py-2.5 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap">Characters</button>
+            <button type="button" role="tab" data-detail-tab="staff" id="detail-tab-btn-staff" class="px-3.5 py-2.5 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap">Staff / Authors</button>
+            <button type="button" role="tab" data-detail-tab="stats" id="detail-tab-btn-stats" class="px-3.5 py-2.5 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap">Community Stats</button>
+            <button type="button" role="tab" data-detail-tab="provenance" id="detail-tab-btn-provenance" class="px-3.5 py-2.5 text-xs font-semibold text-slate-400 hover:text-white whitespace-nowrap">Provenance</button>
         </div>
 
-        <div class="p-5 overflow-y-auto flex-1 space-y-5">
+        <!-- Scrollable Tab Body -->
+        <div class="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4">
+            <!-- TAB 1: OVERVIEW -->
             <div id="detail-tab-overview" class="space-y-4">
-                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <!-- Current Progress Card -->
+                <div class="bg-slate-950 p-3.5 sm:p-4 rounded-xl border border-slate-800 flex flex-wrap items-center justify-between gap-3">
                     <div>
-                        <p class="text-xs font-semibold text-slate-400 uppercase">Current Progress</p>
-                        <p class="text-2xl font-bold text-white mt-0.5">
+                        <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Current Progress</p>
+                        <p class="text-xl sm:text-2xl font-bold text-white mt-0.5">
                             <span id="detail-progress">0</span> / <span id="detail-total">?</span>
-                            <span id="detail-unit-label" class="text-sm font-normal text-slate-400 ml-1"></span>
+                            <span id="detail-unit-label" class="text-xs sm:text-sm font-normal text-slate-400 ml-1"></span>
                         </p>
                     </div>
-                    <div id="detail-progress-actions" class="flex flex-wrap items-center gap-2">
-                        <button type="button" id="detail-btn-minus" class="p-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-bold border border-slate-700"><i data-lucide="minus" class="w-4 h-4"></i></button>
-                        <button type="button" id="detail-btn-plus" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg font-bold shadow-md flex items-center gap-1.5 text-sm"><i data-lucide="plus" class="w-4 h-4"></i> Increment</button>
-                        <button type="button" id="detail-hiatus-btn" class="px-3 py-2 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 rounded-lg text-xs font-semibold" title="Toggle manual Hiatus status locally without affecting external tracker sync">⏸️ Mark Hiatus</button>
-                        <button type="button" id="detail-rewatch-btn" class="px-3 py-2 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-xs font-semibold" title="Increments Rewatch/Reread count (+1) and resets progress to 0 while keeping your rating & notes">🔄 Start Rewatch</button>
-                        <button type="button" id="detail-archive-btn" class="px-3 py-2 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 rounded-lg text-xs font-semibold" title="Hide from active tabs without dropping">💤 Snooze</button>
+                    <div id="detail-progress-actions" class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                        <button type="button" id="detail-btn-minus" aria-label="Decrease progress" class="p-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-bold border border-slate-700"><i data-lucide="minus" class="w-4 h-4"></i></button>
+                        <button type="button" id="detail-btn-plus" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg font-bold shadow-md flex items-center gap-1.5 text-xs sm:text-sm"><i data-lucide="plus" class="w-4 h-4"></i> Increment</button>
+                        <button type="button" id="detail-hiatus-btn" class="px-2.5 py-2 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 rounded-lg text-xs font-semibold" title="Toggle manual Hiatus status locally without affecting external tracker sync">⏸️ Mark Hiatus</button>
+                        <button type="button" id="detail-rewatch-btn" class="px-2.5 py-2 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-xs font-semibold" title="Increments Rewatch/Reread count (+1) and resets progress to 0 while keeping your rating & notes">🔄 Reread</button>
+                        <button type="button" id="detail-archive-btn" class="px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg text-xs font-semibold" title="Hide from active tabs without dropping">💤 Snooze</button>
                     </div>
                 </div>
 
-                <!-- Info-Only Anime Adaptation Banner -->
+                <!-- 4-Card Metadata Strip (Author, Artist/Studio, Country, Adaptation) -->
+                <div id="detail-rich-meta-grid" class="mv-detail-meta-grid"></div>
+
+                <!-- Detailed Anime Adaptation Banner (Manga / Novels) -->
                 <div id="detail-adaptation-banner" class="hidden mv-adaptation-banner"></div>
 
-                <!-- Field Provenance & Restore Bar -->
-                <div id="detail-provenance-box" class="hidden bg-slate-950 px-3.5 py-2.5 rounded-xl border border-slate-800"></div>
-
+                <!-- Genres -->
                 <div>
-                    <p class="text-xs font-semibold text-slate-400 uppercase mb-2">Genres</p>
+                    <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Genres</p>
                     <div id="detail-genres" class="flex flex-wrap gap-1.5"></div>
                 </div>
 
-                <!-- Saved Streaming, Reading & Wiki Links + Opt-In Auto-Find Links Button -->
+                <!-- Saved Reading / Watching Links (Discovery & Quicksearch moved to Links & Finder tab) -->
                 <div>
-                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-                        <p class="text-xs font-semibold text-slate-400 uppercase">Streaming, Reading & Wiki Links</p>
-                        <button type="button" id="detail-auto-find-btn" data-modal-action="run-detail-auto-link" class="px-2.5 py-1 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 rounded-lg text-[11px] font-semibold flex items-center gap-1.5">
-                            <span>🔍 Auto-Find Links</span>
+                    <div class="flex items-center justify-between gap-2 mb-1.5">
+                        <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Saved Reading &amp; Watching Links</p>
+                        <button type="button" data-detail-tab="links" class="px-2.5 py-1 bg-slate-950 hover:bg-slate-800 text-cyan-300 border border-slate-800 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-all">
+                            <span>Find Links</span>
+                            <i data-lucide="search" class="w-3 h-3"></i>
                         </button>
                     </div>
                     <div id="detail-links" class="flex flex-wrap gap-2"></div>
+                </div>
 
-                    <!-- Opt-In Auto-Link Finder Review Drawer (Strictly Additive) -->
-                    <div id="detail-auto-link-panel" class="hidden mt-3 bg-slate-950 border border-cyan-500/35 rounded-xl p-3.5 space-y-3">
+                <!-- Spacious Bottom Synopsis (with <br> cleaned) -->
+                <div>
+                    <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Synopsis</p>
+                    <div id="detail-description" class="mv-detail-synopsis-body">No description available.</div>
+                </div>
+            </div>
+
+            <!-- TAB 2: LINKS & FINDER (Auto-Link Finder + 30-Site Quicksearch + Manual Paste) -->
+            <div id="detail-tab-links" class="hidden space-y-4">
+                <!-- Optional Decoded MAL-Sync Link Candidate -->
+                <div id="detail-malsync-link-hint" class="hidden bg-indigo-500/10 border border-indigo-500/35 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs"></div>
+
+                <!-- Opt-In Auto-Link Finder -->
+                <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <p class="text-xs font-bold text-cyan-300 uppercase tracking-wider">Auto-Link Finder</p>
+                            <p class="text-[11px] text-slate-400">Pass 1 builds exact tracker links; Pass 2 politely probes reading/watching sites.</p>
+                        </div>
+                        <button type="button" id="detail-auto-find-btn" data-modal-action="run-detail-auto-link" class="px-3 py-1.5 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 rounded-lg text-xs font-semibold flex items-center gap-1.5">
+                            <span>🔍 Auto-Find Links</span>
+                        </button>
+                    </div>
+
+                    <div id="detail-auto-link-panel" class="hidden bg-slate-900/70 border border-cyan-500/35 rounded-xl p-3.5 space-y-3">
                         <div class="flex items-center justify-between gap-2">
-                            <p class="text-xs font-bold text-cyan-300 uppercase tracking-wider">🔍 Auto-Link Finder Results</p>
+                            <p class="text-xs font-bold text-cyan-300 uppercase tracking-wider">🔍 Discovery Results</p>
                             <div class="flex items-center gap-2">
                                 <button type="button" data-modal-action="run-detail-auto-link" data-force="1" class="px-2 py-0.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 rounded text-[10px] font-semibold">Re-Scan (Ignore Cache)</button>
-                                <button type="button" data-modal-action="close-detail-auto-link-panel" class="text-slate-400 hover:text-white text-xs">✕</button>
+                                <button type="button" data-modal-action="close-detail-auto-link-panel" aria-label="Hide discovery results" class="text-slate-400 hover:text-white text-xs">✕</button>
                             </div>
                         </div>
                         <div id="detail-auto-link-results" class="space-y-2.5 text-xs"></div>
                     </div>
                 </div>
 
-                <!-- Native Quicksearch (Preserved 100% Untouched) -->
+                <!-- 30-Site Quicksearch & Manual / Clipboard Save -->
                 <div id="detail-quicksearch-section" class="hidden bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                            <p class="text-xs font-bold text-indigo-300 uppercase tracking-wider">Quicksearch & Save Links</p>
+                            <p class="text-xs font-bold text-indigo-300 uppercase tracking-wider">Quicksearch &amp; Save Links</p>
                             <p class="text-[11px] text-slate-400">Search using Main or Alternate titles, then paste the found series or Wiki URL below.</p>
                         </div>
                         <a id="detail-qs-wiki-btn" href="#" target="_blank" rel="noopener noreferrer"
@@ -419,7 +499,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                                    placeholder="Paste series URL or fan Wiki URL (e.g. https://...)"
                                    class="flex-1 min-w-0 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-200 focus:border-indigo-500 focus:outline-none font-mono">
                             <button type="button" data-modal-action="paste-detail-link" data-site-name="" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 rounded-lg text-xs font-semibold shrink-0" title="Read URL from clipboard and save immediately">
-                                📋 Paste & Save
+                                📋 Paste &amp; Save
                             </button>
                             <button type="button" data-modal-action="save-manual-detail-link" data-wiki="0" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shrink-0">
                                 + Save Link
@@ -431,48 +511,82 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                     </div>
                 </div>
             </div>
-            <div id="detail-tab-characters" class="hidden space-y-4">
+
+            <!-- TAB 3: CHARACTERS (Lazy-Loaded + SQLite Cached) -->
+            <div id="detail-tab-characters" class="hidden space-y-3">
                 <div id="detail-characters-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
             </div>
-            <div id="detail-tab-staff" class="hidden space-y-4">
+
+            <!-- TAB 4: STAFF / AUTHORS (Lazy-Loaded + SQLite Cached) -->
+            <div id="detail-tab-staff" class="hidden space-y-3">
                 <div id="detail-staff-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
             </div>
+
+            <!-- TAB 5: COMMUNITY STATS (Lazy-Loaded + SQLite Cached) -->
             <div id="detail-tab-stats" class="hidden space-y-4">
-                <div id="detail-stats-container" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+                <div id="detail-stats-container" class="space-y-4"></div>
+            </div>
+
+            <!-- TAB 6: PROVENANCE (Audit Metadata, Sync Flags, Tucked malSync:: Notes & Cache Refresh) -->
+            <div id="detail-tab-provenance" class="hidden space-y-4">
+                <div id="detail-provenance-box" class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2"></div>
+                <div id="detail-provenance-ids" class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2"></div>
+                <div id="detail-malsync-box" class="hidden bg-slate-950 p-4 rounded-xl border border-amber-500/30 space-y-2"></div>
+                <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3.5 rounded-xl border border-slate-800">
+                    <span id="detail-rich-cache-status" class="text-[11px] text-slate-400">Rich metadata (Characters, Staff, Community Stats) is cached locally in SQLite for offline viewing.</span>
+                    <button type="button" data-modal-action="refresh-rich-details" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 rounded-lg text-xs font-semibold shrink-0">
+                        ↻ Refresh Rich Details
+                    </button>
+                </div>
             </div>
         </div>
 
-        <div class="bg-slate-950 p-4 border-t border-slate-800 flex flex-wrap justify-between items-center gap-2 shrink-0">
-            <button type="button" id="detail-delete-btn" class="px-3 py-2 bg-red-500/10 text-red-400 rounded-lg text-xs font-medium border border-red-500/20 flex items-center gap-1.5">
-                <i data-lucide="trash-2" class="w-4 h-4"></i> Move to Trash
-            </button>
-            <div class="flex flex-wrap gap-2">
-                <button type="button" id="detail-toggle-share-btn" class="px-3 py-2 bg-purple-600/20 text-purple-300 border border-purple-500/30 rounded-lg text-xs font-medium flex items-center gap-1">
-                    <i data-lucide="share-2" class="w-3.5 h-3.5"></i> <span id="detail-toggle-share-text">Share Title</span>
+        <!-- Clean Single-Row Footer -->
+        <div class="bg-slate-950 px-4 py-3 border-t border-slate-800 flex flex-wrap justify-between items-center gap-2 shrink-0">
+            <div class="flex items-center gap-2">
+                <button type="button" id="detail-delete-btn" class="px-3 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-lg text-xs font-medium border border-red-500/25 flex items-center gap-1.5 transition-all">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Move to Trash
                 </button>
-                <button type="button" id="detail-clone-btn" class="hidden px-3 py-2 bg-purple-600 !text-white rounded-lg text-xs font-semibold flex items-center gap-1.5">
-                    <i data-lucide="copy-plus" class="w-4 h-4"></i> Copy to My Vault
+                <button type="button" id="detail-toggle-share-btn" class="px-3 py-1.5 bg-purple-600/15 hover:bg-purple-600/25 text-purple-300 border border-purple-500/30 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all">
+                    <i data-lucide="share-2" class="w-3.5 h-3.5"></i> <span id="detail-toggle-share-text">Share</span>
                 </button>
-                <button type="button" id="detail-sync-anilist-btn" class="px-3 py-2 bg-sky-600/20 text-sky-300 border border-sky-500/30 rounded-lg text-xs font-medium">Sync AniList</button>
-                <button type="button" id="detail-sync-mal-btn" class="px-3 py-2 bg-blue-600/20 text-blue-300 border border-blue-500/30 rounded-lg text-xs font-medium">Sync MAL</button>
-                <button type="button" id="detail-sync-comick-btn" class="px-3 py-2 bg-teal-600/20 text-teal-300 border border-teal-500/30 rounded-lg text-xs font-medium">Sync Comick</button>
-                <button type="button" id="detail-sync-mangabaka-btn" class="px-3 py-2 bg-purple-600/20 text-purple-300 border border-purple-500/30 rounded-lg text-xs font-medium">Sync MangaBaka</button>
-                <button type="button" id="detail-sync-simkl-btn" class="px-3 py-2 bg-amber-600/20 text-amber-300 border border-amber-500/30 rounded-lg text-xs font-medium">Sync Simkl</button>
-                <button type="button" id="detail-sync-trakt-btn" class="px-3 py-2 bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded-lg text-xs font-medium">Sync Trakt</button>
-                <button type="button" data-close-modal="detail-modal" class="px-3 py-2 bg-slate-800 text-slate-300 rounded-lg text-xs font-medium">Close</button>
-                <button type="button" id="detail-edit-btn" class="px-3 py-2 bg-indigo-600 !text-white rounded-lg text-xs font-medium flex items-center gap-1.5"><i data-lucide="edit" class="w-4 h-4"></i> Edit</button>
+                <button type="button" id="detail-clone-btn" class="hidden px-3 py-1.5 bg-purple-600 hover:bg-purple-500 !text-white rounded-lg text-xs font-semibold flex items-center gap-1.5">
+                    <i data-lucide="copy-plus" class="w-3.5 h-3.5"></i> Copy to My Vault
+                </button>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <!-- Single Consolidated Sync Tracker Dropdown -->
+                <div class="relative" id="detail-sync-dropdown-wrap">
+                    <button type="button" id="detail-sync-dropdown-btn" data-modal-action="toggle-detail-sync-menu"
+                            aria-expanded="false" aria-controls="detail-sync-dropdown-menu"
+                            class="px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 border border-indigo-500/40 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all">
+                        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                        <span>Sync Tracker</span>
+                        <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                    </button>
+                    <div id="detail-sync-dropdown-menu" class="mv-sync-dropdown hidden space-y-1" role="menu">
+                        <button type="button" id="detail-sync-anilist-btn" class="mv-menu-item text-sky-300" role="menuitem">Sync AniList</button>
+                        <button type="button" id="detail-sync-mal-btn" class="mv-menu-item text-blue-300" role="menuitem">Sync MyAnimeList</button>
+                        <button type="button" id="detail-sync-comick-btn" class="mv-menu-item text-teal-300" role="menuitem">Sync Comick</button>
+                        <button type="button" id="detail-sync-mangabaka-btn" class="mv-menu-item text-purple-300" role="menuitem">Sync MangaBaka</button>
+                        <button type="button" id="detail-sync-simkl-btn" class="mv-menu-item text-amber-300" role="menuitem">Sync Simkl</button>
+                        <button type="button" id="detail-sync-trakt-btn" class="mv-menu-item text-rose-300" role="menuitem">Sync Trakt</button>
+                    </div>
+                </div>
+                <button type="button" data-close-modal="detail-modal" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-medium">Close</button>
             </div>
         </div>
     </div>
 </div>
 
 <!-- 5. Central Catalog & Local "For You (8+ Rated)" Discovery Modal -->
-<div id="api-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+<div id="api-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-label="Central Catalog">
     <div class="mv-modal-card bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex flex-wrap justify-between items-center gap-2">
             <div class="flex items-center space-x-2">
                 <i data-lucide="compass" class="w-5 h-5 text-indigo-400"></i>
-                <h3 class="text-lg font-bold text-white">Central Catalog & For You Discovery</h3>
+                <h3 class="text-lg font-bold text-white">Central Catalog &amp; For You Discovery</h3>
             </div>
             <div class="flex items-center gap-2">
                 <button type="button" id="catalog-tab-search" data-modal-action="switch-catalog-tab" data-tab="search" class="px-3 py-1.5 bg-indigo-600 !text-white rounded-lg text-xs font-bold shadow">🔍 Catalog Search</button>
@@ -480,7 +594,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                 <button type="button" data-modal-action="catalog-prefetch" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold">
                     Prefetch
                 </button>
-                <button type="button" data-close-modal="api-modal" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+                <button type="button" data-close-modal="api-modal" aria-label="Close catalog modal" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
             </div>
         </div>
         <div class="p-6 space-y-4 flex-1 overflow-y-auto">
@@ -496,7 +610,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                 <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950 p-3 rounded-xl border border-amber-500/30">
                     <div>
                         <p class="text-xs font-bold text-amber-300">✨ Because You Rated 8+... (Zero Auth)</p>
-                        <p id="foryou-seeds-bar" class="text-[11px] text-slate-400 mt-0.5">Powered by AniList & MangaBaka public similarity APIs; hides everything already in your vault.</p>
+                        <p id="foryou-seeds-bar" class="text-[11px] text-slate-400 mt-0.5">Powered by AniList &amp; MangaBaka public similarity APIs; hides everything already in your vault.</p>
                     </div>
                     <button type="button" data-modal-action="refresh-foryou" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 !text-white rounded-lg text-xs font-semibold shrink-0">
                         ↻ Refresh Picks
@@ -509,11 +623,11 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
 </div>
 
 <!-- 6. Backup, Safe Import, Bookmarklet, Batch Auto-Link, Domain Swapper, Health Scanner & File Enricher Modal -->
-<div id="data-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+<div id="data-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-label="Backup and Link Tools">
     <div class="mv-modal-card bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[92vh]">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
-            <h3 class="text-lg font-bold text-white">Backup, Import, Bookmarklet & Link Maintenance Tools</h3>
-            <button type="button" data-close-modal="data-modal" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+            <h3 class="text-lg font-bold text-white">Backup, Import, Bookmarklet &amp; Link Maintenance Tools</h3>
+            <button type="button" data-close-modal="data-modal" aria-label="Close backup and tools modal" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
         </div>
         <div class="p-6 space-y-6 overflow-y-auto flex-1">
             <!-- Export JSON & Excel -->
@@ -530,7 +644,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
 
             <!-- Import with Preview -->
             <div class="space-y-3 pt-4 border-t border-slate-800">
-                <h4 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Import File with Multi-Site Merge & Conflict Preview (Excel / CSV / JSON)</h4>
+                <h4 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Import File with Multi-Site Merge &amp; Conflict Preview (Excel / CSV / JSON)</h4>
                 <label class="flex flex-col items-center justify-center w-full h-24 border-2 border-slate-800 border-dashed rounded-xl cursor-pointer bg-slate-950 hover:border-indigo-500 transition-all">
                     <div class="flex flex-col items-center justify-center pt-3 pb-3 text-center px-4">
                         <i data-lucide="upload-cloud" class="w-6 h-6 text-slate-400 mb-1"></i>
@@ -543,11 +657,11 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                     <div id="import-preview-summary"></div>
                     <label class="flex items-center gap-2 text-xs text-emerald-300 font-semibold cursor-pointer pt-1">
                         <input type="checkbox" id="import-auto-enrich-checkbox" checked class="rounded text-emerald-500 focus:ring-0">
-                        <span>✨ Auto-fetch missing covers, genres, synopsis & totals (AniList / MangaBaka / MangaDex / MangaUpdates / MAL)</span>
+                        <span>✨ Auto-fetch missing covers, genres, synopsis &amp; totals (AniList / MangaBaka / MangaDex / MangaUpdates / MAL)</span>
                     </label>
                     <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-800">
                         <button type="button" data-modal-action="confirm-import" data-mode="preserve_local" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold shadow">
-                            ✓ Merge & Import (Keep Notes, Links & Max Progress)
+                            ✓ Merge &amp; Import (Keep Notes, Links &amp; Max Progress)
                         </button>
                         <button type="button" data-modal-action="confirm-import" data-mode="skip_existing" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold">
                             Import Only Brand-New Titles
@@ -559,17 +673,17 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                 </div>
             </div>
 
-            <!-- Option B Side Tool: Standalone File Enricher (Spits Out Enriched Excel / JSON Without Importing) -->
+            <!-- Option B Side Tool: Standalone File Enricher -->
             <details class="bg-slate-950 p-4 rounded-xl border border-purple-500/30 space-y-3">
                 <summary class="cursor-pointer text-xs font-bold uppercase tracking-wider text-purple-300 flex items-center justify-between">
                     <span>🧪 Side Tool: Enrich Excel / JSON File Only (Download Without Importing)</span>
-                    <span class="text-[10px] font-normal text-slate-400">Backfills AniList, MAL, MangaBaka & MangaUpdates IDs</span>
+                    <span class="text-[10px] font-normal text-slate-400">Backfills AniList, MAL, MangaBaka &amp; MangaUpdates IDs</span>
                 </summary>
                 <div class="pt-3 mt-2 border-t border-slate-800 space-y-3">
                     <p class="text-[11px] text-slate-400">Upload a scraped Excel (`.xlsx`, `.csv`) or `.json` file to backfill IDs, covers, alternate titles, and descriptions without modifying your live SQLite vault.</p>
                     <div class="flex flex-wrap items-center gap-2">
                         <label class="px-3 py-2 bg-purple-600 hover:bg-purple-500 !text-white rounded-lg text-xs font-semibold cursor-pointer shadow">
-                            📂 Upload & Enrich File
+                            📂 Upload &amp; Enrich File
                             <input type="file" id="enrich-only-file-input" accept=".json,.xlsx,.xls,.csv" class="hidden" />
                         </label>
                         <span id="enrich-only-status" class="text-xs text-slate-400">Ready — also available via CLI: <code class="text-purple-300">python cli.py enrich-file --input file.json</code></span>
@@ -581,7 +695,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                 </div>
             </details>
 
-            <!-- v7.0: 1-Click Browser Bookmarklet ("Send Current Tab to MediaVault") -->
+            <!-- 1-Click Browser Bookmarklet -->
             <div class="bg-slate-950 p-4 rounded-xl border border-indigo-500/35 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -606,7 +720,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                 </details>
             </div>
 
-            <!-- v7.0: Batch Auto-Link Finder Runner (Chunked 10-15 Titles with Live Progress) -->
+            <!-- Batch Auto-Link Finder Runner -->
             <div class="bg-slate-950 p-4 rounded-xl border border-cyan-500/35 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -636,9 +750,8 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                 </div>
             </div>
 
-            <!-- v7.0: Bulk Domain Migrator & Broken-Link Health Scanner -->
+            <!-- Bulk Domain Migrator & Broken-Link Health Scanner -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <!-- Bulk Domain Swapper -->
                 <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
                     <h4 class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
                         <i data-lucide="replace" class="w-4 h-4"></i> Bulk Domain Migrator
@@ -655,7 +768,6 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                     <div id="domain-migrate-preview" class="hidden text-[11px] bg-slate-900 border border-slate-800 rounded-lg p-2.5 space-y-1"></div>
                 </div>
 
-                <!-- Broken-Link Health Scanner -->
                 <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
                     <div class="flex items-center justify-between gap-2">
                         <h4 class="text-xs font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
@@ -675,7 +787,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
             <!-- Per-User Activity & Change History Log -->
             <div class="space-y-2 pt-4 border-t border-slate-800">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h4 class="text-xs font-semibold text-indigo-400 uppercase tracking-wider">Recent Vault Activity & Change History</h4>
+                    <h4 class="text-xs font-semibold text-indigo-400 uppercase tracking-wider">Recent Vault Activity &amp; Change History</h4>
                     <div class="flex flex-wrap items-center gap-2">
                         <button type="button" data-modal-action="undo-last-snapshot" class="px-2.5 py-1 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-semibold">
                             ↩ Undo Last Snapshot
