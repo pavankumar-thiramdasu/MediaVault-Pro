@@ -1,5 +1,5 @@
 // ============================================================================
-// MediaVault Pro v7.0 — Global State, CSRF API Client, Offline Sync & Storage
+// MediaVault Pro v7.1 — Global State, CSRF API Client, Offline Sync & Storage
 // (static/js/api.js)
 // ============================================================================
 
@@ -134,10 +134,10 @@ function updateOfflineStatusBanner() {
         if (isOfflineMode) {
             badge.innerText = offlinePendingCount > 0
                 ? `Offline (${offlinePendingCount} pending)`
-                : 'Offline Cache v7.0';
+                : 'Offline Cache v7.1';
             badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30';
         } else if (usePythonSQLite) {
-            badge.innerText = 'FastAPI SQLite v7.0';
+            badge.innerText = 'FastAPI SQLite v7.1';
             badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
         } else {
             badge.innerText = 'IndexedDB Mode';
@@ -246,7 +246,7 @@ function enterOfflineModeFromActiveSession(notifyUser = true) {
 async function loadHtmlPartials() {
     const container = document.getElementById('modals-root');
     if (!container || document.getElementById('users-modal')) return;
-    const partials = ['/static/modals-account.html?v=7.0', '/static/modals-vault.html?v=7.0'];
+    const partials = ['/static/modals-account.html?v=7.1', '/static/modals-vault.html?v=7.1'];
     for (const url of partials) {
         try {
             const res = await fetch(url);
@@ -596,6 +596,31 @@ async function handleRealAuthExpired() {
     if (typeof showLockOverlay === 'function') showLockOverlay(msg, false);
 }
 
+function resolveOfflineProgressMerge(freshItem, entry) {
+    const serverProg = Math.max(0, int(freshItem.progress));
+    const baseProg = Math.max(0, int(entry.baseProgress));
+    const targetProg = Math.max(0, int(entry.targetProgress));
+    const delta = (typeof entry.delta === 'number') ? entry.delta : (targetProg - baseProg);
+
+    // 1. Server did not change since offline snapshot -> apply local target (upward or downward)
+    if (serverProg === baseProg) {
+        return { progress: targetProg, conflict: false };
+    }
+
+    // 2. Explicit downward correction or direct chapter entry while server also changed
+    if (delta < 0 || entry.mode === 'direct') {
+        const serverUpdatedMs = Date.parse(freshItem.updated_at || '') || 0;
+        const localUpdatedMs = Number(entry.updatedAt || 0);
+        if (localUpdatedMs >= serverUpdatedMs) {
+            return { progress: targetProg, conflict: true, kept: 'local' };
+        }
+        return { progress: serverProg, conflict: true, kept: 'server' };
+    }
+
+    // 3. Both sides incremented upward -> keep the higher progress without double-counting
+    return { progress: Math.max(serverProg, targetProg), conflict: false };
+}
+
 async function flushOfflineProgressQueue(showFeedback = true) {
     if (!window.MVOffline || !currentUser || !usePythonSQLite || isOfflineMode) {
         return { synced: 0, skipped: true };
@@ -635,6 +660,7 @@ async function flushOfflineProgressQueue(showFeedback = true) {
 
         const mergedBatch = [];
         const syncedIds = [];
+        let conflictCount = 0;
 
         pending.forEach((entry) => {
             const fresh = serverMap.get(String(entry.id));
@@ -644,12 +670,9 @@ async function flushOfflineProgressQueue(showFeedback = true) {
             }
 
             const serverProg = Math.max(0, int(fresh.progress));
-            const baseProg = Math.max(0, int(entry.baseProgress));
-            const targetProg = Math.max(0, int(entry.targetProgress));
-
-            const mergedProg = (serverProg === baseProg)
-                ? targetProg
-                : Math.max(serverProg, targetProg);
+            const mergeRes = resolveOfflineProgressMerge(fresh, entry);
+            if (mergeRes.conflict) conflictCount += 1;
+            const mergedProg = mergeRes.progress;
 
             const mergedConsumed = String(entry.lastConsumedAt || '') > String(fresh.last_consumed_at || '')
                 ? entry.lastConsumedAt
@@ -704,13 +727,16 @@ async function flushOfflineProgressQueue(showFeedback = true) {
         if (typeof refreshUnreadFromVault === 'function') refreshUnreadFromVault();
         if (typeof renderApp === 'function') renderApp();
 
-        if (showFeedback && mergedBatch.length > 0) {
+        if (showFeedback && (mergedBatch.length > 0 || conflictCount > 0)) {
+            const conflictNote = conflictCount > 0
+                ? ` (${conflictCount} timestamp-resolved edit${conflictCount === 1 ? '' : 's'})`
+                : '';
             showToast(
-                `Synced ${mergedBatch.length} offline chapter update${mergedBatch.length === 1 ? '' : 's'} to SQLite!`,
+                `Synced ${mergedBatch.length} offline chapter update${mergedBatch.length === 1 ? '' : 's'} to SQLite${conflictNote}!`,
                 'success'
             );
         }
-        return { synced: mergedBatch.length };
+        return { synced: mergedBatch.length, conflicts: conflictCount };
     } catch (_) {
         offlineSyncInProgress = false;
         enterOfflineModeFromActiveSession(false);
@@ -920,12 +946,12 @@ async function getAllItemsFromDB() {
     });
 }
 
-async function saveProgressWithOfflineFallback(item, prevProgress) {
+async function saveProgressWithOfflineFallback(item, prevProgress, mode = 'delta') {
     if (isReadOnlyVault() || !item) return { ok: false };
 
     if (usePythonSQLite && isOfflineMode) {
         if (window.MVOffline && currentUser) {
-            await window.MVOffline.enqueueProgressChange(currentUser.id, item, prevProgress, item.progress);
+            await window.MVOffline.enqueueProgressChange(currentUser.id, item, prevProgress, item.progress, { mode });
             offlinePendingCount = await window.MVOffline.getPendingCount(currentUser.id);
             updateOfflineStatusBanner();
             startReconnectPolling();
@@ -943,7 +969,7 @@ async function saveProgressWithOfflineFallback(item, prevProgress) {
             });
             if (res.status === 401) {
                 if (window.MVOffline && currentUser) {
-                    await window.MVOffline.enqueueProgressChange(currentUser.id, item, prevProgress, item.progress);
+                    await window.MVOffline.enqueueProgressChange(currentUser.id, item, prevProgress, item.progress, { mode });
                 }
                 await handleRealAuthExpired();
                 return { ok: false, authExpired: true };
@@ -959,7 +985,7 @@ async function saveProgressWithOfflineFallback(item, prevProgress) {
             return { ok: false };
         } catch (_) {
             if (window.MVOffline && currentUser) {
-                await window.MVOffline.enqueueProgressChange(currentUser.id, item, prevProgress, item.progress);
+                await window.MVOffline.enqueueProgressChange(currentUser.id, item, prevProgress, item.progress, { mode });
                 offlinePendingCount = await window.MVOffline.getPendingCount(currentUser.id);
             }
             enterOfflineModeFromActiveSession(false);

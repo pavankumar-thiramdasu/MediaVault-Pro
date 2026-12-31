@@ -1,5 +1,5 @@
 // ============================================================================
-// MediaVault Pro v6.3 — IndexedDB Offline Snapshot, Sync Queue & Storage Guard
+// MediaVault Pro v7.1 — IndexedDB Offline Snapshot, Sync Queue & Storage Guard
 // (static/js/offline-store.js)
 // ============================================================================
 // Stores:
@@ -192,15 +192,17 @@
         return !!ok;
     }
 
-    // Coalesce multiple offline +/- taps on the same title while preserving its
-    // original baseProgress for conflict-safe non-destructive merging on reconnect.
-    async function enqueueProgressChange(userId, item, baseProgress, targetProgress) {
+    // Coalesce multiple offline +/- or direct edits on the same title while
+    // preserving its original baseProgress, net delta, and edit mode for
+    // conflict-safe merging on reconnect (including manual downward fixes).
+    async function enqueueProgressChange(userId, item, baseProgress, targetProgress, options = {}) {
         if (!userId || !item || !item.id) return false;
         const itemId = String(item.id);
         const uid = String(userId);
         const cleanBase = Math.max(0, parseInt(baseProgress, 10) || 0);
         const cleanTarget = Math.max(0, parseInt(targetProgress, 10) || 0);
         const consumedAt = item.last_consumed_at || new Date().toISOString().slice(0, 10);
+        const incomingMode = (options && options.mode === 'direct') ? 'direct' : 'delta';
 
         const ok = await runTx([STORE_QUEUE, STORE_SNAPSHOT], 'readwrite', (tx, setResult) => {
             const qStore = tx.objectStore(STORE_QUEUE);
@@ -219,6 +221,9 @@
                 const effectiveBase = (existing && existing.userId === uid)
                     ? existing.baseProgress
                     : cleanBase;
+                const effectiveMode = (incomingMode === 'direct' || (existing && existing.userId === uid && existing.mode === 'direct'))
+                    ? 'direct'
+                    : 'delta';
 
                 // Net-zero change (e.g., +1 then -1 back to starting chapter) -> unqueue
                 if (cleanTarget === effectiveBase) {
@@ -231,8 +236,10 @@
                     id: itemId,
                     userId: uid,
                     op: 'progress',
+                    mode: effectiveMode,
                     baseProgress: effectiveBase,
                     targetProgress: cleanTarget,
+                    delta: cleanTarget - effectiveBase,
                     lastConsumedAt: consumedAt,
                     title: String(item.title || ''),
                     updatedAt: Date.now(),

@@ -83,13 +83,6 @@ def create_app(test_config: dict = None) -> FastAPI:
             status_code=exc.status_code,
         )
 
-    # @app.exception_handler(RequestValidationError)
-    # async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    #     return JSONResponse(
-    #         {"error": "Invalid request payload", "detail": exc.errors()},
-    #         status_code=400,
-    #     )
-
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError):
         safe_errors = []
@@ -189,10 +182,20 @@ def create_app(test_config: dict = None) -> FastAPI:
                 f"connect-src {sw_connect_src};"
             )
             response.headers["Cache-Control"] = "no-cache"
-        else:
+        elif path == "/quick-link" or path.startswith("/api/oauth/callback/"):
             csp = (
                 "default-src 'self'; "
                 "script-src 'self' 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; "
+                "font-src 'self' data:; "
+                f"img-src {img_src}; "
+                "connect-src 'self'; "
+                "frame-ancestors 'self';"
+            )
+        else:
+            csp = (
+                "default-src 'self'; "
+                "script-src 'self'; "
                 "style-src 'self' 'unsafe-inline'; "
                 "font-src 'self' data:; "
                 f"img-src {img_src}; "
