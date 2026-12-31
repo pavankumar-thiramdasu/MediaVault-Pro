@@ -1617,3 +1617,377 @@ html:not(.dark) .mv-wrapped-hero {
     height: 8rem;
     padding-top: 8px;
 }
+
+/* ==========================================================================
+   MediaVault v7.1 — High-Contrast Active Filter Pills & Collapsible Sidebar Footer
+   ========================================================================== */
+.mv-pill-active-unread {
+    background: #0891b2 !important;
+    color: #ffffff !important;
+    border: 1px solid #22d3ee !important;
+    font-weight: 700;
+    box-shadow: 0 2px 10px rgba(6, 182, 212, 0.35);
+}
+
+.mv-pill-active-hiatus {
+    background: #f59e0b !important;
+    color: #0f172a !important;
+    border: 1px solid #fcd34d !important;
+    font-weight: 700;
+    box-shadow: 0 2px 10px rgba(245, 158, 11, 0.35);
+}
+
+.mv-sidebar-footer-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+
+.mv-sidebar-footer-actions.mv-sidebar-footer-stacked {
+    flex-direction: column;
+}
+
+.mv-sidebar-footer-actions.mv-sidebar-footer-stacked > button {
+    width: 100%;
+    flex: none;
+}
+
+/* ==========================================================================
+   MediaVault v7.1 — Smooth Slim Sidebar (64px <-> 224px), Bell Badge & Cover Polish
+   ========================================================================== */
+.mv-hidden-counters {
+    display: none !important;
+}
+
+.mv-sidebar {
+    width: 224px;
+    transform: translateX(-100%);
+    transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+                transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: width, transform;
+}
+
+.mv-sidebar.mv-sidebar-expanded {
+    transform: translateX(0);
+}
+
+@media (min-width: 768px) {
+    .mv-sidebar {
+        width: 64px;
+        transform: translateX(0);
+    }
+
+    .mv-sidebar.mv-sidebar-expanded {
+        width: 224px;
+    }
+}
+
+/* Lock nav icons at a steady 14px left inset so they center cleanly at 64px and never jump on open */
+#app-sidebar .sidebar-btn,
+#app-sidebar .type-nav-btn {
+    justify-content: flex-start !important;
+    padding-left: 14px !important;
+    padding-right: 12px !important;
+}
+
+@keyframes mvSidebarLabelIn {
+    0% {
+        opacity: 0;
+        transform: translateX(-6px);
+    }
+    100% {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+#app-sidebar.mv-sidebar-expanded .sidebar-label:not(.hidden) {
+    animation: mvSidebarLabelIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Compact Bell Corner Badge */
+.mv-header-bell-badge {
+    top: -4px;
+    right: -4px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: 9px;
+}
+
+/* Balanced Detail Modal Cover Size */
+#detail-img {
+    width: 76px !important;
+    height: 110px !important;
+    min-width: 76px;
+    max-width: 76px;
+}
+
+@media (min-width: 640px) {
+    #detail-img {
+        width: 96px !important;
+        height: 140px !important;
+        min-width: 96px;
+        max-width: 96px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mv-sidebar,
+    #app-sidebar.mv-sidebar-expanded .sidebar-label:not(.hidden) {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+
+/* ==========================================================================
+   MediaVault v7.1 — Solid Frosted Sticky Header & Fluid Sidebar Glide
+   ========================================================================== */
+body > div > header {
+    position: sticky;
+    top: 0;
+    z-index: 35 !important;
+    background: rgba(11, 15, 25, 0.94) !important;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 4px 18px rgba(2, 6, 23, 0.45);
+}
+
+html:not(.dark) body > div > header {
+    background: rgba(241, 245, 249, 0.94) !important;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+
+.mv-sidebar {
+    z-index: 40;
+    transition: width 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+                transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Fluid text/badge reveal on open & smooth collapse on close */
+#app-sidebar .sidebar-btn,
+#app-sidebar .type-nav-btn {
+    gap: 0 !important;
+    transition: gap 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+                background-color 0.16s ease,
+                color 0.16s ease !important;
+}
+
+#app-sidebar.mv-sidebar-expanded .sidebar-btn,
+#app-sidebar.mv-sidebar-expanded .type-nav-btn {
+    gap: 12px !important;
+}
+
+#app-sidebar span.sidebar-label,
+#app-sidebar svg.sidebar-label,
+#app-sidebar i.sidebar-label {
+    max-width: 0;
+    opacity: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    transform: translateX(-8px);
+    pointer-events: none;
+    transition: max-width 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+                opacity 0.2s ease,
+                transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#app-sidebar.mv-sidebar-expanded span.sidebar-label,
+#app-sidebar.mv-sidebar-expanded svg.sidebar-label,
+#app-sidebar.mv-sidebar-expanded i.sidebar-label {
+    max-width: 165px;
+    opacity: 1;
+    transform: translateX(0);
+    pointer-events: auto;
+    transition-delay: 0.04s;
+}
+
+#app-sidebar p.sidebar-label,
+#app-sidebar div.sidebar-label {
+    max-height: 0;
+    opacity: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    transform: translateX(-6px);
+    pointer-events: none;
+    transition: max-height 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+                opacity 0.2s ease,
+                transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#app-sidebar.mv-sidebar-expanded p.sidebar-label,
+#app-sidebar.mv-sidebar-expanded div.sidebar-label {
+    max-height: 44px;
+    opacity: 1;
+    transform: translateX(0);
+    pointer-events: auto;
+    transition-delay: 0.04s;
+}
+
+/* Remove old abrupt animation so both open and close use the same smooth curve */
+#app-sidebar.mv-sidebar-expanded .sidebar-label:not(.hidden) {
+    animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #app-sidebar .sidebar-btn,
+    #app-sidebar .type-nav-btn,
+    #app-sidebar .sidebar-label {
+        transition: none !important;
+    }
+}
+
+/* ==========================================================================
+   MediaVault v7.1 — Floating Hover-to-Expand Sidebar (Zero Content Reflow)
+   ========================================================================== */
+@media (min-width: 768px) {
+    /* Pin sidebar out of document flow so expanding NEVER resizes the card grid */
+    #app-sidebar.mv-sidebar {
+        position: fixed !important;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: 64px;
+        z-index: 45;
+        transform: translateX(0);
+        transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+                    box-shadow 0.24s ease;
+    }
+
+    /* Reserve a static 64px gutter for the collapsed icon rail */
+    #app-sidebar + div {
+        margin-left: 64px;
+    }
+
+    /* Expand smoothly on click-pin OR desktop hover */
+    #app-sidebar.mv-sidebar.mv-sidebar-expanded,
+    #app-sidebar.mv-sidebar:hover {
+        width: 224px;
+        box-shadow: 12px 0 36px rgba(2, 6, 23, 0.65);
+    }
+
+    html:not(.dark) #app-sidebar.mv-sidebar.mv-sidebar-expanded,
+    html:not(.dark) #app-sidebar.mv-sidebar:hover {
+        box-shadow: 10px 0 28px rgba(15, 23, 42, 0.14);
+    }
+
+    /* Reveal labels, badges & hide tooltips on hover just like click-pin */
+    #app-sidebar:hover .sidebar-btn,
+    #app-sidebar:hover .type-nav-btn {
+        gap: 12px !important;
+    }
+
+    #app-sidebar:hover span.sidebar-label,
+    #app-sidebar:hover svg.sidebar-label,
+    #app-sidebar:hover i.sidebar-label {
+        max-width: 165px;
+        opacity: 1;
+        transform: translateX(0);
+        pointer-events: auto;
+        transition-delay: 0.03s;
+    }
+
+    #app-sidebar:hover p.sidebar-label,
+    #app-sidebar:hover div.sidebar-label {
+        max-height: 44px;
+        opacity: 1;
+        transform: translateX(0);
+        pointer-events: auto;
+        transition-delay: 0.03s;
+    }
+
+    #app-sidebar:hover .sidebar-tooltip {
+        display: none !important;
+    }
+
+    /* Unstack Theme & Lock side-by-side when hovered */
+    #app-sidebar:hover #sidebar-footer-actions.mv-sidebar-footer-stacked {
+        flex-direction: row;
+    }
+
+    #app-sidebar:hover #sidebar-footer-actions.mv-sidebar-footer-stacked > button {
+        width: auto;
+        flex: 1;
+    }
+}
+
+/* ==========================================================================
+   MediaVault v7.1 — Tablet Click-Toggle Fix (Prevent Sticky :hover)
+   ========================================================================== */
+
+/* Only allow hover-expand on true mouse/trackpad desktops, not touch tablets */
+@media (hover: none), (pointer: coarse) {
+    #app-sidebar.mv-sidebar:not(.mv-sidebar-expanded) {
+        width: 64px !important;
+        box-shadow: none !important;
+    }
+}
+
+/* Tablet (768px - 1023px): show backdrop when expanded so tapping empty space closes it */
+@media (min-width: 768px) and (max-width: 1023px) {
+    #sidebar-backdrop:not(.hidden) {
+        display: block !important;
+        z-index: 40;
+    }
+}
+
+/* Keep desktop hover-expand strictly on wide fine-pointer screens */
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+    #app-sidebar.mv-sidebar:hover {
+        width: 224px;
+        box-shadow: 12px 0 36px rgba(2, 6, 23, 0.65);
+    }
+}
+/* ==========================================================================
+   MediaVault v7.1 — Tablet Sidebar Footer Visibility & Spacing Fix
+   ========================================================================== */
+#app-sidebar.mv-sidebar {
+    display: flex !important;
+    flex-direction: column !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    overflow: hidden !important;
+}
+
+/* Keep the nav list scrollable while pinning the Theme/Lock footer in view */
+#app-sidebar.mv-sidebar > div:first-child {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+}
+
+#app-sidebar.mv-sidebar > div:last-child {
+    flex-shrink: 0 !important;
+    padding-bottom: max(10px, env(safe-area-inset-bottom)) !important;
+}
+
+/* Keep Theme and Lock cleanly stacked when collapsed, and side-by-side when expanded */
+#app-sidebar.mv-sidebar:not(.mv-sidebar-expanded):not(:hover) #sidebar-footer-actions {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+}
+
+#app-sidebar.mv-sidebar.mv-sidebar-expanded #sidebar-footer-actions,
+#app-sidebar.mv-sidebar:hover #sidebar-footer-actions {
+    display: flex !important;
+    flex-direction: row !important;
+    gap: 6px !important;
+}
+
+#app-sidebar.mv-sidebar #sidebar-footer-actions > button {
+    min-width: 0 !important;
+    flex: 1 1 0 !important;
+}
+
+/* Prevent clipped "LIBRAF" / "VIEWS" headings during expand/collapse */
+#app-sidebar.mv-sidebar:not(.mv-sidebar-expanded):not(:hover) p.sidebar-label {
+    display: none !important;
+}

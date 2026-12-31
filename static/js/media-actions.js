@@ -562,6 +562,17 @@ function bindDeclarativeIndexEvents() {
     document.addEventListener('click', (e) => {
         // Close the "..." overflow menu when clicking outside of it
         const moreMenu = document.getElementById('more-actions-menu');
+        // Tablet (768px-1023px): tapping outside the expanded sidebar closes it
+        if (
+            isSidebarExpanded &&
+            window.innerWidth >= 768 &&
+            window.innerWidth < 1024 &&
+            !e.target.closest('#app-sidebar')
+        ) {
+            isSidebarExpanded = false;
+            applySidebarState();
+            return;
+        }
         if (
             moreMenu &&
             !moreMenu.classList.contains('hidden') &&
