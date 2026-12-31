@@ -9,8 +9,8 @@
 // - Security: NEVER caches /api/*, /quick-link, OAuth callbacks, or non-GET requests.
 // ============================================================================
 
-const SHELL_CACHE_VERSION = 'mediavault-shell-v7.0';
-const COVER_CACHE_VERSION = 'mediavault-covers-v7.0';
+const SHELL_CACHE_VERSION = 'mediavault-shell-v7.1';
+const COVER_CACHE_VERSION = 'mediavault-covers-v7.1';
 const MAX_COVER_ENTRIES = 450;
 const SHELL_FETCH_TIMEOUT_MS = 3500;
 const COVER_FETCH_TIMEOUT_MS = 10000;
@@ -37,7 +37,9 @@ const STATIC_SHELL_ASSETS = [
     '/static/js/sync.js',
     '/static/js/media-data.js',
     '/static/js/media-modals.js',
-    '/static/js/media.js'
+    '/static/js/media-filters.js',
+    '/static/js/media-cards.js',
+    '/static/js/media-actions.js'
 ];
 
 const ALLOWLIST_SET = new Set(STATIC_SHELL_ASSETS);
