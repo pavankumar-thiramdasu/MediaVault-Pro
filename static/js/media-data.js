@@ -1,11 +1,12 @@
 // ============================================================================
-// MediaVault Pro v7.0 — Backup, Import/Export, Option B File-Only Enricher,
+// MediaVault Pro v7.1 — Backup, Import/Export, Option B File-Only Enricher,
 // 1-Click Bookmarklet, Batch Auto-Link Runner, Domain Migrator & Link Health
 // (static/js/media-data.js)
 // ============================================================================
 
 let lastEnrichedSideItems = [];
 let batchAutoLinkRunning = false;
+let dataModalEventsBound = false;
 
 async function openDataModal() {
     document.getElementById('data-modal').classList.remove('hidden');
@@ -39,9 +40,9 @@ function populateBookmarkletSetup() {
     }
     if (tmPre) {
         tmPre.textContent = `// ==UserScript==
-// @name         Send Current Tab to MediaVault Pro v7.0
+// @name         Send Current Tab to MediaVault Pro v7.1
 // @namespace    mediavault-local
-// @version      7.0
+// @version      7.1
 // @description  1-click button to link Cloudflare-protected manga & anime pages to MediaVault
 // @match        https://qimanga.com/*
 // @match        https://asurascans.com/*
@@ -295,7 +296,7 @@ async function runBrokenLinkHealthScan() {
                         <p class="font-bold text-rose-300 truncate">${escapeHtml(b.title)} <span class="text-[10px] text-slate-400">(${escapeHtml(b.reason)})</span></p>
                         <p class="text-[10px] font-mono text-slate-500 truncate">${escapeHtml(b.url)}</p>
                     </div>
-                    <button type="button" onclick="closeDataModal(); openDetailModal('${escapeJsString(b.item_id)}');" class="px-2 py-1 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 rounded text-[10px] font-semibold shrink-0">Fix / Auto-Find</button>
+                    <button type="button" data-modal-action="open-detail-from-data" data-item-id="${escapeHtml(b.item_id)}" class="px-2 py-1 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 rounded text-[10px] font-semibold shrink-0">Fix / Auto-Find</button>
                 </div>
             `).join('');
         } else {
@@ -698,3 +699,81 @@ async function enrichMissingVaultMetadata() {
         showToast(`Enrichment request failed: ${err.message || err}`, 'error');
     }
 }
+
+// --- DELEGATED DATA MODAL EVENTS ---
+function bindDataModalDelegatedEvents() {
+    if (dataModalEventsBound) return;
+    dataModalEventsBound = true;
+
+    document.addEventListener('change', (e) => {
+        if (!e.target) return;
+        if (e.target.id === 'import-file-input') {
+            handleFileUpload(e);
+        } else if (e.target.id === 'enrich-only-file-input') {
+            handleEnrichFileOnlyUpload(e);
+        }
+    });
+
+    document.addEventListener('click', (e) => {
+        const actionEl = e.target.closest('[data-modal-action]');
+        if (!actionEl) return;
+        const action = actionEl.getAttribute('data-modal-action');
+
+        switch (action) {
+            case 'export-json':
+                exportJSON();
+                break;
+            case 'export-excel':
+                exportExcel();
+                break;
+            case 'apply-import':
+                confirmApplyImport(actionEl.getAttribute('data-mode') || 'preserve_local');
+                break;
+            case 'download-enriched':
+                downloadEnrichedSideFile(actionEl.getAttribute('data-format') || 'xlsx');
+                break;
+            case 'bookmarklet-drag-hint':
+                e.preventDefault();
+                showToast('Drag this button onto your browser bookmarks bar!', 'info');
+                break;
+            case 'copy-bookmarklet':
+                copyBookmarkletCode();
+                break;
+            case 'copy-tampermonkey': {
+                const pre = document.getElementById('mv-tampermonkey-code');
+                if (pre) copyToClipboard(pre.textContent || '');
+                break;
+            }
+            case 'run-batch-autolink':
+                runBatchAutoLinkFinder();
+                break;
+            case 'preview-domain-migration':
+                previewDomainMigrationUI();
+                break;
+            case 'apply-domain-migration':
+                applyDomainMigrationUI();
+                break;
+            case 'scan-link-health':
+                runBrokenLinkHealthScan();
+                break;
+            case 'undo-snapshot':
+                triggerUndoSnapshot();
+                break;
+            case 'enrich-missing':
+                enrichMissingVaultMetadata();
+                break;
+            case 'fix-broken-link': {
+                const itemId = actionEl.getAttribute('data-item-id');
+                if (itemId) {
+                    closeDataModal();
+                    openDetailModal(itemId);
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    });
+}
+
+bindDataModalDelegatedEvents();

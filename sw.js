@@ -36,7 +36,9 @@ const STATIC_SHELL_ASSETS = [
     '/static/js/catalog.js',
     '/static/js/sync.js',
     '/static/js/media-data.js',
-    '/static/js/media-modals.js',
+    '/static/js/modal-stats.js',
+    '/static/js/modal-detail.js',
+    '/static/js/modal-edit.js',
     '/static/js/media-filters.js',
     '/static/js/media-cards.js',
     '/static/js/media-actions.js'

@@ -1,5 +1,5 @@
 <!-- ==========================================================================
-     MediaVault Pro v7.0 — HTML Partial 2: Calendar, Stats + Heatmap, Edit,
+     MediaVault Pro v7.1 — HTML Partial 2: Calendar, Stats + Heatmap, Edit,
      Detail (Linked-ID Strip + Auto-Link Finder + Quicksearch), Catalog
      ("For You 8+") & Maintenance (Bookmarklet, Domain Swapper, Health & Enricher)
      ========================================================================== -->
@@ -12,7 +12,7 @@
                 <i data-lucide="calendar" class="w-5 h-5 text-indigo-400"></i>
                 <h3 class="text-lg font-bold text-white">Weekly Release Calendar & Airing Schedule</h3>
             </div>
-            <button type="button" onclick="closeCalendarModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+            <button type="button" data-close-modal="calendar-modal" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
         </div>
         <div class="p-6 overflow-y-auto flex-1">
             <div id="calendar-days-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"></div>
@@ -28,7 +28,7 @@
                 <i data-lucide="bar-chart-2" class="w-5 h-5 text-amber-400"></i>
                 <h3 class="text-lg font-bold text-white">Vault Statistics, Activity Heatmap & Score Distribution</h3>
             </div>
-            <button type="button" onclick="closeStatsModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+            <button type="button" data-close-modal="stats-modal" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
         </div>
         <div class="p-6 overflow-y-auto flex-1 space-y-6">
             <!-- 5-Category Counts -->
@@ -105,10 +105,10 @@
     <div class="mv-modal-card bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
             <h3 id="edit-modal-heading" class="text-lg font-bold text-white">Add New Title</h3>
-            <button type="button" onclick="closeEditModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+            <button type="button" data-close-modal="edit-modal" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
         </div>
 
-        <form id="edit-form" onsubmit="handleSaveItem(event)" class="p-6 overflow-y-auto flex-1 space-y-4">
+        <form id="edit-form" class="p-6 overflow-y-auto flex-1 space-y-4">
             <input type="hidden" id="edit-id">
             <input type="hidden" id="edit-anilist-id">
             <input type="hidden" id="edit-mal-id">
@@ -121,7 +121,7 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Category *</label>
-                    <select id="edit-type" onchange="populateEditStatusOptions(this.value)" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:border-indigo-500 focus:outline-none">
+                    <select id="edit-type" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:border-indigo-500 focus:outline-none">
                         <option value="anime">Anime</option>
                         <option value="manga">Manga & Manhwa</option>
                         <option value="novel">Light Novel & Web Novel</option>
@@ -156,10 +156,9 @@
             <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 space-y-2">
                 <div class="flex items-center gap-2">
                     <input type="text" id="edit-match-query"
-                           onkeydown="if(event.key==='Enter'){event.preventDefault(); searchMetadataForEditModal();}"
                            placeholder="Leave blank to search Primary Title, or type a shorter/alternate title..."
                            class="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:border-indigo-500 focus:outline-none">
-                    <button type="button" onclick="searchMetadataForEditModal()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shrink-0">
+                    <button type="button" data-modal-action="search-edit-metadata" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shrink-0">
                         🔍 Fetch Cover & Info
                     </button>
                 </div>
@@ -280,7 +279,7 @@
             <div>
                 <div class="flex items-center justify-between gap-2 mb-1">
                     <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider">Streaming / Reading & Wiki Links (one per line)</label>
-                    <button type="button" onclick="insertNextTemplatePlaceholder()" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold" title="Optional template placeholder for unlisted sites (e.g., https://site.com/title/ch-{next})">
+                    <button type="button" data-modal-action="insert-next-placeholder" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold" title="Optional template placeholder for unlisted sites (e.g., https://site.com/title/ch-{next})">
                         + Insert {next}
                     </button>
                 </div>
@@ -294,7 +293,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
             </div>
 
             <div class="pt-4 flex justify-end space-x-3 border-t border-slate-800">
-                <button type="button" onclick="closeEditModal()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-sm font-medium">Cancel</button>
+                <button type="button" data-close-modal="edit-modal" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-sm font-medium">Cancel</button>
                 <button type="submit" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-sm font-medium shadow-md">Save Entry</button>
             </div>
         </form>
@@ -305,9 +304,9 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
 <div id="detail-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
     <div class="mv-modal-card bg-slate-900 border border-slate-800 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
         <div id="detail-header-bg" class="p-4 sm:p-5 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border-b border-slate-800 relative shrink-0">
-            <button type="button" onclick="closeDetailModal()" class="absolute top-3 right-3 text-slate-400 hover:text-white p-1.5 rounded-lg bg-slate-900/60"><i data-lucide="x" class="w-5 h-5"></i></button>
+            <button type="button" data-close-modal="detail-modal" class="absolute top-3 right-3 text-slate-400 hover:text-white p-1.5 rounded-lg bg-slate-900/60"><i data-lucide="x" class="w-5 h-5"></i></button>
             <div class="flex flex-col sm:flex-row gap-4 items-start">
-                <img id="detail-img" src="" class="w-24 h-36 object-cover rounded-xl shadow-lg border border-slate-700/50 shrink-0" onerror="this.src='https://placehold.co/200x300/1e293b/94a3b8?text=No+Cover'">
+                <img id="detail-img" src="" class="w-24 h-36 object-cover rounded-xl shadow-lg border border-slate-700/50 shrink-0">
                 <div class="space-y-1.5 flex-1 min-w-0">
                     <div class="flex items-center space-x-2 flex-wrap gap-y-1">
                         <span id="detail-type-badge" class="px-2 py-0.5 text-xs font-bold uppercase rounded-md bg-indigo-600/30 text-indigo-300"></span>
@@ -334,10 +333,10 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
         </div>
 
         <div class="flex items-center space-x-1 px-4 sm:px-6 bg-slate-950 border-b border-slate-800 overflow-x-auto shrink-0">
-            <button type="button" onclick="switchDetailTab('overview')" id="detail-tab-btn-overview" class="px-4 py-2.5 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500">Overview</button>
-            <button type="button" onclick="switchDetailTab('characters')" id="detail-tab-btn-characters" class="px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white">Characters</button>
-            <button type="button" onclick="switchDetailTab('staff')" id="detail-tab-btn-staff" class="px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white">Staff / Authors</button>
-            <button type="button" onclick="switchDetailTab('stats')" id="detail-tab-btn-stats" class="px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white">Community Stats</button>
+            <button type="button" data-detail-tab="overview" id="detail-tab-btn-overview" class="px-4 py-2.5 text-xs font-semibold text-indigo-400 border-b-2 border-indigo-500">Overview</button>
+            <button type="button" data-detail-tab="characters" id="detail-tab-btn-characters" class="px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white">Characters</button>
+            <button type="button" data-detail-tab="staff" id="detail-tab-btn-staff" class="px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white">Staff / Authors</button>
+            <button type="button" data-detail-tab="stats" id="detail-tab-btn-stats" class="px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white">Community Stats</button>
         </div>
 
         <div class="p-5 overflow-y-auto flex-1 space-y-5">
@@ -374,7 +373,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                 <div>
                     <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                         <p class="text-xs font-semibold text-slate-400 uppercase">Streaming, Reading & Wiki Links</p>
-                        <button type="button" id="detail-auto-find-btn" onclick="runDetailAutoLinkFinder()" class="px-2.5 py-1 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 rounded-lg text-[11px] font-semibold flex items-center gap-1.5">
+                        <button type="button" id="detail-auto-find-btn" data-modal-action="run-detail-auto-link" class="px-2.5 py-1 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 rounded-lg text-[11px] font-semibold flex items-center gap-1.5">
                             <span>🔍 Auto-Find Links</span>
                         </button>
                     </div>
@@ -385,8 +384,8 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                         <div class="flex items-center justify-between gap-2">
                             <p class="text-xs font-bold text-cyan-300 uppercase tracking-wider">🔍 Auto-Link Finder Results</p>
                             <div class="flex items-center gap-2">
-                                <button type="button" onclick="runDetailAutoLinkFinder(true)" class="px-2 py-0.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 rounded text-[10px] font-semibold">Re-Scan (Ignore Cache)</button>
-                                <button type="button" onclick="document.getElementById('detail-auto-link-panel').classList.add('hidden')" class="text-slate-400 hover:text-white text-xs">✕</button>
+                                <button type="button" data-modal-action="run-detail-auto-link" data-force="1" class="px-2 py-0.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 rounded text-[10px] font-semibold">Re-Scan (Ignore Cache)</button>
+                                <button type="button" data-modal-action="close-detail-auto-link-panel" class="text-slate-400 hover:text-white text-xs">✕</button>
                             </div>
                         </div>
                         <div id="detail-auto-link-results" class="space-y-2.5 text-xs"></div>
@@ -408,7 +407,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
 
                     <div class="flex flex-wrap items-center gap-2">
                         <label for="detail-qs-title-select" class="text-[11px] font-semibold text-slate-400 uppercase shrink-0">Search Title:</label>
-                        <select id="detail-qs-title-select" onchange="refreshDetailQuicksearchLinks()"
+                        <select id="detail-qs-title-select"
                                 class="flex-1 min-w-0 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"></select>
                     </div>
 
@@ -417,16 +416,15 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                     <div id="detail-quick-add-box" class="pt-3 border-t border-slate-800 space-y-2">
                         <div class="flex flex-wrap items-center gap-2">
                             <input type="url" id="detail-quick-add-url"
-                                   onkeydown="if(event.key==='Enter'){event.preventDefault(); saveManualDetailLink(false);}"
                                    placeholder="Paste series URL or fan Wiki URL (e.g. https://...)"
                                    class="flex-1 min-w-0 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-200 focus:border-indigo-500 focus:outline-none font-mono">
-                            <button type="button" onclick="pasteAndSaveDetailLink('')" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 rounded-lg text-xs font-semibold shrink-0" title="Read URL from clipboard and save immediately">
+                            <button type="button" data-modal-action="paste-detail-link" data-site-name="" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 rounded-lg text-xs font-semibold shrink-0" title="Read URL from clipboard and save immediately">
                                 📋 Paste & Save
                             </button>
-                            <button type="button" onclick="saveManualDetailLink(false)" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shrink-0">
+                            <button type="button" data-modal-action="save-manual-detail-link" data-wiki="0" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shrink-0">
                                 + Save Link
                             </button>
-                            <button type="button" onclick="saveManualDetailLink(true)" class="px-2.5 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-xs font-semibold shrink-0" title="Save URL as a 📖 Wiki badge">
+                            <button type="button" data-modal-action="save-manual-detail-link" data-wiki="1" class="px-2.5 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-xs font-semibold shrink-0" title="Save URL as a 📖 Wiki badge">
                                 + Wiki
                             </button>
                         </div>
@@ -461,7 +459,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                 <button type="button" id="detail-sync-mangabaka-btn" class="px-3 py-2 bg-purple-600/20 text-purple-300 border border-purple-500/30 rounded-lg text-xs font-medium">Sync MangaBaka</button>
                 <button type="button" id="detail-sync-simkl-btn" class="px-3 py-2 bg-amber-600/20 text-amber-300 border border-amber-500/30 rounded-lg text-xs font-medium">Sync Simkl</button>
                 <button type="button" id="detail-sync-trakt-btn" class="px-3 py-2 bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded-lg text-xs font-medium">Sync Trakt</button>
-                <button type="button" onclick="closeDetailModal()" class="px-3 py-2 bg-slate-800 text-slate-300 rounded-lg text-xs font-medium">Close</button>
+                <button type="button" data-close-modal="detail-modal" class="px-3 py-2 bg-slate-800 text-slate-300 rounded-lg text-xs font-medium">Close</button>
                 <button type="button" id="detail-edit-btn" class="px-3 py-2 bg-indigo-600 !text-white rounded-lg text-xs font-medium flex items-center gap-1.5"><i data-lucide="edit" class="w-4 h-4"></i> Edit</button>
             </div>
         </div>
@@ -477,19 +475,19 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                 <h3 class="text-lg font-bold text-white">Central Catalog & For You Discovery</h3>
             </div>
             <div class="flex items-center gap-2">
-                <button type="button" id="catalog-tab-search" onclick="switchCatalogModalTab('search')" class="px-3 py-1.5 bg-indigo-600 !text-white rounded-lg text-xs font-bold shadow">🔍 Catalog Search</button>
-                <button type="button" id="catalog-tab-foryou" onclick="switchCatalogModalTab('foryou')" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-amber-300 border border-slate-800 rounded-lg text-xs font-semibold">✨ For You (8+ Rated)</button>
-                <button type="button" onclick="triggerCatalogPrefetch()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold">
+                <button type="button" id="catalog-tab-search" data-modal-action="switch-catalog-tab" data-tab="search" class="px-3 py-1.5 bg-indigo-600 !text-white rounded-lg text-xs font-bold shadow">🔍 Catalog Search</button>
+                <button type="button" id="catalog-tab-foryou" data-modal-action="switch-catalog-tab" data-tab="foryou" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-amber-300 border border-slate-800 rounded-lg text-xs font-semibold">✨ For You (8+ Rated)</button>
+                <button type="button" data-modal-action="catalog-prefetch" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold">
                     Prefetch
                 </button>
-                <button type="button" onclick="closeApiSearchModal()" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+                <button type="button" data-close-modal="api-modal" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
             </div>
         </div>
         <div class="p-6 space-y-4 flex-1 overflow-y-auto">
             <div id="catalog-search-panel" class="space-y-4">
                 <div class="flex gap-2">
-                    <input type="text" id="api-search-input" onkeydown="if(event.key==='Enter') searchOnlineApi()" placeholder="Search local SQLite catalog or online APIs (Anime, Novels, Marvel/DC, K-Drama)..." class="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
-                    <button type="button" onclick="searchOnlineApi()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-xl text-sm font-medium">Search</button>
+                    <input type="text" id="api-search-input" placeholder="Search local SQLite catalog or online APIs (Anime, Novels, Marvel/DC, K-Drama)..." class="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-white">
+                    <button type="button" data-modal-action="search-online-api" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-xl text-sm font-medium">Search</button>
                 </div>
                 <div id="api-results" class="space-y-3 pt-2"></div>
             </div>
@@ -500,7 +498,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                         <p class="text-xs font-bold text-amber-300">✨ Because You Rated 8+... (Zero Auth)</p>
                         <p id="foryou-seeds-bar" class="text-[11px] text-slate-400 mt-0.5">Powered by AniList & MangaBaka public similarity APIs; hides everything already in your vault.</p>
                     </div>
-                    <button type="button" onclick="loadForYouRecommendations(true)" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 !text-white rounded-lg text-xs font-semibold shrink-0">
+                    <button type="button" data-modal-action="refresh-foryou" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 !text-white rounded-lg text-xs font-semibold shrink-0">
                         ↻ Refresh Picks
                     </button>
                 </div>
@@ -515,16 +513,16 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
     <div class="mv-modal-card bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden my-8 flex flex-col max-h-[92vh]">
         <div class="bg-slate-950 p-4 border-b border-slate-800 flex justify-between items-center">
             <h3 class="text-lg font-bold text-white">Backup, Import, Bookmarklet & Link Maintenance Tools</h3>
-            <button type="button" onclick="closeDataModal()" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+            <button type="button" data-close-modal="data-modal" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
         </div>
         <div class="p-6 space-y-6 overflow-y-auto flex-1">
             <!-- Export JSON & Excel -->
             <div class="grid grid-cols-2 gap-3">
-                <button type="button" onclick="exportJSON()" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center space-x-3">
+                <button type="button" data-modal-action="export-json" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center space-x-3">
                     <i data-lucide="file-json" class="w-6 h-6 text-indigo-400"></i>
                     <div><p class="text-sm font-semibold text-slate-200">Export JSON</p><p class="text-xs text-slate-500">Full portable backup</p></div>
                 </button>
-                <button type="button" onclick="exportExcel()" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center space-x-3">
+                <button type="button" data-modal-action="export-excel" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center space-x-3">
                     <i data-lucide="file-spreadsheet" class="w-6 h-6 text-emerald-400"></i>
                     <div><p class="text-sm font-semibold text-slate-200">Export Excel</p><p class="text-xs text-slate-500">Spreadsheet (.xlsx)</p></div>
                 </button>
@@ -538,7 +536,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                         <i data-lucide="upload-cloud" class="w-6 h-6 text-slate-400 mb-1"></i>
                         <p class="text-xs text-slate-300 font-medium">Click to preview Excel (.xlsx, .csv) or JSON file before importing</p>
                     </div>
-                    <input type="file" id="import-file-input" accept=".json,.xlsx,.xls,.csv,.txt" onchange="handleFileUpload(event)" class="hidden" />
+                    <input type="file" id="import-file-input" accept=".json,.xlsx,.xls,.csv,.txt" class="hidden" />
                 </label>
 
                 <div id="import-preview-box" class="hidden bg-slate-950 p-4 rounded-xl border border-indigo-500/40 space-y-3">
@@ -548,13 +546,13 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                         <span>✨ Auto-fetch missing covers, genres, synopsis & totals (AniList / MangaBaka / MangaDex / MangaUpdates / MAL)</span>
                     </label>
                     <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-800">
-                        <button type="button" onclick="confirmApplyImport('preserve_local')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold shadow">
+                        <button type="button" data-modal-action="confirm-import" data-mode="preserve_local" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold shadow">
                             ✓ Merge & Import (Keep Notes, Links & Max Progress)
                         </button>
-                        <button type="button" onclick="confirmApplyImport('skip_existing')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold">
+                        <button type="button" data-modal-action="confirm-import" data-mode="skip_existing" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold">
                             Import Only Brand-New Titles
                         </button>
-                        <button type="button" onclick="confirmApplyImport('overwrite')" class="px-3 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-lg text-xs font-semibold">
+                        <button type="button" data-modal-action="confirm-import" data-mode="overwrite" class="px-3 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-lg text-xs font-semibold">
                             Overwrite All
                         </button>
                     </div>
@@ -572,13 +570,13 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                     <div class="flex flex-wrap items-center gap-2">
                         <label class="px-3 py-2 bg-purple-600 hover:bg-purple-500 !text-white rounded-lg text-xs font-semibold cursor-pointer shadow">
                             📂 Upload & Enrich File
-                            <input type="file" id="enrich-only-file-input" accept=".json,.xlsx,.xls,.csv" onchange="handleEnrichFileOnlyUpload(event)" class="hidden" />
+                            <input type="file" id="enrich-only-file-input" accept=".json,.xlsx,.xls,.csv" class="hidden" />
                         </label>
                         <span id="enrich-only-status" class="text-xs text-slate-400">Ready — also available via CLI: <code class="text-purple-300">python cli.py enrich-file --input file.json</code></span>
                     </div>
                     <div id="enrich-only-download-bar" class="hidden flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
-                        <button type="button" onclick="downloadEnrichedSideFile('xlsx')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold">⬇ Download Enriched Excel (.xlsx)</button>
-                        <button type="button" onclick="downloadEnrichedSideFile('json')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold">⬇ Download Enriched JSON (.json)</button>
+                        <button type="button" data-modal-action="download-enriched-file" data-format="xlsx" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-semibold">⬇ Download Enriched Excel (.xlsx)</button>
+                        <button type="button" data-modal-action="download-enriched-file" data-format="json" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold">⬇ Download Enriched JSON (.json)</button>
                     </div>
                 </div>
             </details>
@@ -593,17 +591,17 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                         <p class="text-[11px] text-slate-400 mt-0.5">Drag onto your bookmarks bar. Click it on <b>Qimanga, AsuraScans, MangaFire, or Anime Nexus</b> to attach the active tab in 1 click.</p>
                     </div>
                     <div class="flex items-center gap-2">
-                        <a id="mv-bookmarklet-drag-link" href="#" onclick="event.preventDefault(); showToast('Drag this button onto your browser bookmarks bar!', 'info');" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-bold shadow cursor-grab">
+                        <a id="mv-bookmarklet-drag-link" href="#" data-modal-action="bookmarklet-drag-hint" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-bold shadow cursor-grab">
                             📌 Send to MediaVault
                         </a>
-                        <button type="button" onclick="copyBookmarkletCode()" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-semibold">Copy Code</button>
+                        <button type="button" data-modal-action="copy-bookmarklet" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-semibold">Copy Code</button>
                     </div>
                 </div>
                 <details class="text-xs">
                     <summary class="cursor-pointer text-[11px] text-slate-400 hover:text-white font-semibold">Optional: Tampermonkey Userscript Snippet (Adds Floating Button on Reading Sites)</summary>
                     <div class="mt-2 space-y-2">
                         <pre id="mv-tampermonkey-code" class="bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-[10px] font-mono text-slate-300 overflow-x-auto max-h-40"></pre>
-                        <button type="button" onclick="copyToClipboard(document.getElementById('mv-tampermonkey-code').textContent)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[11px] font-semibold">📋 Copy Userscript</button>
+                        <button type="button" data-modal-action="copy-userscript" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[11px] font-semibold">📋 Copy Userscript</button>
                     </div>
                 </details>
             </div>
@@ -622,7 +620,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                             <input type="checkbox" id="batch-link-probe-sites" checked class="rounded text-cyan-500 focus:ring-0">
                             <span>Probe Reading Sites (Tier 2)</span>
                         </label>
-                        <button type="button" id="batch-link-run-btn" onclick="runBatchAutoLinkFinder()" class="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 !text-white rounded-lg text-xs font-semibold shadow">
+                        <button type="button" id="batch-link-run-btn" data-modal-action="run-batch-auto-link" class="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 !text-white rounded-lg text-xs font-semibold shadow">
                             🔍 Run Batch Finder
                         </button>
                     </div>
@@ -650,8 +648,8 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                         <input type="text" id="domain-old-input" placeholder="Old domain (e.g. asuracomic.net)" class="w-full px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white font-mono">
                         <input type="text" id="domain-new-input" placeholder="New domain (e.g. asurascans.com)" class="w-full px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white font-mono">
                         <div class="flex items-center gap-2">
-                            <button type="button" onclick="previewDomainMigrationUI()" class="flex-1 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold">🔍 Preview</button>
-                            <button type="button" onclick="applyDomainMigrationUI()" class="flex-1 px-3 py-1.5 bg-amber-600 hover:bg-amber-500 !text-white rounded-lg text-xs font-semibold shadow">⚡ Swap All</button>
+                            <button type="button" data-modal-action="preview-domain-migration" class="flex-1 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold">🔍 Preview</button>
+                            <button type="button" data-modal-action="apply-domain-migration" class="flex-1 px-3 py-1.5 bg-amber-600 hover:bg-amber-500 !text-white rounded-lg text-xs font-semibold shadow">⚡ Swap All</button>
                         </div>
                     </div>
                     <div id="domain-migrate-preview" class="hidden text-[11px] bg-slate-900 border border-slate-800 rounded-lg p-2.5 space-y-1"></div>
@@ -663,7 +661,7 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                         <h4 class="text-xs font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
                             <i data-lucide="activity" class="w-4 h-4"></i> Broken-Link Health Scanner
                         </h4>
-                        <button type="button" id="link-health-scan-btn" onclick="runBrokenLinkHealthScan()" class="px-2.5 py-1 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40 rounded-lg text-[11px] font-semibold">
+                        <button type="button" id="link-health-scan-btn" data-modal-action="run-link-health-scan" class="px-2.5 py-1 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40 rounded-lg text-[11px] font-semibold">
                             🩺 Scan Links
                         </button>
                     </div>
@@ -679,10 +677,10 @@ Wiki: https://...fandom.com/wiki/..." class="w-full px-3 py-2 bg-slate-950 borde
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <h4 class="text-xs font-semibold text-indigo-400 uppercase tracking-wider">Recent Vault Activity & Change History</h4>
                     <div class="flex flex-wrap items-center gap-2">
-                        <button type="button" onclick="triggerUndoSnapshot()" class="px-2.5 py-1 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-semibold">
+                        <button type="button" data-modal-action="undo-last-snapshot" class="px-2.5 py-1 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-semibold">
                             ↩ Undo Last Snapshot
                         </button>
-                        <button type="button" onclick="enrichMissingVaultMetadata()" class="px-2.5 py-1 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-lg text-[11px] font-semibold">
+                        <button type="button" data-modal-action="enrich-missing-vault" class="px-2.5 py-1 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-lg text-[11px] font-semibold">
                             ✨ Auto-Fill Missing Covers
                         </button>
                     </div>

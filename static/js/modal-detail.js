@@ -1,209 +1,15 @@
 // ============================================================================
-// MediaVault Pro v7.0 — Stats + Activity Heatmap, Detail (Linked-ID Strip,
-// Auto-Link Finder, Hiatus Toggle, Quicksearch & Adaptation) & Edit Modal
-// (static/js/media-modals.js)
+// MediaVault Pro v7.1 — Detail Modal, Linked-ID Strip, Auto-Link Finder,
+// Hiatus Toggle, Quicksearch & Anime Adaptation Lookup (static/js/modal-detail.js)
 // ============================================================================
 
 const ADAPTATION_CACHE_KEY = 'mv_anime_adaptation_cache_v1';
 const ADAPTATION_FOUND_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const ADAPTATION_MISS_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 
-let pendingEditExternalMeta = {};
 let lastDetailDiscoveryResult = null;
 
-function isCurrentlyOffline() {
-    return typeof isOfflineMode !== 'undefined' && !!isOfflineMode;
-}
-
-// ============================================================================
-// VAULT STATISTICS MODAL + ACTIVITY HEATMAP, STREAKS & 12-WEEK TREND
-// ============================================================================
-
-function openStatsModal() {
-    const activeItems = mediaItems.filter(i => !i.is_trashed);
-    document.getElementById('stat-total-anime').innerText = activeItems.filter(i => i.type === 'anime').length;
-    document.getElementById('stat-total-manga').innerText = activeItems.filter(i => i.type === 'manga').length;
-    if (document.getElementById('stat-total-novel')) {
-        document.getElementById('stat-total-novel').innerText = activeItems.filter(i => i.type === 'novel').length;
-    }
-    document.getElementById('stat-total-movies').innerText = activeItems.filter(i => i.type === 'movie').length;
-    document.getElementById('stat-total-tv').innerText = activeItems.filter(i => i.type === 'tv').length;
-
-    let totalEps = 0, totalChaps = 0, totalMinutes = 0, totalRewatches = 0;
-    const scoreDist = { 10: 0, 9: 0, 8: 0, 7: 0, 6: 0, 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
-    let scoredSum = 0, scoredCnt = 0;
-
-    activeItems.forEach(i => {
-        const p = int(i.progress || 0);
-        const rw = int(i.rewatch_count || 0);
-        totalRewatches += rw;
-        const multiplier = 1 + rw;
-
-        if (i.type === 'manga' || i.type === 'novel') {
-            totalChaps += p * multiplier;
-            totalMinutes += (p * multiplier) * 4;
-        } else if (i.type === 'movie') {
-            totalEps += p * multiplier;
-            totalMinutes += (p * multiplier) * 115;
-        } else {
-            totalEps += p * multiplier;
-            totalMinutes += (p * multiplier) * 24;
-        }
-
-        const sc = int(i.score || 0);
-        if (sc >= 1 && sc <= 10) {
-            scoreDist[sc] = (scoreDist[sc] || 0) + 1;
-            scoredSum += sc;
-            scoredCnt += 1;
-        }
-    });
-
-    const totalHours = Math.round(totalMinutes / 60);
-    const avgScore = scoredCnt > 0 ? (scoredSum / scoredCnt).toFixed(2) : '—';
-
-    const deepMetricsEl = document.getElementById('stat-deep-consumption-metrics');
-    if (deepMetricsEl) {
-        deepMetricsEl.innerHTML = `
-            <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
-                <p class="text-[10px] text-slate-400 uppercase font-semibold">Total Episodes Watched</p>
-                <p class="text-lg font-bold text-indigo-400 mt-0.5">${totalEps.toLocaleString()}</p>
-            </div>
-            <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
-                <p class="text-[10px] text-slate-400 uppercase font-semibold">Chapters / Vols Read</p>
-                <p class="text-lg font-bold text-purple-400 mt-0.5">${totalChaps.toLocaleString()}</p>
-            </div>
-            <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
-                <p class="text-[10px] text-slate-400 uppercase font-semibold">Est. Watch/Read Time</p>
-                <p class="text-lg font-bold text-emerald-400 mt-0.5">${totalHours.toLocaleString()} hrs <span class="text-[10px] text-slate-400 font-normal">(${(totalHours / 24).toFixed(1)}d)</span></p>
-            </div>
-            <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
-                <p class="text-[10px] text-slate-400 uppercase font-semibold">Avg Score • Rewatches</p>
-                <p class="text-lg font-bold text-amber-400 mt-0.5">★ ${avgScore} <span class="text-[10px] text-slate-400 font-normal">• 🔄 ${totalRewatches}</span></p>
-            </div>
-        `;
-    }
-
-    const scoreChartEl = document.getElementById('stat-score-distribution');
-    if (scoreChartEl) {
-        const maxScoreBucket = Math.max(1, ...Object.values(scoreDist));
-        scoreChartEl.innerHTML = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(star => {
-            const cnt = scoreDist[star] || 0;
-            const widthPct = Math.round((cnt / maxScoreBucket) * 100);
-            return `
-                <div class="flex items-center gap-2 text-xs">
-                    <span class="w-10 text-right font-bold text-amber-400">★ ${star}</span>
-                    <div class="flex-1 h-3 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
-                        <div class="h-full bg-gradient-to-r from-indigo-500 to-amber-400 transition-all" style="width: ${widthPct}%"></div>
-                    </div>
-                    <span class="w-8 text-[11px] text-slate-400 font-mono">${cnt}</span>
-                </div>
-            `;
-        }).join('');
-    }
-
-    const stCounts = {};
-    activeItems.forEach(i => { stCounts[i.status] = (stCounts[i.status] || 0) + 1; });
-    document.getElementById('stat-status-breakdown').innerHTML = Object.entries(stCounts).map(([st, cnt]) => `
-        <div class="bg-slate-900 p-3 rounded-lg border border-slate-800">
-            <p class="text-[11px] text-slate-400">${escapeHtml(st)}</p>
-            <p class="text-lg font-bold text-white mt-0.5">${cnt}</p>
-        </div>
-    `).join('') || '<p class="text-xs text-slate-500">No data</p>';
-
-    const genreCounts = {};
-    activeItems.forEach(i => (i.genres || []).forEach(g => { genreCounts[g] = (genreCounts[g] || 0) + 1; }));
-    document.getElementById('stat-genres-breakdown').innerHTML = Object.entries(genreCounts)
-        .sort((a, b) => b[1] - a[1])
-        .map(([g, c]) => `<span class="px-2.5 py-1 text-xs bg-slate-900 text-slate-300 border border-slate-800 rounded-lg">${escapeHtml(g)} (${c})</span>`)
-        .join('') || '<p class="text-xs text-slate-500">No genres</p>';
-
-    document.getElementById('stats-modal').classList.remove('hidden');
-    if (typeof lucide !== 'undefined') lucide.createIcons();
-    loadActivityHeatmapInStatsModal();
-}
-
-function closeStatsModal() {
-    closeModalById('stats-modal');
-}
-
-async function loadActivityHeatmapInStatsModal() {
-    const gridEl = document.getElementById('stat-activity-heatmap');
-    const summaryEl = document.getElementById('stat-heatmap-summary');
-    const trendEl = document.getElementById('stat-weekly-trend');
-    if (!gridEl) return;
-
-    if (!usePythonSQLite || isCurrentlyOffline()) {
-        gridEl.innerHTML = `<span class="text-xs text-slate-500 italic">Connect to SQLite server to load your yearly activity heatmap.</span>`;
-        return;
-    }
-
-    gridEl.innerHTML = `<span class="text-xs text-emerald-400 animate-pulse">Loading heatmap...</span>`;
-    try {
-        const res = await apiFetch('/api/stats/activity?days=182', { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = await res.json();
-
-        const dayMap = new Map();
-        (data.daily || []).forEach((d) => dayMap.set(d.date, d));
-
-        if (summaryEl) {
-            summaryEl.innerHTML = `
-                <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">🔥 Streak: ${int(data.current_streak)}d</span>
-                <span class="px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800 font-semibold">Best: ${int(data.longest_streak)}d</span>
-                <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">${int(data.total_units).toLocaleString()} units (${int(data.active_days)} active days)</span>
-            `;
-        }
-
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const start = new Date(today);
-        start.setDate(today.getDate() - 181);
-        start.setDate(start.getDate() - start.getDay());
-
-        const cells = [];
-        const cur = new Date(start);
-        while (cur <= today) {
-            const ymd = cur.toISOString().slice(0, 10);
-            const rec = dayMap.get(ymd);
-            const tot = rec ? int(rec.total) : 0;
-            const lvl = tot === 0 ? 0 : (tot <= 2 ? 1 : (tot <= 6 ? 2 : (tot <= 14 ? 3 : 4)));
-            const tip = rec
-                ? `${ymd}: ${tot} total (${rec.chapters || 0} ch, ${rec.episodes || 0} ep)`
-                : `${ymd}: No logged progress`;
-            cells.push(`<div class="mv-heatmap-cell mv-hm-${lvl}" title="${escapeHtml(tip)}"></div>`);
-            cur.setDate(cur.getDate() + 1);
-        }
-        gridEl.innerHTML = cells.join('');
-
-        if (trendEl && Array.isArray(data.weekly_trend)) {
-            const maxW = Math.max(1, ...data.weekly_trend.map((w) => int(w.total)));
-            trendEl.innerHTML = `
-                <div class="flex items-center justify-between mb-1.5">
-                    <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Weekly Chapters & Episodes Trend (Last 12 Weeks)</span>
-                    <span class="text-[10px] text-slate-500">${int(data.chapters_total)} ch • ${int(data.episodes_total)} ep</span>
-                </div>
-                <div class="mv-weekly-trend-grid">
-                    ${data.weekly_trend.map((w) => {
-                        const hPct = w.total > 0 ? Math.max(10, Math.round((w.total / maxW) * 100)) : 4;
-                        return `
-                            <div class="flex flex-col items-center gap-1 h-full justify-end" title="${escapeHtml(w.label)}: ${w.total} (${w.chapters} ch, ${w.episodes} ep)">
-                                <div class="w-full rounded-t bg-gradient-to-t from-indigo-600 to-emerald-400 transition-all" style="height:${hPct}%; opacity:${w.total > 0 ? 1 : 0.2}"></div>
-                                <span class="text-[8px] text-slate-500 truncate w-full text-center">${escapeHtml(w.label.split(' ')[1] || w.label)}</span>
-                            </div>
-                        `;
-                    }).join('')}
-                </div>
-            `;
-        }
-    } catch (_) {
-        gridEl.innerHTML = `<span class="text-xs text-slate-500 italic">Could not load activity heatmap.</span>`;
-    }
-}
-
-// ============================================================================
-// DETAIL MODAL: LINKED-ID PILL STRIP, OPT-IN AUTO-LINK FINDER & QUICKSEARCH
-// ============================================================================
-
+// --- LINKED-ID PILL STRIP ---
 function renderDetailLinkedIdsStrip(item) {
     const strip = document.getElementById('detail-linked-ids-strip');
     if (!strip || !item) return;
@@ -361,8 +167,8 @@ async function runDetailAutoLinkFinder(forceRefresh = false) {
                 ? '<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold uppercase">High Match</span>'
                 : '<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold uppercase">Verify</span>';
             return `
-                <label class="flex items-center justify-between gap-2 bg-slate-900 px-2.5 py-2 rounded-lg border border-slate-800 cursor-pointer hover:border-cyan-500/40">
-                    <div class="flex items-center gap-2 min-w-0 flex-1">
+                <div class="flex items-center justify-between gap-2 bg-slate-900 px-2.5 py-2 rounded-lg border border-slate-800 hover:border-cyan-500/40">
+                    <label class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
                         <input type="checkbox" class="detail-autolink-chk rounded text-cyan-500 focus:ring-0"
                                data-site-name="${escapeHtml(entry.site_name)}"
                                data-site-url="${escapeHtml(entry.url)}"
@@ -375,10 +181,10 @@ async function runDetailAutoLinkFinder(forceRefresh = false) {
                             </div>
                             <p class="text-[10px] text-slate-500 font-mono truncate">${escapeHtml(entry.url)}</p>
                         </div>
-                    </div>
+                    </label>
                     <a href="${escapeHtml(sanitizeExternalUrl(entry.url, '#'))}" target="_blank" rel="noopener noreferrer"
-                       onclick="event.stopPropagation()" class="px-2 py-1 bg-slate-950 hover:bg-slate-800 text-indigo-300 border border-slate-800 rounded text-[10px] font-semibold shrink-0">Open ↗</a>
-                </label>
+                       class="px-2 py-1 bg-slate-950 hover:bg-slate-800 text-indigo-300 border border-slate-800 rounded text-[10px] font-semibold shrink-0">Open ↗</a>
+                </div>
             `;
         };
 
@@ -412,7 +218,7 @@ async function runDetailAutoLinkFinder(forceRefresh = false) {
             html += `
                 <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
                     <span class="text-[10px] text-slate-400">Appends safely via <code>_merge_links()</code> (never overwrites existing links)</span>
-                    <button type="button" onclick="applySelectedDetailAutoLinks()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-bold shadow">
+                    <button type="button" data-modal-action="apply-detail-auto-links" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 !text-white rounded-lg text-xs font-bold shadow">
                         ✓ Save Selected Links
                     </button>
                 </div>
@@ -492,6 +298,7 @@ async function toggleDetailHiatusStatus(id) {
     );
 }
 
+// --- QUICKSEARCH & MANUAL / CLIPBOARD LINK ADD ---
 function getTitleVariantsForQuicksearch(item) {
     const out = [];
     const seen = new Set();
@@ -588,7 +395,7 @@ function refreshDetailQuicksearchLinks() {
                     </div>
                 </a>
                 ${!readOnly ? `
-                    <button type="button" onclick="pasteAndSaveDetailLink('${escapeJsString(site.name)}')"
+                    <button type="button" data-modal-action="paste-detail-link" data-site-name="${escapeHtml(site.name)}"
                             title="Paste copied ${escapeHtml(site.name)} URL from clipboard & save"
                             class="px-1.5 py-1 bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-indigo-300 border border-slate-800 rounded text-[10px] shrink-0">
                         📋
@@ -907,7 +714,7 @@ async function loadAnimeAdaptationInfo(item) {
     } catch (_) {}
 }
 
-// --- DETAIL MODAL & EDIT MODAL ---
+// --- DETAIL MODAL LIFECYCLE ---
 function refreshDetailShareBadge(item) {
     const sBadge = document.getElementById('detail-shared-badge');
     const sBtnText = document.getElementById('detail-toggle-share-text');
@@ -932,8 +739,18 @@ async function openDetailModal(id) {
     const autoLinkPanel = document.getElementById('detail-auto-link-panel');
     if (autoLinkPanel) autoLinkPanel.classList.add('hidden');
 
-    const fallbackCover = 'https://placehold.co/200x300';
-    document.getElementById('detail-img').src = sanitizeExternalUrl(item.thumbnail, fallbackCover);
+    const fallbackCover = 'https://placehold.co/200x300/1e293b/94a3b8?text=No+Cover';
+    const detailImg = document.getElementById('detail-img');
+    if (detailImg) {
+        if (!detailImg.dataset.errorBound) {
+            detailImg.dataset.errorBound = '1';
+            detailImg.addEventListener('error', () => {
+                if (detailImg.src !== fallbackCover) detailImg.src = fallbackCover;
+            });
+        }
+        detailImg.src = sanitizeExternalUrl(item.thumbnail, fallbackCover);
+    }
+
     document.getElementById('detail-title').innerText = item.title;
     const altC = document.getElementById('detail-alt-container');
     if (item.altTitles) {
@@ -1011,7 +828,7 @@ async function openDetailModal(id) {
             provBox.innerHTML = `
                 <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                     <span>Field Provenance: <code class="text-slate-300">${escapeHtml(provEntries.join(' • '))}</code></span>
-                    ${(item.anilistId || item.malId || item.mangabakaId) ? `<button type="button" onclick="restoreFieldToApiDefault('${escapeJsString(item.id)}', 'title')" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Reset Title to API</button>` : ''}
+                    ${(item.anilistId || item.malId || item.mangabakaId) ? `<button type="button" data-modal-action="restore-api-field" data-item-id="${escapeHtml(item.id)}" data-field="title" class="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Reset Title to API</button>` : ''}
                 </div>
             `;
             provBox.classList.remove('hidden');
@@ -1190,290 +1007,4 @@ function switchDetailTab(tab) {
             if (btn) btn.className = "px-4 py-2.5 text-xs font-semibold text-slate-400 hover:text-white";
         }
     });
-}
-
-function insertNextTemplatePlaceholder() {
-    const ta = document.getElementById('edit-links');
-    if (!ta) return;
-    const start = ta.selectionStart || ta.value.length;
-    const end = ta.selectionEnd || ta.value.length;
-    const token = '{next}';
-    ta.value = ta.value.slice(0, start) + token + ta.value.slice(end);
-    ta.focus();
-    ta.setSelectionRange(start + token.length, start + token.length);
-}
-
-function populateEditStatusOptions(type, selectedStatus = null) {
-    const sSel = document.getElementById('edit-status');
-    if (!sSel) return;
-    const statuses = getStatusesForType(type);
-    sSel.innerHTML = statuses.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
-    if (selectedStatus && statuses.includes(selectedStatus)) sSel.value = selectedStatus;
-}
-
-function openEditModal(id = null) {
-    if (isReadOnlyVault()) return;
-    if (isCurrentlyOffline()) {
-        showToast('Offline Mode — only +/- chapter updates queue offline. Reconnect Tailscale to add or edit entries.', 'info');
-        return;
-    }
-    document.getElementById('edit-form').reset();
-    pendingEditExternalMeta = {};
-
-    const matchBox = document.getElementById('edit-match-results');
-    if (matchBox) {
-        matchBox.innerHTML = '';
-        matchBox.classList.add('hidden');
-    }
-    const matchIn = document.getElementById('edit-match-query');
-    if (matchIn) matchIn.value = '';
-    editMatchCandidates = [];
-
-    if (id) {
-        const item = mediaItems.find(i => i.id === id);
-        if (item) {
-            document.getElementById('edit-modal-heading').innerText = 'Edit Entry';
-            document.getElementById('edit-id').value = item.id;
-            document.getElementById('edit-type').value = item.type || currentType;
-            populateEditStatusOptions(item.type || currentType, item.status);
-            document.getElementById('edit-anilist-id').value = item.anilistId || '';
-            document.getElementById('edit-mal-id').value = item.malId || '';
-            document.getElementById('edit-simkl-id').value = item.simklId || '';
-            document.getElementById('edit-trakt-id').value = item.traktId || '';
-            document.getElementById('edit-tmdb-id').value = item.tmdbId || '';
-            document.getElementById('edit-imdb-id').value = item.imdbId || '';
-            document.getElementById('edit-title').value = item.title || '';
-            document.getElementById('edit-alt-titles').value = item.altTitles || '';
-            document.getElementById('edit-thumbnail').value = item.thumbnail || '';
-            if (document.getElementById('edit-manual-hiatus')) {
-                document.getElementById('edit-manual-hiatus').value = String(int(item.manual_hiatus || 0));
-            }
-            document.getElementById('edit-progress').value = item.progress || 0;
-            document.getElementById('edit-total').value = item.total || 0;
-            if (document.getElementById('edit-progress-unit')) {
-                document.getElementById('edit-progress-unit').value = String(item.progress_unit || ((item.type === 'manga' || item.type === 'novel') ? 'chapters' : 'episodes')).toLowerCase().trim();
-            }
-            if (document.getElementById('edit-score')) document.getElementById('edit-score').value = item.score || 0;
-            if (document.getElementById('edit-rewatch-count')) document.getElementById('edit-rewatch-count').value = item.rewatch_count || 0;
-            if (document.getElementById('edit-release-season')) document.getElementById('edit-release-season').value = (item.release_season || '').toUpperCase();
-            if (document.getElementById('edit-season-year')) document.getElementById('edit-season-year').value = item.season_year || '';
-            if (document.getElementById('edit-notes')) document.getElementById('edit-notes').value = item.notes || '';
-            if (document.getElementById('edit-adaptation-note')) document.getElementById('edit-adaptation-note').value = item.adaptation_note || '';
-            if (document.getElementById('edit-drop-reason')) document.getElementById('edit-drop-reason').value = item.drop_reason || '';
-            document.getElementById('edit-genres').value = (item.genres || []).join(', ');
-            document.getElementById('edit-tags').value = (item.custom_tags || []).join(', ');
-            document.getElementById('edit-links').value = item.links || '';
-            document.getElementById('edit-description').value = item.description || '';
-            document.getElementById('edit-is-shared').checked = !!item.is_shared;
-            if (document.getElementById('edit-sync-locked')) document.getElementById('edit-sync-locked').checked = !!item.sync_locked;
-            if (document.getElementById('edit-local-only')) document.getElementById('edit-local-only').checked = !!item.local_only;
-        }
-    } else {
-        document.getElementById('edit-modal-heading').innerText = 'Add New Entry';
-        document.getElementById('edit-id').value = 'item-' + Date.now();
-        document.getElementById('edit-type').value = currentType;
-        populateEditStatusOptions(currentType);
-        if (document.getElementById('edit-manual-hiatus')) document.getElementById('edit-manual-hiatus').value = '0';
-        if (document.getElementById('edit-progress-unit')) {
-            document.getElementById('edit-progress-unit').value = (currentType === 'manga' || currentType === 'novel') ? 'chapters' : 'episodes';
-        }
-        if (document.getElementById('edit-score')) document.getElementById('edit-score').value = 0;
-        if (document.getElementById('edit-rewatch-count')) document.getElementById('edit-rewatch-count').value = 0;
-        if (document.getElementById('edit-release-season')) document.getElementById('edit-release-season').value = '';
-        if (document.getElementById('edit-season-year')) document.getElementById('edit-season-year').value = '';
-        if (document.getElementById('edit-notes')) document.getElementById('edit-notes').value = '';
-        if (document.getElementById('edit-adaptation-note')) document.getElementById('edit-adaptation-note').value = '';
-        if (document.getElementById('edit-drop-reason')) document.getElementById('edit-drop-reason').value = '';
-        document.getElementById('edit-is-shared').checked = false;
-        if (document.getElementById('edit-sync-locked')) document.getElementById('edit-sync-locked').checked = false;
-        if (document.getElementById('edit-local-only')) document.getElementById('edit-local-only').checked = false;
-    }
-    document.getElementById('edit-modal').classList.remove('hidden');
-}
-
-function closeEditModal() {
-    pendingEditExternalMeta = {};
-    closeModalById('edit-modal');
-}
-
-// --- EDIT MODAL: MULTI-SOURCE METADATA MATCHER ---
-let editMatchCandidates = [];
-
-async function searchMetadataForEditModal() {
-    if (isCurrentlyOffline()) {
-        showToast('Offline Mode — reconnect to Tailscale to search metadata.', 'info');
-        return;
-    }
-    const qInput = document.getElementById('edit-match-query');
-    const titleInput = document.getElementById('edit-title');
-    const typeInput = document.getElementById('edit-type');
-    const box = document.getElementById('edit-match-results');
-    if (!box) return;
-
-    const query = (qInput && qInput.value.trim()) || (titleInput && titleInput.value.trim()) || '';
-    const mtype = (typeInput && typeInput.value) || currentType;
-    if (!query) {
-        showToast('Enter a title to search!', 'error');
-        return;
-    }
-
-    box.classList.remove('hidden');
-    box.innerHTML = `<p class="text-[11px] text-indigo-400 p-2">Searching AniList, MangaBaka, Comick, MangaDex, MangaUpdates & MAL for "${escapeHtml(query)}"...</p>`;
-
-    try {
-        const res = await apiFetch(`/api/enrich/search?q=${encodeURIComponent(query)}&type=${encodeURIComponent(mtype)}`);
-        const rawText = await res.text();
-        let data = {};
-        try {
-            data = rawText ? JSON.parse(rawText) : {};
-        } catch (_) {
-            box.innerHTML = `<p class="text-[11px] text-red-400 p-2">Server returned HTTP ${res.status}</p>`;
-            return;
-        }
-        if (!res.ok) {
-            box.innerHTML = `<p class="text-[11px] text-red-400 p-2">${escapeHtml(data.error || 'Search failed')}</p>`;
-            return;
-        }
-
-        editMatchCandidates = data.items || [];
-        if (editMatchCandidates.length === 0) {
-            box.innerHTML = `<p class="text-[11px] text-slate-400 p-2">No matches found. Try typing fewer keywords or an alternate/Korean/Japanese title.</p>`;
-            return;
-        }
-
-        const fallbackCover = 'https://placehold.co/60x90/1e293b/94a3b8?text=No+Cover';
-        const badgeStyles = {
-            MangaBaka: 'bg-purple-500/20 text-purple-300',
-            MangaUpdates: 'bg-amber-500/20 text-amber-300',
-            Comick: 'bg-teal-500/20 text-teal-300',
-            MangaDex: 'bg-orange-500/20 text-orange-300',
-            MAL: 'bg-blue-500/20 text-blue-300',
-            AniList: 'bg-indigo-500/20 text-indigo-300'
-        };
-
-        box.innerHTML = editMatchCandidates.map((m, idx) => {
-            const safeThumb = escapeHtml(sanitizeExternalUrl(m.thumbnail, fallbackCover));
-            const hasDesc = Boolean(m.description && m.description.trim());
-            const badgeCls = badgeStyles[m.source_api] || 'bg-indigo-500/20 text-indigo-300';
-            return `
-                <div class="bg-slate-900 border border-slate-800 rounded-lg p-2 flex items-center gap-2.5">
-                    <img src="${safeThumb}" data-match-thumb="1" class="w-9 h-12 object-cover rounded shrink-0">
-                    <div class="min-w-0 flex-1">
-                        <div class="flex items-center gap-1.5 flex-wrap">
-                            <span class="px-1.5 py-0.5 text-[9px] font-bold uppercase rounded ${badgeCls}">${escapeHtml(m.source_api || 'API')}</span>
-                            <p class="text-xs font-bold text-white truncate">${escapeHtml(m.title)}</p>
-                            ${m.season_year ? `<span class="text-[10px] text-slate-400">(${int(m.season_year)})</span>` : ''}
-                        </div>
-                        <p class="text-[10px] text-slate-400 line-clamp-1">${escapeHtml(hasDesc ? m.description : 'No description available')}</p>
-                    </div>
-                    <button type="button" onclick="applyEditMatchCandidate(${idx})" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 !text-white rounded text-[11px] font-semibold shrink-0">
-                        Apply
-                    </button>
-                </div>
-            `;
-        }).join('');
-
-        box.querySelectorAll('img[data-match-thumb]').forEach(img => {
-            img.addEventListener('error', () => { img.src = fallbackCover; }, { once: true });
-        });
-    } catch (e) {
-        box.innerHTML = `<p class="text-[11px] text-red-400 p-2">Search request failed.</p>`;
-    }
-}
-
-function applyEditMatchCandidate(idx) {
-    const m = editMatchCandidates[idx];
-    if (!m) return;
-
-    if (m.thumbnail) document.getElementById('edit-thumbnail').value = m.thumbnail;
-    if (m.description) document.getElementById('edit-description').value = m.description;
-    if (m.genres && m.genres.length) {
-        const curGenres = document.getElementById('edit-genres').value.split(',').map(g => g.trim()).filter(Boolean);
-        const mergedGenres = Array.from(new Set([...curGenres, ...m.genres]));
-        document.getElementById('edit-genres').value = mergedGenres.join(', ');
-    }
-    if (m.total && (!parseInt(document.getElementById('edit-total').value, 10))) {
-        document.getElementById('edit-total').value = m.total;
-    }
-    if (m.anilistId) document.getElementById('edit-anilist-id').value = m.anilistId;
-    if (m.malId) document.getElementById('edit-mal-id').value = m.malId;
-    if (m.mangabakaId) pendingEditExternalMeta.mangabakaId = parseInt(m.mangabakaId, 10);
-    if (m.mangaupdatesId) pendingEditExternalMeta.mangaupdatesId = parseInt(m.mangaupdatesId, 10);
-    if (m.mu_enriched_at) pendingEditExternalMeta.mu_enriched_at = m.mu_enriched_at;
-    if (m.release_status) pendingEditExternalMeta.release_status = m.release_status;
-    if (m.adaptation_note && document.getElementById('edit-adaptation-note') && !document.getElementById('edit-adaptation-note').value.trim()) {
-        document.getElementById('edit-adaptation-note').value = m.adaptation_note;
-    }
-    if (m.season_year && !document.getElementById('edit-season-year').value) {
-        document.getElementById('edit-season-year').value = m.season_year;
-    }
-
-    const primaryLower = (document.getElementById('edit-title').value || '').trim().toLowerCase();
-    const altInput = document.getElementById('edit-alt-titles');
-    const existingAlts = new Set((altInput.value || '').split('|').map(s => s.trim()).filter(Boolean));
-    if (m.title && m.title.trim().toLowerCase() !== primaryLower) {
-        existingAlts.add(m.title.trim());
-    }
-    if (m.altTitles) {
-        String(m.altTitles).split('|').map(s => s.trim()).filter(Boolean).forEach(a => {
-            if (a.toLowerCase() !== primaryLower) existingAlts.add(a);
-        });
-    }
-    altInput.value = Array.from(existingAlts).join(' | ');
-
-    const box = document.getElementById('edit-match-results');
-    if (box) box.classList.add('hidden');
-    showToast(`Applied cover & metadata from ${m.source_api}! Click "Save Entry" to keep changes.`, 'success');
-}
-
-async function handleSaveItem(e) {
-    e.preventDefault();
-    if (isCurrentlyOffline()) {
-        showToast('Offline Mode — reconnect to Tailscale to save full entry edits.', 'info');
-        return;
-    }
-    const existing = mediaItems.find(i => i.id === document.getElementById('edit-id').value) || {};
-    const item = {
-        ...existing,
-        id: document.getElementById('edit-id').value,
-        type: document.getElementById('edit-type').value,
-        anilistId: document.getElementById('edit-anilist-id').value ? parseInt(document.getElementById('edit-anilist-id').value, 10) : null,
-        malId: document.getElementById('edit-mal-id').value ? parseInt(document.getElementById('edit-mal-id').value, 10) : null,
-        simklId: document.getElementById('edit-simkl-id').value ? parseInt(document.getElementById('edit-simkl-id').value, 10) : null,
-        traktId: document.getElementById('edit-trakt-id').value ? parseInt(document.getElementById('edit-trakt-id').value, 10) : null,
-        tmdbId: document.getElementById('edit-tmdb-id').value ? parseInt(document.getElementById('edit-tmdb-id').value, 10) : null,
-        imdbId: document.getElementById('edit-imdb-id').value.trim() || null,
-        mangabakaId: pendingEditExternalMeta.mangabakaId ?? existing.mangabakaId ?? null,
-        mangaupdatesId: pendingEditExternalMeta.mangaupdatesId ?? existing.mangaupdatesId ?? null,
-        mu_enriched_at: pendingEditExternalMeta.mu_enriched_at ?? existing.mu_enriched_at ?? '',
-        release_status: pendingEditExternalMeta.release_status || existing.release_status || '',
-        manual_hiatus: document.getElementById('edit-manual-hiatus') ? parseInt(document.getElementById('edit-manual-hiatus').value, 10) : int(existing.manual_hiatus || 0),
-        title: document.getElementById('edit-title').value.trim(),
-        altTitles: document.getElementById('edit-alt-titles').value.trim(),
-        thumbnail: document.getElementById('edit-thumbnail').value.trim(),
-        status: document.getElementById('edit-status').value,
-        progress: parseInt(document.getElementById('edit-progress').value, 10) || 0,
-        total: parseInt(document.getElementById('edit-total').value, 10) || 0,
-        progress_unit: document.getElementById('edit-progress-unit') ? document.getElementById('edit-progress-unit').value : 'episodes',
-        score: document.getElementById('edit-score') ? (parseInt(document.getElementById('edit-score').value, 10) || 0) : 0,
-        rewatch_count: document.getElementById('edit-rewatch-count') ? (parseInt(document.getElementById('edit-rewatch-count').value, 10) || 0) : 0,
-        release_season: document.getElementById('edit-release-season') ? document.getElementById('edit-release-season').value : (existing.release_season || ''),
-        season_year: document.getElementById('edit-season-year') ? (parseInt(document.getElementById('edit-season-year').value, 10) || 0) : (existing.season_year || 0),
-        notes: document.getElementById('edit-notes') ? document.getElementById('edit-notes').value.trim() : '',
-        adaptation_note: document.getElementById('edit-adaptation-note') ? document.getElementById('edit-adaptation-note').value.trim() : '',
-        drop_reason: document.getElementById('edit-drop-reason') ? document.getElementById('edit-drop-reason').value.trim() : '',
-        genres: document.getElementById('edit-genres').value.split(',').map(g => g.trim()).filter(Boolean),
-        custom_tags: document.getElementById('edit-tags').value.split(',').map(t => t.trim()).filter(Boolean),
-        links: document.getElementById('edit-links').value.trim(),
-        description: document.getElementById('edit-description').value.trim(),
-        is_shared: document.getElementById('edit-is-shared').checked,
-        sync_locked: document.getElementById('edit-sync-locked') ? document.getElementById('edit-sync-locked').checked : false,
-        local_only: document.getElementById('edit-local-only') ? document.getElementById('edit-local-only').checked : false
-    };
-    pendingEditExternalMeta = {};
-    await saveItemToDB(item);
-    await loadItems();
-    renderApp();
-    closeEditModal();
-    showToast('Saved to your personal vault!', 'success');
 }
