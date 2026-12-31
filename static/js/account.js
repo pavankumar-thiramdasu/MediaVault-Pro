@@ -1,7 +1,9 @@
 // ============================================================================
-// MediaVault Pro v6.3 — Auth, Sharing, Admin Panel, Offline Wipe & Network UI
-// (static/js/account.js)
+// MediaVault Pro v7.1 — Auth, Sharing, Admin Panel, Offline Wipe, Network UI
+// & Delegated Account/Sync Modal Event Router (static/js/account.js)
 // ============================================================================
+
+let accountModalEventsBound = false;
 
 function showLockOverlay(errorText = '', isFirstRunSetup = false) {
     const overlay = document.getElementById('auth-lock-overlay');
@@ -518,7 +520,7 @@ async function refreshUsersModalData() {
                         <p class="text-xs font-bold text-white">${escapeHtml(u.username)}</p>
                         <p class="text-[11px] text-slate-400">${u.item_count || 0} shared title(s)</p>
                     </div>
-                    <button type="button" onclick="closeUsersModal(); switchVaultOwner('${escapeJsString(u.id)}');" class="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 !text-white rounded-lg text-xs font-semibold">
+                    <button type="button" data-account-action="view-shared-user" data-user-id="${escapeHtml(u.id)}" class="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 !text-white rounded-lg text-xs font-semibold">
                         View Shared List
                     </button>
                 </div>
@@ -548,12 +550,12 @@ async function refreshUsersModalData() {
                             </div>
                         </div>
                         <div class="flex flex-wrap items-center gap-1.5">
-                            <button type="button" onclick="adminResetUserPassword('${escapeJsString(u.id)}', '${escapeJsString(u.username)}')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-medium">Reset Password</button>
+                            <button type="button" data-account-action="admin-reset-password" data-user-id="${escapeHtml(u.id)}" data-username="${escapeHtml(u.username)}" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-medium">Reset Password</button>
                             ${!isSelf ? `
-                                <button type="button" onclick="adminToggleUserLock('${escapeJsString(u.id)}', ${!u.is_locked})" class="px-2.5 py-1 ${u.is_locked ? 'bg-emerald-600/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'} rounded-lg text-[11px] font-semibold">
+                                <button type="button" data-account-action="admin-toggle-lock" data-user-id="${escapeHtml(u.id)}" data-lock="${u.is_locked ? '0' : '1'}" class="px-2.5 py-1 ${u.is_locked ? 'bg-emerald-600/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'} rounded-lg text-[11px] font-semibold">
                                     ${u.is_locked ? 'Unlock' : 'Lock'}
                                 </button>
-                                <button type="button" onclick="adminDeleteUser('${escapeJsString(u.id)}', '${escapeJsString(u.username)}')" class="px-2.5 py-1 bg-red-500/20 text-red-300 rounded-lg text-[11px] font-semibold">Delete</button>
+                                <button type="button" data-account-action="admin-delete-user" data-user-id="${escapeHtml(u.id)}" data-username="${escapeHtml(u.username)}" class="px-2.5 py-1 bg-red-500/20 text-red-300 rounded-lg text-[11px] font-semibold">Delete</button>
                             ` : `<span class="text-[10px] text-slate-500 px-2">Current Admin</span>`}
                         </div>
                     </div>
@@ -569,9 +571,9 @@ async function refreshUsersModalData() {
                             <span class="text-slate-500 text-[10px] ml-2">${b.size_kb} KB • ${escapeHtml(b.created_at)}</span>
                         </div>
                         <div class="flex items-center gap-1.5">
-                            <button type="button" onclick="downloadAdminBackupSnapshot('${escapeJsString(b.filename)}', false)" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Download .enc</button>
-                            ${b.encrypted ? `<button type="button" onclick="downloadAdminBackupSnapshot('${escapeJsString(b.filename)}', true)" class="px-2 py-1 bg-slate-900 hover:bg-slate-800 text-slate-400 border border-slate-700 rounded text-[10px] font-medium" title="Requires explicit confirmation">Decrypt .db</button>` : ''}
-                            ${b.verified ? `<button type="button" onclick="restoreAdminBackupSnapshot('${escapeJsString(b.filename)}')" class="px-2 py-1 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded text-[10px] font-semibold">Restore</button>` : ''}
+                            <button type="button" data-account-action="admin-download-backup" data-filename="${escapeHtml(b.filename)}" data-decrypt="0" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[10px] font-semibold">Download .enc</button>
+                            ${b.encrypted ? `<button type="button" data-account-action="admin-download-backup" data-filename="${escapeHtml(b.filename)}" data-decrypt="1" class="px-2 py-1 bg-slate-900 hover:bg-slate-800 text-slate-400 border border-slate-700 rounded text-[10px] font-medium" title="Requires explicit confirmation">Decrypt .db</button>` : ''}
+                            ${b.verified ? `<button type="button" data-account-action="admin-restore-backup" data-filename="${escapeHtml(b.filename)}" class="px-2 py-1 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded text-[10px] font-semibold">Restore</button>` : ''}
                         </div>
                     </div>
                 `).join('') || '<p class="text-xs text-slate-500">No backup snapshots yet.</p>';
@@ -862,3 +864,191 @@ async function toggleTailscaleServeFromUI(action = 'start') {
         showToast(data.error || 'Failed', 'error');
     }
 }
+
+// --- DELEGATED EVENT ROUTER FOR ACCOUNT, NOTIFICATIONS, SYNC & NETWORK MODALS ---
+function bindAccountModalEvents() {
+    if (accountModalEventsBound) return;
+    accountModalEventsBound = true;
+
+    const pullMap = {
+        anilist: () => typeof pullFromAniList === 'function' && pullFromAniList(),
+        mal: () => typeof pullFromMAL === 'function' && pullFromMAL(),
+        comick: () => typeof pullFromComick === 'function' && pullFromComick(),
+        mangabaka: () => typeof pullFromMangaBaka === 'function' && pullFromMangaBaka(),
+        simkl: () => typeof pullFromSimkl === 'function' && pullFromSimkl(),
+        trakt: () => typeof pullFromTrakt === 'function' && pullFromTrakt(),
+    };
+
+    const pushMap = {
+        anilist: () => typeof pushAllToAniList === 'function' && pushAllToAniList(),
+        mal: () => typeof pushAllToMAL === 'function' && pushAllToMAL(),
+        comick: () => typeof pushAllToComick === 'function' && pushAllToComick(),
+        mangabaka: () => typeof pushAllToMangaBaka === 'function' && pushAllToMangaBaka(),
+        simkl: () => typeof pushAllToSimkl === 'function' && pushAllToSimkl(),
+        trakt: () => typeof pushAllToTrakt === 'function' && pushAllToTrakt(),
+    };
+
+    const manualTokenMap = {
+        anilist: () => typeof saveAndVerifyToken === 'function' && saveAndVerifyToken(),
+        mal: () => typeof saveMalConfig === 'function' && saveMalConfig(),
+        comick: () => typeof saveComickConfig === 'function' && saveComickConfig(),
+        mangabaka: () => typeof saveMangaBakaConfig === 'function' && saveMangaBakaConfig(),
+        simkl: () => typeof saveSimklConfig === 'function' && saveSimklConfig(),
+        trakt: () => typeof saveTraktConfig === 'function' && saveTraktConfig(),
+    };
+
+    document.addEventListener('click', (e) => {
+        const actionEl = e.target.closest('[data-account-action]');
+        if (!actionEl) return;
+        const action = actionEl.getAttribute('data-account-action');
+
+        switch (action) {
+            case 'switch-notif-tab':
+                if (typeof switchNotificationsTab === 'function') {
+                    switchNotificationsTab(actionEl.getAttribute('data-tab') || 'all');
+                }
+                break;
+            case 'trigger-release-check':
+                if (typeof triggerReleaseCheck === 'function') {
+                    triggerReleaseCheck(actionEl.getAttribute('data-force') === '1');
+                }
+                break;
+            case 'clear-all-notifs':
+                if (typeof clearAllAppNotifications === 'function') clearAllAppNotifications();
+                break;
+            case 'lock-session':
+                lockVaultSession();
+                break;
+            case 'logout-all-devices':
+                logoutAllDevices();
+                break;
+            case 'bulk-share':
+                bulkShareItems(
+                    actionEl.getAttribute('data-mode') || 'all',
+                    actionEl.getAttribute('data-status') || null
+                );
+                break;
+            case 'change-own-username':
+                changeOwnUsername();
+                break;
+            case 'change-own-password':
+                changeOwnPassword();
+                break;
+            case 'view-shared-user': {
+                const uid = actionEl.getAttribute('data-user-id');
+                closeUsersModal();
+                if (uid) switchVaultOwner(uid);
+                break;
+            }
+            case 'trigger-admin-backup':
+                triggerAdminDBSnapshot();
+                break;
+            case 'clear-admin-error-logs':
+                clearAdminErrorLogs();
+                break;
+            case 'admin-reset-password': {
+                const uid = actionEl.getAttribute('data-user-id');
+                const uname = actionEl.getAttribute('data-username') || '';
+                if (uid) adminResetUserPassword(uid, uname);
+                break;
+            }
+            case 'admin-toggle-lock': {
+                const uid = actionEl.getAttribute('data-user-id');
+                const lockVal = actionEl.getAttribute('data-lock') === '1';
+                if (uid) adminToggleUserLock(uid, lockVal);
+                break;
+            }
+            case 'admin-delete-user': {
+                const uid = actionEl.getAttribute('data-user-id');
+                const uname = actionEl.getAttribute('data-username') || '';
+                if (uid) adminDeleteUser(uid, uname);
+                break;
+            }
+            case 'admin-download-backup': {
+                const fname = actionEl.getAttribute('data-filename');
+                const decrypt = actionEl.getAttribute('data-decrypt') === '1';
+                if (fname) downloadAdminBackupSnapshot(fname, decrypt);
+                break;
+            }
+            case 'admin-restore-backup': {
+                const fname = actionEl.getAttribute('data-filename');
+                if (fname) restoreAdminBackupSnapshot(fname);
+                break;
+            }
+            case 'sync-all-push':
+                if (typeof pushAllConnectedProviders === 'function') pushAllConnectedProviders();
+                break;
+            case 'sync-all-pull':
+                if (typeof pullAllConnectedProviders === 'function') pullAllConnectedProviders();
+                break;
+            case 'open-notif-system':
+                if (typeof openNotificationsModalView === 'function') openNotificationsModalView('system');
+                break;
+            case 'oauth-connect': {
+                const prov = actionEl.getAttribute('data-provider');
+                if (prov && typeof startOAuthLogin === 'function') startOAuthLogin(prov);
+                break;
+            }
+            case 'sync-dry-run': {
+                const prov = actionEl.getAttribute('data-provider');
+                const dir = actionEl.getAttribute('data-direction');
+                if (prov && dir && typeof previewSyncDryRun === 'function') previewSyncDryRun(prov, dir);
+                break;
+            }
+            case 'oauth-disconnect': {
+                const prov = actionEl.getAttribute('data-provider');
+                if (prov && typeof disconnectOAuthProvider === 'function') disconnectOAuthProvider(prov);
+                break;
+            }
+            case 'sync-pull': {
+                const prov = actionEl.getAttribute('data-provider');
+                if (prov && pullMap[prov]) pullMap[prov]();
+                break;
+            }
+            case 'sync-push': {
+                const prov = actionEl.getAttribute('data-provider');
+                if (prov && pushMap[prov]) pushMap[prov]();
+                break;
+            }
+            case 'save-server-oauth':
+                if (typeof saveServerOAuthConfig === 'function') saveServerOAuthConfig();
+                break;
+            case 'save-manual-token': {
+                const prov = actionEl.getAttribute('data-provider');
+                if (prov && manualTokenMap[prov]) manualTokenMap[prov]();
+                break;
+            }
+            case 'copy-input-value': {
+                const tid = actionEl.getAttribute('data-target-id');
+                const inp = tid ? document.getElementById(tid) : null;
+                if (inp && typeof copyToClipboard === 'function') copyToClipboard(inp.value);
+                break;
+            }
+            case 'toggle-tailscale-serve':
+                toggleTailscaleServeFromUI(actionEl.getAttribute('data-ts-action') || 'start');
+                break;
+            default:
+                break;
+        }
+    });
+
+    document.addEventListener('change', (e) => {
+        const target = e.target;
+        if (!target || !target.id) return;
+        if (target.id === 'share-my-list-checkbox') {
+            updateMyUserPreferences();
+        } else if (target.id === 'auto-sync-progress-checkbox') {
+            if (typeof toggleAutoSyncOnProgress === 'function') {
+                toggleAutoSyncOnProgress(target.checked);
+            }
+        }
+    });
+
+    document.addEventListener('submit', (e) => {
+        if (e.target && e.target.id === 'admin-create-user-form') {
+            adminCreateUser(e);
+        }
+    });
+}
+
+bindAccountModalEvents();
