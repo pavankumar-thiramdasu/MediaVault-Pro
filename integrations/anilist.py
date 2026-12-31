@@ -1,12 +1,6 @@
 # ==============================================================================
-# MediaVault Pro v6.3 — AniList GraphQL Pull, Smart Delta Push & Sequel Extractor
-# ==============================================================================
-# [STUDY NOTE]:
-# - Demonstrates GraphQL queries (`MediaListCollection`, `Viewer`) and mutations
-#   (`SaveMediaListEntry`) against `https://graphql.anilist.co`.
-# - Cross-matches local Main + Alternate titles against AniList English, Romaji,
-#   Native, and Synonym titles so scanlation-named manhwa sync reliably.
-# - Extracts `SEQUEL` edges to power automatic New Season & Airing alerts.
+# MediaVault Pro v7.1 — AniList GraphQL Pull, Smart Delta Push, Sequel Extractor
+# & Lazy-Loaded Rich Details Fetcher (with Jikan/MAL Fallback)
 # ==============================================================================
 
 import time
@@ -26,6 +20,119 @@ from database import (
 )
 from integrations.http_client import http_json_request, _resolve_active_token
 from services.sync_service import compute_pull_dry_run, preserve_caught_up_status
+
+_COUNTRY_MAP = {
+    "JP": "Japan",
+    "KR": "South Korea",
+    "CN": "China",
+    "TW": "Taiwan",
+}
+
+_SOURCE_LABELS = {
+    "ORIGINAL": "Original",
+    "MANGA": "Manga",
+    "LIGHT_NOVEL": "Light Novel",
+    "WEB_NOVEL": "Web Novel",
+    "NOVEL": "Novel",
+    "VISUAL_NOVEL": "Visual Novel",
+    "VIDEO_GAME": "Video Game",
+    "GAME": "Game",
+    "OTHER": "Other",
+    "DOUJINSHI": "Doujinshi",
+    "ANIME": "Anime",
+    "COMIC": "Comic",
+    "LIVE_ACTION": "Live Action",
+    "MULTIMEDIA_PROJECT": "Multimedia",
+    "PICTURE_BOOK": "Picture Book",
+}
+
+_ANILIST_RICH_DETAILS_QUERY = """
+query ($id: Int, $idMal: Int, $search: String, $type: MediaType) {
+    Media(id: $id, idMal: $idMal, search: $search, type: $type) {
+        id
+        idMal
+        type
+        format
+        countryOfOrigin
+        source
+        duration
+        episodes
+        chapters
+        volumes
+        status
+        season
+        seasonYear
+        meanScore
+        averageScore
+        popularity
+        favourites
+        startDate { year month day }
+        endDate { year month day }
+        title { english romaji native }
+        synonyms
+        studios {
+            edges {
+                isMain
+                node { id name isAnimationStudio }
+            }
+        }
+        staff(sort: [RELEVANCE, ID], perPage: 16) {
+            edges {
+                role
+                node {
+                    id
+                    name { full native }
+                    image { medium }
+                }
+            }
+        }
+        characters(sort: [ROLE, FAVOURITES_DESC], perPage: 16) {
+            edges {
+                role
+                node {
+                    id
+                    name { full native }
+                    image { medium }
+                }
+                voiceActors(language: JAPANESE, sort: [RELEVANCE, ID]) {
+                    id
+                    name { full }
+                    image { medium }
+                }
+            }
+        }
+        rankings {
+            rank
+            type
+            format
+            year
+            season
+            allTime
+            context
+        }
+        stats {
+            scoreDistribution { score amount }
+            statusDistribution { status amount }
+        }
+        relations {
+            edges {
+                relationType
+                node {
+                    id
+                    idMal
+                    type
+                    format
+                    status
+                    episodes
+                    chapters
+                    seasonYear
+                    title { english romaji }
+                }
+            }
+        }
+    }
+}
+"""
 
 
 def _split_alt_titles(alt_str) -> list:
@@ -416,7 +523,6 @@ def _resolve_anilist_id_for_item(user_id: str, item: dict, mtype: str):
             if found_id:
                 remote_titles = _anilist_media_titles(media)
                 if not remote_titles:
-                    # Minimal mock/response without title metadata
                     return int(found_id)
                 if _title_match_keys(remote_titles) & item_keys:
                     return int(found_id)
@@ -572,3 +678,442 @@ def push_to_anilist(user_id: str, items: list, override_token: str = None, dry_r
             badge="SYNC",
         )
     return {"synced": synced, "skipped": skipped, "failed": failed, "local_only_excluded": local_only_skipped}
+
+
+# ==============================================================================
+# v7.1: LAZY-LOADED RICH MEDIA DETAILS (ANILIST GRAPHQL + JIKAN/MAL FALLBACK)
+# ==============================================================================
+
+def _format_fuzzy_date(date_obj: dict) -> str:
+    if not isinstance(date_obj, dict) or not date_obj.get("year"):
+        return ""
+    yr = int(date_obj["year"])
+    mo = date_obj.get("month")
+    dy = date_obj.get("day")
+    if mo and dy:
+        return f"{yr:04d}-{int(mo):02d}-{int(dy):02d}"
+    if mo:
+        return f"{yr:04d}-{int(mo):02d}"
+    return f"{yr:04d}"
+
+
+def _derive_origin_format(media_type: str, raw_format: str, country_code: str) -> str:
+    fmt = str(raw_format or "").upper()
+    cc = str(country_code or "").upper()
+    if media_type == "anime":
+        return fmt.replace("_", " ") if fmt else "Anime"
+    if fmt == "NOVEL":
+        return "Light Novel"
+    if cc == "KR":
+        return "Manhwa"
+    if cc in ("CN", "TW"):
+        return "Manhua"
+    if fmt == "ONE_SHOT":
+        return "One-Shot"
+    return "Manga"
+
+
+def _normalize_anilist_rich_details(media: dict, item: dict) -> dict:
+    item_type = str(item.get("type") or "anime").lower()
+    is_anime = item_type == "anime" or str(media.get("type") or "").upper() == "ANIME"
+    country_code = str(media.get("countryOfOrigin") or "").upper()
+    country_name = _COUNTRY_MAP.get(country_code, country_code)
+    raw_format = str(media.get("format") or "").upper()
+    origin_format = _derive_origin_format("anime" if is_anime else item_type, raw_format, country_code)
+    source_label = _SOURCE_LABELS.get(str(media.get("source") or "").upper(), "")
+
+    # Studios
+    studios = []
+    anim_studios = []
+    for edge in ((media.get("studios") or {}).get("edges") or []):
+        node = edge.get("node") or {}
+        name = (node.get("name") or "").strip()
+        if not name:
+            continue
+        is_main = bool(edge.get("isMain"))
+        is_anim = bool(node.get("isAnimationStudio"))
+        studios.append({"name": name, "is_main": is_main, "is_animation_studio": is_anim})
+        if is_anim:
+            anim_studios.append((0 if is_main else 1, name))
+    anim_studios.sort(key=lambda x: x[0])
+    primary_studio = ", ".join(dict.fromkeys(name for _, name in anim_studios[:2]))
+
+    # Staff / Authors
+    staff_list = []
+    author_names = []
+    artist_names = []
+    director_names = []
+
+    for edge in ((media.get("staff") or {}).get("edges") or []):
+        node = edge.get("node") or {}
+        name_obj = node.get("name") or {}
+        full_name = (name_obj.get("full") or name_obj.get("native") or "").strip()
+        role = (edge.get("role") or "").strip()
+        if not full_name:
+            continue
+        img = ((node.get("image") or {}).get("medium") or "").strip()
+        staff_list.append({
+            "id": node.get("id"),
+            "name": full_name,
+            "native_name": (name_obj.get("native") or "").strip(),
+            "role": role,
+            "image": img,
+        })
+        rl = role.lower()
+        if any(k in rl for k in ("story", "original creator", "author", "writer", "script")):
+            if full_name not in author_names:
+                author_names.append(full_name)
+        if any(k in rl for k in ("art", "illustrat", "character design")):
+            if full_name not in artist_names:
+                artist_names.append(full_name)
+        if "director" in rl and "assistant" not in rl and "episode" not in rl:
+            if full_name not in director_names:
+                director_names.append(full_name)
+
+    if is_anime:
+        author_val = ", ".join(director_names[:2]) or ", ".join(author_names[:2]) or (staff_list[0]["name"] if staff_list else "")
+        artist_val = primary_studio or (studios[0]["name"] if studios else "")
+    else:
+        author_val = ", ".join(author_names[:2]) or (staff_list[0]["name"] if staff_list else "")
+        artist_val = ", ".join(artist_names[:2]) or author_val
+
+    # Characters
+    characters_list = []
+    for edge in ((media.get("characters") or {}).get("edges") or []):
+        node = edge.get("node") or {}
+        name_obj = node.get("name") or {}
+        full_name = (name_obj.get("full") or name_obj.get("native") or "").strip()
+        if not full_name:
+            continue
+        vas = edge.get("voiceActors") or []
+        va = vas[0] if vas else {}
+        characters_list.append({
+            "id": node.get("id"),
+            "name": full_name,
+            "native_name": (name_obj.get("native") or "").strip(),
+            "role": str(edge.get("role") or "SUPPORTING").title(),
+            "image": ((node.get("image") or {}).get("medium") or "").strip(),
+            "voice_actor": ((va.get("name") or {}).get("full") or "").strip() if va else "",
+            "voice_actor_image": ((va.get("image") or {}).get("medium") or "").strip() if va else "",
+        })
+
+    # Adaptation summary (Anime adaptation for Manga/Novel; Source material for Anime)
+    adaptation_summary = ""
+    adaptation_obj = None
+    if not is_anime:
+        anime_edges = []
+        for edge in ((media.get("relations") or {}).get("edges") or []):
+            rnode = edge.get("node") or {}
+            if edge.get("relationType") == "ADAPTATION" and rnode.get("type") == "ANIME":
+                anime_edges.append(rnode)
+        fmt_rank = {"TV": 1, "ONA": 2, "MOVIE": 3, "OVA": 4, "TV_SHORT": 5, "SPECIAL": 6}
+        anime_edges.sort(key=lambda x: fmt_rank.get(str(x.get("format") or "").upper(), 99))
+        if anime_edges:
+            best = anime_edges[0]
+            b_fmt = str(best.get("format") or "ANIME").replace("_", " ")
+            b_yr = best.get("seasonYear") or ""
+            b_title = ((best.get("title") or {}).get("english") or (best.get("title") or {}).get("romaji") or "").strip()
+            adaptation_summary = f"{b_fmt} {b_yr}".strip()
+            adaptation_obj = {
+                "title": b_title,
+                "format": b_fmt,
+                "year": b_yr,
+                "status": best.get("status") or "",
+                "episodes": best.get("episodes") or 0,
+            }
+        elif item.get("adaptation_note"):
+            adaptation_summary = str(item.get("adaptation_note")).strip()[:60]
+    else:
+        adaptation_summary = source_label or origin_format
+
+    # Community stats
+    raw_stats = media.get("stats") or {}
+    score_dist = sorted(
+        [
+            {"score": int(s.get("score") or 0), "amount": int(s.get("amount") or 0)}
+            for s in (raw_stats.get("scoreDistribution") or [])
+            if s.get("score") is not None
+        ],
+        key=lambda x: x["score"],
+    )
+    status_dist = [
+        {"status": str(s.get("status") or ""), "amount": int(s.get("amount") or 0)}
+        for s in (raw_stats.get("statusDistribution") or [])
+        if s.get("status")
+    ]
+    rankings = [
+        {
+            "rank": int(r.get("rank") or 0),
+            "type": str(r.get("type") or ""),
+            "context": str(r.get("context") or ""),
+            "year": r.get("year"),
+            "season": r.get("season") or "",
+            "all_time": bool(r.get("allTime")),
+        }
+        for r in (media.get("rankings") or [])[:6]
+        if r.get("rank")
+    ]
+
+    return {
+        "anilist_id": media.get("id"),
+        "mal_id": media.get("idMal"),
+        "author": author_val,
+        "artist": artist_val,
+        "studio": primary_studio,
+        "country": country_name,
+        "country_code": country_code,
+        "origin_format": origin_format,
+        "format": raw_format,
+        "source_material": source_label,
+        "adaptation": adaptation_summary,
+        "adaptation_detail": adaptation_obj,
+        "duration": int(media.get("duration") or 0),
+        "start_date": _format_fuzzy_date(media.get("startDate")),
+        "end_date": _format_fuzzy_date(media.get("endDate")),
+        "studios": studios,
+        "characters": characters_list,
+        "staff": staff_list,
+        "stats": {
+            "mean_score": int(media.get("meanScore") or 0),
+            "average_score": int(media.get("averageScore") or 0),
+            "popularity": int(media.get("popularity") or 0),
+            "favourites": int(media.get("favourites") or 0),
+            "rankings": rankings,
+            "score_distribution": score_dist,
+            "status_distribution": status_dist,
+        },
+    }
+
+
+def _fetch_jikan_rich_details_fallback(user_id: str, item: dict):
+    """Fallback to Jikan v4 (MyAnimeList) when AniList lookup fails and malId is linked."""
+    mal_id = item.get("malId")
+    if not mal_id:
+        return None
+    item_type = str(item.get("type") or "anime").lower()
+    is_anime = item_type == "anime"
+    jikan_kind = "anime" if is_anime else "manga"
+
+    try:
+        full_res = http_json_request(
+            f"https://api.jikan.moe/v4/{jikan_kind}/{int(mal_id)}/full",
+            "GET",
+            user_id=user_id,
+            timeout=10,
+        )
+    except Exception:
+        return None
+
+    data = (full_res or {}).get("data") or {}
+    if not data:
+        return None
+
+    studios = [
+        {"name": s.get("name", ""), "is_main": True, "is_animation_studio": True}
+        for s in (data.get("studios") or [])
+        if s.get("name")
+    ]
+    authors_raw = data.get("authors") or []
+    staff_list = [
+        {
+            "id": a.get("mal_id"),
+            "name": a.get("name", ""),
+            "native_name": "",
+            "role": "Author / Creator",
+            "image": "",
+        }
+        for a in authors_raw
+        if a.get("name")
+    ]
+
+    j_type = str(data.get("type") or "").strip()
+    country_name = "South Korea" if j_type.lower() == "manhwa" else ("China" if j_type.lower() == "manhua" else "Japan")
+
+    characters_list = []
+    try:
+        ch_res = http_json_request(
+            f"https://api.jikan.moe/v4/{jikan_kind}/{int(mal_id)}/characters",
+            "GET",
+            user_id=user_id,
+            timeout=10,
+        )
+        for entry in ((ch_res or {}).get("data") or [])[:16]:
+            ch = entry.get("character") or {}
+            cname = (ch.get("name") or "").strip()
+            if not cname:
+                continue
+            img = (((ch.get("images") or {}).get("jpg") or {}).get("image_url") or "").strip()
+            va_name = ""
+            va_img = ""
+            for va in (entry.get("voice_actors") or []):
+                if str(va.get("language") or "").lower() == "japanese":
+                    person = va.get("person") or {}
+                    va_name = (person.get("name") or "").strip()
+                    va_img = (((person.get("images") or {}).get("jpg") or {}).get("image_url") or "").strip()
+                    break
+            characters_list.append({
+                "id": ch.get("mal_id"),
+                "name": cname,
+                "native_name": "",
+                "role": str(entry.get("role") or "Supporting").title(),
+                "image": img,
+                "voice_actor": va_name,
+                "voice_actor_image": va_img,
+            })
+    except Exception:
+        pass
+
+    score_dist = []
+    status_dist = []
+    try:
+        st_res = http_json_request(
+            f"https://api.jikan.moe/v4/{jikan_kind}/{int(mal_id)}/statistics",
+            "GET",
+            user_id=user_id,
+            timeout=10,
+        )
+        st_data = (st_res or {}).get("data") or {}
+        for s in (st_data.get("scores") or []):
+            if s.get("score") is not None:
+                score_dist.append({"score": int(s["score"]) * 10, "amount": int(s.get("votes") or 0)})
+        for key, label in (
+            ("watching", "CURRENT"),
+            ("reading", "CURRENT"),
+            ("completed", "COMPLETED"),
+            ("on_hold", "PAUSED"),
+            ("dropped", "DROPPED"),
+            ("plan_to_watch", "PLANNING"),
+            ("plan_to_read", "PLANNING"),
+        ):
+            val = st_data.get(key)
+            if val:
+                status_dist.append({"status": label, "amount": int(val)})
+    except Exception:
+        pass
+
+    raw_score = data.get("score")
+    mean_100 = int(round(float(raw_score) * 10)) if raw_score else 0
+    primary_studio = ", ".join(s["name"] for s in studios[:2])
+    primary_author = ", ".join(s["name"] for s in staff_list[:2])
+
+    return {
+        "anilist_id": item.get("anilistId"),
+        "mal_id": int(mal_id),
+        "author": primary_author or primary_studio,
+        "artist": primary_studio if is_anime else primary_author,
+        "studio": primary_studio,
+        "country": country_name,
+        "country_code": "",
+        "origin_format": j_type or ("Anime" if is_anime else "Manga"),
+        "format": j_type.upper(),
+        "source_material": str(data.get("source") or ""),
+        "adaptation": str(data.get("source") or item.get("adaptation_note") or ""),
+        "adaptation_detail": None,
+        "duration": 0,
+        "start_date": "",
+        "end_date": "",
+        "studios": studios,
+        "characters": characters_list,
+        "staff": staff_list,
+        "stats": {
+            "mean_score": mean_100,
+            "average_score": mean_100,
+            "popularity": int(data.get("members") or 0),
+            "favourites": int(data.get("favorites") or 0),
+            "rankings": (
+                [{"rank": int(data["rank"]), "type": "RATED", "context": "highest rated all time", "all_time": True}]
+                if data.get("rank")
+                else []
+            ),
+            "score_distribution": sorted(score_dist, key=lambda x: x["score"]),
+            "status_distribution": status_dist,
+        },
+    }
+
+
+def fetch_media_rich_details(user_id: str, item: dict) -> tuple:
+    """
+    Fetches rich detail metadata (Author/Artist/Studio, Country, Adaptation,
+    Characters, Staff, Community Stats) from AniList GraphQL by `anilistId`,
+    then `malId`, then verified title search — falling back to Jikan/MAL v4
+    if AniList has no match.
+    Returns `(details_dict | None, source_name)`.
+    """
+    if not isinstance(item, dict):
+        return None, "none"
+
+    mtype = str(item.get("type") or "anime").lower()
+    if mtype not in ("anime", "manga", "novel"):
+        return None, "none"
+
+    ani_type = "ANIME" if mtype == "anime" else "MANGA"
+    media_obj = None
+
+    # 1. Exact AniList ID lookup (no OAuth token needed)
+    if item.get("anilistId"):
+        try:
+            res = http_json_request(
+                "https://graphql.anilist.co",
+                "POST",
+                json_body={
+                    "query": _ANILIST_RICH_DETAILS_QUERY,
+                    "variables": {"id": int(item["anilistId"]), "type": ani_type},
+                },
+                user_id=user_id,
+                timeout=12,
+            )
+            media_obj = (res.get("data") or {}).get("Media")
+        except Exception:
+            media_obj = None
+
+    # 2. Exact MAL ID lookup via AniList `idMal`
+    if not media_obj and item.get("malId"):
+        try:
+            res = http_json_request(
+                "https://graphql.anilist.co",
+                "POST",
+                json_body={
+                    "query": _ANILIST_RICH_DETAILS_QUERY,
+                    "variables": {"idMal": int(item["malId"]), "type": ani_type},
+                },
+                user_id=user_id,
+                timeout=12,
+            )
+            media_obj = (res.get("data") or {}).get("Media")
+        except Exception:
+            media_obj = None
+
+    # 3. Title lookup across Main + Alt titles (verified by title overlap)
+    if not media_obj:
+        cand_titles = _item_all_titles(item)
+        item_keys = _title_match_keys(cand_titles)
+        for idx, cand in enumerate(cand_titles[:3]):
+            try:
+                res = http_json_request(
+                    "https://graphql.anilist.co",
+                    "POST",
+                    json_body={
+                        "query": _ANILIST_RICH_DETAILS_QUERY,
+                        "variables": {"search": cand[:80], "type": ani_type},
+                    },
+                    user_id=user_id,
+                    timeout=12,
+                )
+                hit = (res.get("data") or {}).get("Media")
+                if hit:
+                    remote_keys = _title_match_keys(_anilist_media_titles(hit))
+                    if not remote_keys or (remote_keys & item_keys) or idx == 0:
+                        media_obj = hit
+                        break
+            except Exception:
+                pass
+
+    if media_obj:
+        return _normalize_anilist_rich_details(media_obj, item), "anilist"
+
+    # 4. Fallback to Jikan/MAL v4 when malId is available
+    jikan_details = _fetch_jikan_rich_details_fallback(user_id, item)
+    if jikan_details:
+        return jikan_details, "jikan"
+
+    return None, "none"

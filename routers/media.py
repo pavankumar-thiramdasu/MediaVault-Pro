@@ -1,6 +1,6 @@
 # ==============================================================================
-# MediaVault Pro v7.0 (FastAPI) — Media CRUD, Auto-Link Finder, Releases,
-# Unread Feed, Domain Migrator, Link Health, File Enricher & Heatmap Router
+# MediaVault Pro v7.1 (FastAPI) — Media CRUD, Auto-Link Finder, Releases,
+# Unread Feed, Domain Migrator, Link Health, File Enricher, Heatmap & Rich Details
 # ==============================================================================
 
 from fastapi import APIRouter, Request, Depends, Body
@@ -54,6 +54,7 @@ from services.media_service import (
     domain_migrate_workflow,
     check_links_health_workflow,
     activity_stats_workflow,
+    get_item_rich_details_workflow,
 )
 from services.sharing_service import get_vault_items_for_viewer
 
@@ -170,7 +171,7 @@ def api_vault_consistency(
     return consistency_check_workflow(user["id"], auto_repair=bool(payload.auto_repair))
 
 
-# --- v7.0: Auto-Link Finder, Bookmarklet, Releases, Unread, Domain Migrator & Heatmap ---
+# --- v7.0/v7.1: Auto-Link Finder, Bookmarklet, Releases, Unread, Domain Migrator, Heatmap & Rich Details ---
 @router.get("/api/items/probe-sites")
 def api_probe_sites(request: Request, user: dict = Depends(get_current_user)):
     mtype = (request.query_params.get("type") or "").strip().lower() or None
@@ -230,6 +231,13 @@ def api_quick_link(
 @router.get("/api/items/unread")
 def api_get_unread_items(user: dict = Depends(get_current_user)):
     return get_unread_items_workflow(user["id"])
+
+
+@router.get("/api/items/{item_id}/rich-details")
+def api_get_item_rich_details(item_id: str, request: Request, user: dict = Depends(get_current_user)):
+    force = request.query_params.get("force", "false").lower() == "true"
+    ok, res, status_code = get_item_rich_details_workflow(user["id"], item_id, force=force)
+    return JSONResponse(res, status_code=status_code)
 
 
 @router.post("/api/items/check-releases")

@@ -1,13 +1,14 @@
 # ==============================================================================
-# MediaVault Pro v7.0 — Schema Initialization, Safe Migrations & Indexes
+# MediaVault Pro v7.1 — Schema Initialization, Safe Migrations & Indexes
 # (database/migrations.py)
 # ==============================================================================
 # - Creates a verified encrypted backup (.db.enc) before running schema upgrades
 #   on an existing database.
-# - Automatically adds v7.0 columns (`manual_hiatus`, `latest_released`,
-#   `release_checked_at`) via safe idempotent ALTER TABLE statements on startup.
-# - Creates `consumption_log` (Activity Heatmap) and `link_discovery_cache`
-#   (Auto-Link Finder miss/hit cache) with ON DELETE CASCADE foreign keys.
+# - Automatically adds v7.0/v7.1 columns and tables via safe idempotent
+#   migrations on startup.
+# - Creates `consumption_log` (Activity Heatmap), `link_discovery_cache`
+#   (Auto-Link Finder cache), and `media_rich_details` (lazy-loaded AniList/MAL
+#   detail cache) with ON DELETE CASCADE foreign keys.
 # - Creates composite B-Tree indexes for fast vault filtering and analytics.
 # ==============================================================================
 
@@ -181,6 +182,17 @@ _V6_USER_FK_TABLE_SCHEMAS = {
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         )
     """,
+    "media_rich_details": """
+        CREATE TABLE media_rich_details__v6_new (
+            user_id TEXT NOT NULL,
+            item_id TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'anilist',
+            details_json TEXT NOT NULL DEFAULT '{}',
+            fetched_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, item_id),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """,
 }
 
 
@@ -228,10 +240,10 @@ def _database_needs_v6_migration(target_db: str) -> bool:
             return True
 
         cur.execute(
-            "SELECT version FROM schema_migrations WHERE version IN ('6.0', '6.1', '6.2', '6.3', '6.4', '7.0')"
+            "SELECT version FROM schema_migrations WHERE version IN ('6.0', '6.1', '6.2', '6.3', '6.4', '7.0', '7.1')"
         )
         versions = {r[0] for r in cur.fetchall()}
-        if "7.0" not in versions:
+        if "7.1" not in versions:
             return True
 
         for tbl_name in _V6_USER_FK_TABLE_SCHEMAS:
@@ -321,7 +333,7 @@ def _rebuild_v5_tables_without_foreign_keys(conn: sqlite3.Connection) -> list:
 def init_sqlite_db():
     """
     Initializes SQLite tables, enforces a verified encrypted backup before
-    migrating legacy databases, safely adds v7.0 columns and tables,
+    migrating legacy databases, safely adds v7.0/v7.1 columns and tables,
     encrypts plaintext OAuth secrets at rest, and creates B-tree indexes.
     """
     with DB_LOCK:
@@ -679,6 +691,17 @@ def init_sqlite_db():
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 )
             """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS media_rich_details (
+                    user_id TEXT NOT NULL,
+                    item_id TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'anilist',
+                    details_json TEXT NOT NULL DEFAULT '{}',
+                    fetched_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, item_id),
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            """)
 
             _rebuild_v5_tables_without_foreign_keys(conn)
             cur = conn.cursor()
@@ -699,6 +722,7 @@ def init_sqlite_db():
                 "CREATE INDEX IF NOT EXISTS idx_oauth_states_expires ON oauth_states (expires_at)",
                 "CREATE INDEX IF NOT EXISTS idx_consumption_user_date ON consumption_log (user_id, log_date DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_link_cache_user_item ON link_discovery_cache (user_id, item_id, checked_at)",
+                "CREATE INDEX IF NOT EXISTS idx_rich_details_user_item ON media_rich_details (user_id, item_id, fetched_at)",
             ]
             for idx_sql in indexes:
                 cur.execute(idx_sql)
@@ -741,7 +765,7 @@ def init_sqlite_db():
                 )
 
             now_iso = datetime.now(timezone.utc).isoformat()
-            for ver in ("6.0", "6.1", "6.2", "6.3", "6.4", "7.0"):
+            for ver in ("6.0", "6.1", "6.2", "6.3", "6.4", "7.0", "7.1"):
                 cur.execute(
                     "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
                     (ver, now_iso),

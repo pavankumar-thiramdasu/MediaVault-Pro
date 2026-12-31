@@ -1,9 +1,10 @@
 # ==============================================================================
-# MediaVault Pro v7.0 — Media Vault Business Workflow Service (services/media_service.py)
+# MediaVault Pro v7.1 — Media Vault Business Workflow Service (services/media_service.py)
 # ==============================================================================
 # Orchestrates CRUD, multi-source enrichment, file-only enrichment (Option B),
 # Auto-Link Finder, 1-Click Bookmarklet Quick-Link, Release Checker, Unread
-# list, Bulk Domain Migration, Broken-Link Health Scanner & Activity Heatmap.
+# list, Bulk Domain Migration, Broken-Link Health Scanner, Activity Heatmap
+# & Lazy-Loaded SQLite-Cached Rich Media Details.
 # ==============================================================================
 
 import difflib
@@ -29,6 +30,10 @@ from database.repositories.media import (
     _clean_match_title,
     _extract_title_variants,
     _safe_int,
+)
+from database.repositories.media.rich_details import (
+    get_rich_details_cache,
+    set_rich_details_cache,
 )
 from database.repositories.notifications import add_user_notification
 from integrations.enrichment import enrich_items_metadata
@@ -95,6 +100,38 @@ _DOMAIN_LABEL_MAP = {
 }
 
 _ANIME_DOMAINS = {"anidoor.me", "anime.nexus", "anikage.cc", "anix.com.pl"}
+
+
+def _empty_rich_details() -> dict:
+    return {
+        "anilist_id": None,
+        "mal_id": None,
+        "author": "",
+        "artist": "",
+        "studio": "",
+        "country": "",
+        "country_code": "",
+        "origin_format": "",
+        "format": "",
+        "source_material": "",
+        "adaptation": "",
+        "adaptation_detail": None,
+        "duration": 0,
+        "start_date": "",
+        "end_date": "",
+        "studios": [],
+        "characters": [],
+        "staff": [],
+        "stats": {
+            "mean_score": 0,
+            "average_score": 0,
+            "popularity": 0,
+            "favourites": 0,
+            "rankings": [],
+            "score_distribution": [],
+            "status_distribution": [],
+        },
+    }
 
 
 def _format_enrich_breakdown(stats: dict) -> str:
@@ -275,6 +312,81 @@ def restore_field_workflow(user_id: str, item_id: str, field_name: str) -> dict:
 def consistency_check_workflow(user_id: str, auto_repair: bool = True) -> dict:
     report = run_library_consistency_check(user_id, auto_repair=auto_repair)
     return {"success": True, "merged": report.get("total_repairs", 0), **report}
+
+
+# ==============================================================================
+# v7.1 WORKFLOW: LAZY-LOADED, SQLITE-CACHED RICH MEDIA DETAILS
+# ==============================================================================
+
+def get_item_rich_details_workflow(user_id: str, item_id: str, force: bool = False) -> tuple:
+    """
+    Returns `(ok, payload_dict, status_code)` for a vault item's rich metadata
+    (Author/Artist/Studio, Country, Adaptation, Characters, Staff, Community Stats).
+    Uses a 7-day SQLite cache and falls back to stale cache if offline/rate-limited.
+    """
+    all_items = get_all_items(user_id, include_archived=True, include_trashed=True)
+    item = next((i for i in all_items if str(i["id"]) == str(item_id)), None)
+    if not item:
+        return False, {"success": False, "error": "Item not found in vault."}, 404
+
+    if item.get("type") not in ("anime", "manga", "novel"):
+        return True, {
+            "success": True,
+            "available": False,
+            "cached": False,
+            "source": "none",
+            "fetched_at": "",
+            "details": _empty_rich_details(),
+            "message": "Rich AniList/MAL metadata is available for Anime, Manga, and Novels.",
+        }, 200
+
+    if not force:
+        cached = get_rich_details_cache(user_id, item["id"], ttl_days=7)
+        if cached and cached.get("details"):
+            return True, {
+                "success": True,
+                "available": True,
+                "cached": True,
+                "source": cached["source"],
+                "fetched_at": cached["fetched_at"],
+                "details": cached["details"],
+            }, 200
+        
+    from integrations.anilist import fetch_media_rich_details
+    details, source = fetch_media_rich_details(user_id, item)
+    if details:
+        fetched_at = set_rich_details_cache(user_id, item["id"], details, source=source)
+        return True, {
+            "success": True,
+            "available": True,
+            "cached": False,
+            "source": source,
+            "fetched_at": fetched_at,
+            "details": details,
+        }, 200
+
+    # Stale cache fallback if live fetch failed or timed out
+    stale = get_rich_details_cache(user_id, item["id"], ttl_days=None)
+    if stale and stale.get("details"):
+        return True, {
+            "success": True,
+            "available": True,
+            "cached": True,
+            "stale": True,
+            "source": stale["source"],
+            "fetched_at": stale["fetched_at"],
+            "details": stale["details"],
+        }, 200
+
+    return True, {
+        "success": True,
+        "available": False,
+        "cached": False,
+        "source": "none",
+        "fetched_at": "",
+        "details": _empty_rich_details(),
+        "message": "No rich Characters/Staff/Stats found on AniList or MAL for this title.",
+    }, 200
 
 
 # ==============================================================================
