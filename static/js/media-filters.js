@@ -22,6 +22,7 @@ function toggleFiltersPanel(forceState = null) {
         renderSmartListsBar();
     }
     updateFiltersActiveBadge();
+    if (isFiltersPanelOpen && typeof renderCollectionsFilterBar === 'function') renderCollectionsFilterBar();
     if (isFiltersPanelOpen && typeof lucide !== 'undefined') lucide.createIcons();
 }
 
@@ -35,6 +36,7 @@ function getActiveFilterCount() {
     if (currentTagFilter && currentTagFilter !== 'ALL') cnt += 1;
     if (selectedGenres && selectedGenres.size > 0) cnt += 1;
     if (int(currentMinScore) > 0) cnt += 1;
+    if (typeof currentCollectionFilter !== 'undefined' && currentCollectionFilter && currentCollectionFilter !== 'ALL') cnt += 1;
     return cnt;
 }
 
@@ -56,6 +58,10 @@ function updateFiltersActiveBadge() {
 }
 
 function resetAllFilters() {
+    if (typeof isTodayViewActive !== 'undefined') isTodayViewActive = false;
+    const statusBar = document.getElementById('library-status-bar');
+    if (statusBar) statusBar.classList.remove('hidden');
+
     currentStatusFilter = 'ALL';
     currentSiteFilter = 'ALL';
     currentSortBy = 'default';
@@ -66,6 +72,8 @@ function resetAllFilters() {
     hideHiatusMode = false;
     selectedGenres.clear();
     if (typeof activeSmartListId !== 'undefined') activeSmartListId = null;
+
+    if (typeof currentCollectionFilter !== 'undefined') currentCollectionFilter = 'ALL';
 
     const siteSel = document.getElementById('site-filter-select');
     if (siteSel) siteSel.value = 'ALL';
@@ -84,6 +92,7 @@ function resetAllFilters() {
     renderTagFilterPills();
     renderGenreFilterBar();
     if (typeof renderSmartListsBar === 'function') renderSmartListsBar();
+    if (typeof renderCollectionsFilterBar === 'function') renderCollectionsFilterBar();
     updateFiltersActiveBadge();
     renderApp();
     showToast('Filters reset to default', 'info');
@@ -275,6 +284,8 @@ function triggerTabCrossFade() {
 }
 
 function switchType(type, options = {}) {
+    if (typeof isTodayViewActive !== 'undefined') isTodayViewActive = false;
+
     const statusBar = document.getElementById('library-status-bar');
     if (statusBar) statusBar.classList.remove('hidden');
 
@@ -607,6 +618,8 @@ function getFilteredAndSortedItems() {
         if (int(currentMinScore) > 0 && int(i.score || 0) < int(currentMinScore)) {
             return false;
         }
+
+        if (typeof isItemInActiveCollection === 'function' && !isItemInActiveCollection(i.id)) return false;
 
         if (
             hideHiatusMode &&

@@ -42,6 +42,8 @@ const STATIC_SHELL_ASSETS = [
     '/static/js/media-filters.js',
     '/static/js/media-cards.js',
     '/static/js/palette-smartlists.js',
+    '/static/js/today.js',
+    '/static/js/collections.js',
     '/static/js/media-actions.js'
 ];
 

@@ -730,6 +730,7 @@ async function flushOfflineProgressQueue(showFeedback = true) {
         if (typeof updateCounts === 'function') updateCounts();
         if (typeof updateSharedCounterLabel === 'function') updateSharedCounterLabel();
         if (typeof refreshUnreadFromVault === 'function') refreshUnreadFromVault();
+        if (typeof loadUserCollections === 'function') loadUserCollections();
         if (typeof renderApp === 'function') renderApp();
 
         if (showFeedback && (mergedBatch.length > 0 || conflictCount > 0)) {

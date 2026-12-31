@@ -1479,6 +1479,8 @@ async function openDetailModal(id) {
     cloneBtn.onclick = () => copySharedItemToMyVault(item);
 
     document.getElementById('detail-genres').innerHTML = (item.genres || []).map(g => `<span class="px-2.5 py-1 text-xs bg-slate-950 border border-slate-800 text-slate-300 rounded-lg">${escapeHtml(g)}</span>`).join('') || '<span class="text-xs text-slate-500">None</span>';
+    
+    if (typeof renderDetailCollectionsSection === 'function') renderDetailCollectionsSection(item);
 
     renderDetailLinks(item);
     renderDetailQuicksearchSection(item);

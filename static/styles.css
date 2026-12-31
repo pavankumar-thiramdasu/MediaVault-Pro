@@ -1501,3 +1501,119 @@ html:not(.dark) .mv-progress-inline-input {
     color: #0f172a !important;
     border-color: #4f46e5 !important;
 }
+
+/* ==========================================================================
+   MediaVault v7.1 — Dedicated Today View & Cadence / Catch-Up Cards
+   ========================================================================== */
+.mv-today-card {
+    background: rgba(15, 23, 42, 0.78);
+    border: 1px solid #1e293b;
+    border-radius: 16px;
+    padding: 14px 16px;
+    box-shadow: 0 8px 24px -12px rgba(2, 6, 23, 0.55);
+}
+
+.mv-today-card-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 10px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid #1e293b;
+}
+
+.mv-today-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 6px;
+    border-radius: 10px;
+    transition: background-color 0.14s ease;
+}
+
+.mv-today-row + .mv-today-row {
+    border-top: 1px solid rgba(30, 41, 59, 0.85);
+}
+
+.mv-today-row:hover {
+    background: rgba(30, 41, 59, 0.45);
+}
+
+.mv-today-thumb {
+    width: 38px;
+    height: 54px;
+    min-width: 38px;
+    object-fit: cover;
+    border-radius: 8px;
+    border: 1px solid #334155;
+    flex-shrink: 0;
+}
+
+.mv-today-mini-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: #020617;
+    border: 1px solid #1e293b;
+    transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.mv-today-mini-row:hover {
+    border-color: #4f46e5;
+}
+
+@media (min-width: 1024px) {
+    .lg\:grid-cols-2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+html:not(.dark) .mv-today-card {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    box-shadow: 0 8px 20px -10px rgba(15, 23, 42, 0.12);
+}
+
+html:not(.dark) .mv-today-card-header,
+html:not(.dark) .mv-today-row + .mv-today-row {
+    border-color: #e2e8f0;
+}
+
+html:not(.dark) .mv-today-row:hover {
+    background: #f8fafc;
+}
+
+html:not(.dark) .mv-today-mini-row {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+/* ==========================================================================
+   MediaVault v7.1 — Yearly Wrapped Hero & 12-Month Pace Chart
+   ========================================================================== */
+.mv-wrapped-hero {
+    background: linear-gradient(135deg, rgba(49, 46, 129, 0.55), rgba(15, 23, 42, 0.92), rgba(88, 28, 135, 0.45));
+    border: 1px solid rgba(99, 102, 241, 0.4);
+    border-radius: 16px;
+    padding: 18px;
+}
+
+html:not(.dark) .mv-wrapped-hero {
+    background: linear-gradient(135deg, #eef2ff, #ffffff, #faf5ff);
+    border-color: #a5b4fc;
+}
+
+.mv-wrapped-monthly-grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 6px;
+    align-items: end;
+    height: 8rem;
+    padding-top: 8px;
+}
