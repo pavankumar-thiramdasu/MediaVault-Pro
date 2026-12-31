@@ -212,8 +212,7 @@ html:not(.dark) ::-webkit-scrollbar-track {
 }
 
 /* ==========================================================================
-   MediaVault v7.0 — Explicit Cover Corner Overlays & Weekly Trend Grid
-   (Works standalone without rebuilding tailwind-built.css)
+   MediaVault v7.1 — Explicit Cover Corner Overlays & Weekly Trend Grid
    ========================================================================== */
 .mv-card-cover-sheen {
     position: relative;
@@ -291,43 +290,41 @@ html:not(.dark) ::-webkit-scrollbar-track {
 }
 
 /* ==========================================================================
-   MediaVault v7.0 — Lightweight GPU-Composited 3D Card & Modal Polish
+   MediaVault v7.1 — Clean Card Lift (No 3D Tilt), Tab Cross-Fade & Modal Spring
    ========================================================================== */
 .mv-card-3d {
     transform: translateZ(0);
-    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-                box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-                border-color 0.2s ease;
-    will-change: transform;
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+                box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 0.18s ease;
 }
 
 @media (hover: hover) {
     .mv-card-3d:hover {
-        transform: perspective(900px) translateY(-4px) rotateX(1.8deg) scale(1.012);
-        box-shadow: 0 18px 34px -12px rgba(79, 70, 229, 0.36),
-                    0 6px 14px -6px rgba(2, 6, 23, 0.65);
+        transform: translateY(-3px);
+        box-shadow: 0 12px 26px -10px rgba(79, 70, 229, 0.32),
+                    0 4px 12px -4px rgba(2, 6, 23, 0.6);
     }
 
     html:not(.dark) .mv-card-3d:hover {
-        box-shadow: 0 16px 30px -10px rgba(79, 70, 229, 0.22),
-                    0 6px 14px -6px rgba(15, 23, 42, 0.14);
+        box-shadow: 0 12px 24px -8px rgba(79, 70, 229, 0.18),
+                    0 4px 10px -4px rgba(15, 23, 42, 0.12);
     }
 }
 
-.mv-card-cover-sheen::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(125deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 45%);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.25s ease;
-}
-
-@media (hover: hover) {
-    .mv-card-3d:hover .mv-card-cover-sheen::after {
+@keyframes mvTabCrossFade {
+    0% {
+        opacity: 0;
+        transform: translateY(4px);
+    }
+    100% {
         opacity: 1;
+        transform: translateY(0);
     }
+}
+
+.mv-tab-fade-in {
+    animation: mvTabCrossFade 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes mvModalSpringIn {
@@ -357,6 +354,7 @@ html:not(.dark) ::-webkit-scrollbar-track {
 @media (prefers-reduced-motion: reduce) {
     .mv-card-3d,
     .mv-card-3d:hover,
+    .mv-tab-fade-in,
     .mv-modal-card,
     .mv-theme-spin,
     .mv-progress-active::after {
@@ -364,6 +362,168 @@ html:not(.dark) ::-webkit-scrollbar-track {
         transition: none !important;
         transform: none !important;
     }
+}
+
+/* ==========================================================================
+   MediaVault v7.1 — Quiet Header, Popover Menus, Tools Drawer & Filters Panel
+   ========================================================================== */
+.mv-kbd-hint {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-size: 10px;
+    font-weight: 700;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: rgba(30, 41, 59, 0.85);
+    color: #94a3b8;
+    border: 1px solid #334155;
+    line-height: 1.2;
+}
+
+html:not(.dark) .mv-kbd-hint {
+    background: #f1f5f9;
+    color: #475569;
+    border-color: #cbd5e1;
+}
+
+.mv-popover-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 60;
+    min-width: 225px;
+    background: rgba(15, 23, 42, 0.98);
+    border: 1px solid #334155;
+    border-radius: 14px;
+    padding: 8px;
+    box-shadow: 0 18px 36px rgba(2, 6, 23, 0.72);
+    backdrop-filter: blur(10px);
+}
+
+html:not(.dark) .mv-popover-menu {
+    background: rgba(255, 255, 255, 0.98);
+    border-color: #cbd5e1;
+    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16);
+}
+
+.mv-menu-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 9px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #e2e8f0;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.mv-menu-item:hover {
+    background: #1e293b;
+    color: #ffffff;
+}
+
+html:not(.dark) .mv-menu-item {
+    color: #1e293b;
+}
+
+html:not(.dark) .mv-menu-item:hover {
+    background: #f1f5f9;
+    color: #0f172a;
+}
+
+.mv-header-bell-badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #e11d48;
+    color: #ffffff !important;
+    border: 2px solid #0b0f19;
+    box-shadow: 0 2px 8px rgba(225, 29, 72, 0.45);
+}
+
+html:not(.dark) .mv-header-bell-badge {
+    border-color: #f1f5f9;
+}
+
+/* ==========================================================================
+   MediaVault v7.1 — Sleek Detail Modal (4-Card Metadata, Synopsis, Rich Tabs)
+   ========================================================================== */
+.mv-detail-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+}
+
+@media (min-width: 640px) {
+    .mv-detail-meta-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+.mv-detail-meta-card {
+    background: #020617;
+    border: 1px solid #1e293b;
+    border-radius: 12px;
+    padding: 10px 12px;
+    min-width: 0;
+}
+
+html:not(.dark) .mv-detail-meta-card {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+
+.mv-detail-synopsis-body {
+    background: rgba(2, 6, 23, 0.55);
+    border: 1px solid #1e293b;
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 13px;
+    line-height: 1.65;
+    color: #cbd5e1;
+    white-space: pre-line;
+}
+
+html:not(.dark) .mv-detail-synopsis-body {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+
+.mv-sync-dropdown {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 6px);
+    z-index: 65;
+    min-width: 190px;
+    background: rgba(15, 23, 42, 0.98);
+    border: 1px solid #334155;
+    border-radius: 12px;
+    padding: 6px;
+    box-shadow: 0 14px 32px rgba(2, 6, 23, 0.78);
+}
+
+html:not(.dark) .mv-sync-dropdown {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
 }
 
 /* ==========================================================================
@@ -458,15 +618,15 @@ html:not(.dark) ::-webkit-scrollbar-track {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
 }
 
 .mv-id-pill {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 3px 8px;
-    border-radius: 7px;
+    gap: 3px;
+    padding: 2px 7px;
+    border-radius: 6px;
     font-size: 10px;
     font-weight: 800;
     letter-spacing: 0.03em;
@@ -490,7 +650,7 @@ html:not(.dark) ::-webkit-scrollbar-track {
     background: rgba(15, 23, 42, 0.55);
     color: #64748b !important;
     border: 1px dashed #334155;
-    opacity: 0.6;
+    opacity: 0.55;
     cursor: default;
 }
 
@@ -829,7 +989,7 @@ html:not(.dark) .mv-card-footer {
 }
 
 .mv-detail-alt-scroll {
-    max-height: 3.1rem;
+    max-height: 2.3rem;
     overflow-y: auto;
     overscroll-behavior: contain;
 }

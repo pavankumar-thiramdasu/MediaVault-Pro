@@ -27,7 +27,8 @@ const ALL_MODAL_IDS = [
     'notifications-modal',
     'users-modal',
     'anilist-modal',
-    'network-modal'
+    'network-modal',
+    'tools-drawer-modal'
 ];
 
 // Shared Application State
@@ -37,6 +38,7 @@ let currentGroupBy = 'status';
 let currentSortBy = 'default';
 let currentStatusFilter = 'ALL';
 let currentTagFilter = 'ALL';
+let currentFormatFilter = 'ALL';
 let hideHiatusMode = false;
 let selectedGenres = new Set();
 let genreMatchMode = 'ALL';
@@ -114,6 +116,10 @@ function closeModalById(modalId) {
     el.classList.add('hidden');
     if (modalId === 'detail-modal') {
         activeDetailItem = null;
+    }
+    if (modalId === 'tools-drawer-modal') {
+        const toolsBtn = document.getElementById('sidebar-tools-btn');
+        if (toolsBtn) toolsBtn.setAttribute('aria-expanded', 'false');
     }
 }
 
@@ -392,12 +398,14 @@ function updateThemeIcon(animate = false) {
 
 function toggleGuestMode() {
     isGuestMode = !isGuestMode;
-    const btn = document.getElementById('guest-mode-btn');
-    if (btn) {
-        btn.className = isGuestMode
-            ? 'px-2.5 py-2 bg-emerald-600 !text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow'
-            : 'px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5';
+    const pill = document.getElementById('guest-mode-state-pill');
+    if (pill) {
+        pill.innerText = isGuestMode ? 'ON' : 'OFF';
+        pill.className = isGuestMode
+            ? 'px-1.5 py-0.5 rounded bg-emerald-600 !text-white text-[10px] font-bold'
+            : 'text-[10px] text-slate-500';
     }
+    if (typeof closeMoreMenu === 'function') closeMoreMenu();
     if (typeof renderApp === 'function') renderApp();
     showToast(isGuestMode ? '👁️ Guest Mode ON (Personal notes & scores hidden)' : '👁️ Guest Mode OFF', 'info');
 }
@@ -602,12 +610,10 @@ function resolveOfflineProgressMerge(freshItem, entry) {
     const targetProg = Math.max(0, int(entry.targetProgress));
     const delta = (typeof entry.delta === 'number') ? entry.delta : (targetProg - baseProg);
 
-    // 1. Server did not change since offline snapshot -> apply local target (upward or downward)
     if (serverProg === baseProg) {
         return { progress: targetProg, conflict: false };
     }
 
-    // 2. Explicit downward correction or direct chapter entry while server also changed
     if (delta < 0 || entry.mode === 'direct') {
         const serverUpdatedMs = Date.parse(freshItem.updated_at || '') || 0;
         const localUpdatedMs = Number(entry.updatedAt || 0);
@@ -617,7 +623,6 @@ function resolveOfflineProgressMerge(freshItem, entry) {
         return { progress: serverProg, conflict: true, kept: 'server' };
     }
 
-    // 3. Both sides incremented upward -> keep the higher progress without double-counting
     return { progress: Math.max(serverProg, targetProg), conflict: false };
 }
 

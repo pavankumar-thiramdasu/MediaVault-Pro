@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MediaVault Pro v7.0 — Anime, Manga, Novels, Movies & TV Shows</title>
+    <title>MediaVault Pro v7.1 — Anime, Manga, Novels, Movies & TV Shows</title>
     <!-- Custom SVG App Icon, Apple Touch Icon & Mobile PWA Manifest -->
     <link rel="icon" type="image/svg+xml" href="/icon.svg">
     <link rel="apple-touch-icon" href="/icon.svg">
@@ -11,14 +11,14 @@
     <meta name="theme-color" content="#4f46e5">
 
     <!-- Locally Compiled Tailwind CSS -->
-    <link rel="stylesheet" href="/static/tailwind-built.css?v=7.0">
+    <link rel="stylesheet" href="/static/tailwind-built.css?v=7.1">
 
     <!-- Local Vendor Libraries -->
     <script src="/static/vendor/lucide.min.js"></script>
     <script src="/static/vendor/xlsx.full.min.js"></script>
     <script src="/static/vendor/qrcode.min.js"></script>
 
-    <link rel="stylesheet" href="/static/styles.css?v=7.0">
+    <link rel="stylesheet" href="/static/styles.css?v=7.1">
 </head>
 <body class="min-h-screen flex antialiased selection:bg-indigo-500 selection:text-white overflow-x-hidden">
 
@@ -105,55 +105,58 @@
     <!-- Mobile Sidebar Backdrop -->
     <div id="sidebar-backdrop" data-action="toggle-sidebar" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-30 hidden md:hidden transition-opacity"></div>
 
-    <!-- Collapsible Side Headerbar -->
-    <aside id="app-sidebar" class="fixed md:sticky top-0 left-0 z-40 h-screen bg-slate-900/95 backdrop-blur-md border-r border-slate-800 flex flex-col justify-between transition-all duration-200 ease-in-out -translate-x-full md:translate-x-0 w-64 md:w-16 shrink-0 select-none">
+    <!-- Clean Collapsible Left Sidebar -->
+    <aside id="app-sidebar" aria-label="Primary navigation" class="fixed md:sticky top-0 left-0 z-40 h-screen bg-slate-900/95 backdrop-blur-md border-r border-slate-800 flex flex-col justify-between transition-all duration-200 ease-in-out -translate-x-full md:translate-x-0 w-64 md:w-16 shrink-0 select-none">
         <div class="p-2.5 space-y-4 overflow-y-auto overflow-x-hidden flex-1">
-            <!-- App Icon Toggle Button -->
+            <!-- Brand & Toggle -->
             <div class="flex items-center gap-3 px-0.5 pt-0.5">
-                <button type="button" id="sidebar-toggle-btn" data-action="toggle-sidebar" class="p-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl !text-white shadow-lg shadow-indigo-500/30 shrink-0 transition-transform active:scale-95 cursor-pointer" title="Toggle Sidebar">
+                <button type="button" id="sidebar-toggle-btn" data-action="toggle-sidebar" aria-label="Toggle sidebar" class="p-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl !text-white shadow-lg shadow-indigo-500/30 shrink-0 transition-transform active:scale-95 cursor-pointer" title="Toggle Sidebar">
                     <i data-lucide="library" class="w-5 h-5"></i>
                 </button>
                 <div class="sidebar-label hidden min-w-0 flex-1">
-                    <h1 class="text-base font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent truncate leading-tight">
-                        MediaVault
-                    </h1>
-                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">v7.0 FastAPI Vault</p>
+                    <div class="flex items-center gap-1.5">
+                        <h1 class="text-base font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent truncate leading-tight">
+                            MediaVault Pro
+                        </h1>
+                        <span class="text-[10px] font-semibold text-slate-500">v7.1</span>
+                    </div>
+                    <p id="sidebar-user-subtitle" class="text-[10px] text-emerald-400 font-semibold truncate">FastAPI Vault</p>
                 </div>
             </div>
 
-            <!-- 5-Category Library Switcher -->
-            <div class="space-y-1.5 border-t border-slate-800/80 pt-3">
-                <p class="sidebar-label hidden px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Library</p>
+            <!-- 5-Category Libraries -->
+            <div class="space-y-1 border-t border-slate-800/80 pt-3">
+                <p class="sidebar-label hidden px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Libraries</p>
 
-                <button type="button" id="tab-btn-anime" data-switch-type="anime" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-anime" data-switch-type="anime" aria-label="Anime library" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="tv" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Anime</span>
                     <span id="badge-anime-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Anime</span>
                 </button>
 
-                <button type="button" id="tab-btn-manga" data-switch-type="manga" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-manga" data-switch-type="manga" aria-label="Manga and Manhwa library" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="book-open" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Manga & Manhwa</span>
                     <span id="badge-manga-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Manga & Manhwa</span>
                 </button>
 
-                <button type="button" id="tab-btn-novel" data-switch-type="novel" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-novel" data-switch-type="novel" aria-label="Light and Web Novels library" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="scroll-text" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Light & Web Novels</span>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Novels</span>
                     <span id="badge-novel-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Light & Web Novels</span>
                 </button>
 
-                <button type="button" id="tab-btn-movie" data-switch-type="movie" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-movie" data-switch-type="movie" aria-label="Movies library" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="film" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Movies</span>
                     <span id="badge-movie-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Movies (Marvel, DC & More)</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Movies</span>
                 </button>
 
-                <button type="button" id="tab-btn-tv" data-switch-type="tv" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-tv" data-switch-type="tv" aria-label="TV Shows library" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="clapperboard" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">TV Shows</span>
                     <span id="badge-tv-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
@@ -161,108 +164,59 @@
                 </button>
             </div>
 
-            <!-- Action Tools -->
-            <div class="space-y-1.5 border-t border-slate-800/80 pt-3">
-                <p class="sidebar-label hidden px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Actions & Tools</p>
+            <!-- Views & Tools (5 Clean Items) -->
+            <div class="space-y-1 border-t border-slate-800/80 pt-3">
+                <p class="sidebar-label hidden px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Views & Tools</p>
 
-                <button type="button" data-action="check-releases" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="sparkles" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Check New Releases</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Check New Chapters & Airing Episodes</span>
+                <button type="button" id="nav-btn-today" data-action="open-today" aria-label="Today view" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="calendar-check" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Today</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Today (Continue, Unread & Airing)</span>
                 </button>
 
-                <button type="button" data-action="open-calendar" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="calendar" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Release Calendar</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Release Calendar</span>
+                <button type="button" data-action="open-api-search" aria-label="Catalog and For You recommendations" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="compass" class="w-4 h-4 text-indigo-400 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Catalog</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Catalog & For You (8+)</span>
                 </button>
 
-                <button type="button" data-action="quick-capture-inbox" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-teal-600/20 hover:bg-teal-600/30 text-teal-300 border border-teal-500/30 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="bookmark-plus" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">📥 Capture to Inbox</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">📥 Capture to Inbox (To Review)</span>
+                <button type="button" data-action="open-sync-settings" aria-label="OAuth and Tracker Sync" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="refresh-cw" class="w-4 h-4 text-sky-400 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Sync</span>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">6-Provider OAuth & Sync All</span>
                 </button>
 
-                <button type="button" data-action="spin-wheel" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="shuffle" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">🎲 Pick For Me</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">🎲 Pick For Me (Randomizer)</span>
+                <button type="button" id="sidebar-tools-btn" data-action="toggle-tools-drawer" aria-expanded="false" aria-controls="tools-drawer-modal" aria-label="Vault Tools menu" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="wrench" class="w-4 h-4 text-amber-400 shrink-0"></i>
+                    <span class="sidebar-label hidden flex-1 text-left truncate">Tools</span>
+                    <i data-lucide="chevron-right" class="sidebar-label hidden w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Tools (Releases, Calendar, Repair, Stats, Data)</span>
                 </button>
 
-                <button type="button" data-action="run-deduplication" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="shield-check" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Consistency & Repair</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Library Consistency Check & Repair</span>
-                </button>
-
-                <button type="button" data-action="open-users" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="users" class="w-4 h-4 shrink-0"></i>
-                    <span id="sidebar-users-btn-label" class="sidebar-label hidden flex-1 text-left truncate">Account & List Sharing</span>
-                    <span id="sidebar-users-btn-tooltip" class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Account & List Sharing</span>
-                </button>
-
-                <button type="button" data-action="open-api-search" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="compass" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Catalog & For You (8+)</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Central Catalog & Personalized For You (8+)</span>
-                </button>
-
-                <button type="button" data-action="open-edit" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="plus" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Add New Entry (N)</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Add New Entry (Shortcut: N)</span>
-                </button>
-
-                <button type="button" data-action="open-sync-settings" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="refresh-cw" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">1-Click OAuth & Sync</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">1-Click OAuth, Sync All & Rollback</span>
-                </button>
-
-                <button type="button" data-action="sync-sqlite" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="database-backup" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Refresh Vault from SQLite</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Refresh Vault from SQLite</span>
-                </button>
-
-                <button type="button" data-action="open-stats" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="bar-chart-2" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Stats & Heatmap</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Vault Statistics & Activity Heatmap</span>
-                </button>
-
-                <button type="button" data-action="open-network" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="smartphone" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Tailscale / Mobile Access</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Tailscale / Mobile Access</span>
-                </button>
-
-                <button type="button" data-action="open-data" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="database" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Backup, Tools & Links</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Backup, Bookmarklet, Auto-Links & Domain Tools</span>
-                </button>
-
-                <button type="button" id="theme-toggle-btn" data-action="toggle-theme" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="sun" id="theme-icon" class="w-4 h-4 text-amber-400 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Toggle Dark / Light</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Toggle Theme</span>
-                </button>
-
-                <button type="button" data-action="lock-session" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 rounded-xl text-xs font-semibold transition-all relative group">
-                    <i data-lucide="lock" class="w-4 h-4 shrink-0"></i>
-                    <span class="sidebar-label hidden flex-1 text-left truncate">Sign Out / Lock Vault</span>
-                    <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Sign Out / Lock Vault</span>
+                <button type="button" data-action="open-users" aria-label="Account and Sharing" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
+                    <i data-lucide="user-circle" class="w-4 h-4 text-purple-400 shrink-0"></i>
+                    <span id="sidebar-users-btn-label" class="sidebar-label hidden flex-1 text-left truncate">Account</span>
+                    <span id="sidebar-users-btn-tooltip" class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Account, Sharing & Admin</span>
                 </button>
             </div>
         </div>
 
-        <!-- Sidebar Footer -->
-        <div class="sidebar-label hidden p-3 border-t border-slate-800 bg-slate-950/60">
-            <div class="flex items-center justify-between gap-2">
-                <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Database</span>
+        <!-- Compact Sidebar Footer: Theme & Lock + DB Status -->
+        <div class="p-2.5 border-t border-slate-800 bg-slate-950/60 space-y-2">
+            <div class="flex items-center justify-center gap-1.5">
+                <button type="button" id="theme-toggle-btn" data-action="toggle-theme" aria-label="Toggle Dark or Light theme" title="Toggle Dark / Light Mode"
+                        class="flex-1 flex items-center justify-center p-2 bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700/80 rounded-xl transition-all">
+                    <i data-lucide="sun" id="theme-icon" class="w-4 h-4 text-amber-400 shrink-0"></i>
+                </button>
+                <button type="button" data-action="lock-session" aria-label="Sign out and lock vault" title="Sign Out / Lock Vault"
+                        class="flex-1 flex items-center justify-center p-2 bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 rounded-xl transition-all">
+                    <i data-lucide="lock" class="w-4 h-4 shrink-0"></i>
+                </button>
+            </div>
+            <div class="sidebar-label hidden flex items-center justify-between gap-2 pt-1">
+                <span class="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">DB</span>
                 <span id="db-mode-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                    FastAPI SQLite v7.0
+                    FastAPI SQLite v7.1
                 </span>
             </div>
         </div>
@@ -270,8 +224,53 @@
 
     <!-- Main Content Wrapper -->
     <div class="flex-1 flex flex-col min-w-0 min-h-screen">
-        <!-- Main Toolbar -->
-        <section class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 pb-2 w-full space-y-3">
+        <!-- Quiet Sticky Top Header (Search + Bell + Add) -->
+        <header class="sticky top-0 z-20 bg-slate-950/85 backdrop-blur-md border-b border-slate-800/80">
+            <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 flex items-center gap-2.5">
+                <button type="button" data-action="toggle-sidebar" aria-label="Open navigation sidebar" class="md:hidden p-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl !text-white shadow shrink-0 transition-transform active:scale-95" title="Toggle Sidebar">
+                    <i data-lucide="menu" class="w-4 h-4"></i>
+                </button>
+
+                <!-- Search Bar with Ctrl+K Hint -->
+                <div class="relative flex-1 max-w-2xl">
+                    <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-2.5 text-slate-400 pointer-events-none"></i>
+                    <input type="text" id="search-input" aria-label="Search library titles, notes, and genres"
+                           placeholder="Search titles, notes, genres... (Press / or Ctrl+K)"
+                           class="w-full pl-10 pr-20 py-2 bg-slate-900 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
+                    <div class="absolute right-2.5 top-1.5 flex items-center gap-1.5">
+                        <button type="button" id="search-clear-btn" data-action="clear-search" aria-label="Clear search" class="hidden text-slate-400 hover:text-white p-1 rounded" title="Clear Search">
+                            <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                        </button>
+                        <button type="button" data-action="open-command-palette" title="Command Palette (Ctrl+K)" aria-label="Open Command Palette" class="hidden sm:inline-flex mv-kbd-hint hover:border-indigo-500 hover:text-indigo-300 cursor-pointer">
+                            Ctrl+K
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Right Header Controls: Single Bell + Single Add Button -->
+                <div class="flex items-center gap-2 ml-auto shrink-0">
+                    <button type="button" id="header-bell-btn" data-action="open-notifications" data-notif-tab="unread"
+                            aria-label="Open notifications, unread chapters, and reminders"
+                            title="Unread Chapters, Reminders & Activity"
+                            class="relative p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 hover:text-white transition-all">
+                        <i data-lucide="bell" class="w-4 h-4"></i>
+                        <span id="header-notif-badge" class="mv-header-bell-badge hidden">0</span>
+                        <span id="unread-badge-count" class="hidden">0</span>
+                        <span id="reminder-badge-count" class="hidden">0</span>
+                        <span id="notif-badge-count" class="hidden">0</span>
+                    </button>
+
+                    <button type="button" data-action="open-edit" aria-label="Add new title" title="Add New Entry (Shortcut: N)"
+                            class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-xl text-xs sm:text-sm font-semibold shadow-md shadow-indigo-500/20 flex items-center gap-1.5 transition-all">
+                        <i data-lucide="plus" class="w-4 h-4"></i>
+                        <span>Add</span>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- Library Controls Band (Status Row + Collapsible Filters + More Menu) -->
+        <section class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-3 pb-1 w-full space-y-2.5">
             <!-- Subtle Offline Mode & Tailscale Auto-Sync Pill -->
             <div id="offline-status-banner" class="mv-offline-banner hidden">
                 <div class="mv-offline-banner-left">
@@ -299,122 +298,153 @@
                 </div>
             </div>
 
-            <!-- Two-Row Toolbar Container -->
-            <div class="bg-slate-900/60 p-3 sm:p-4 rounded-2xl border border-slate-800/80 shadow-md space-y-3">
+            <!-- Single Status Row + Filters (N) + Compact More Menu -->
+            <div id="library-status-bar" class="flex items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+                <div class="flex items-center space-x-1.5 overflow-x-auto pb-0.5 flex-1 min-w-0" id="status-tabs-container"></div>
 
-                <!-- LINE 1: Dedicated Full-Width Search Bar -->
-                <div class="flex items-center gap-2.5 w-full">
-                    <button type="button" data-action="toggle-sidebar" class="md:hidden p-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl !text-white shadow-lg shadow-indigo-500/30 shrink-0 transition-transform active:scale-95" title="Toggle Sidebar">
-                        <i data-lucide="library" class="w-4 h-4"></i>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" id="filters-toggle-btn" data-action="toggle-filters-panel"
+                            aria-expanded="false" aria-controls="filters-panel" aria-label="Toggle Filters panel"
+                            class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-all">
+                        <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-indigo-400"></i>
+                        <span>Filters</span>
+                        <span id="filters-active-count" class="hidden px-1.5 py-0.2 bg-indigo-600 !text-white rounded-full text-[10px] font-bold">0</span>
                     </button>
-                    <div class="relative flex-1 w-full">
-                        <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400 pointer-events-none"></i>
-                        <input type="text" id="search-input"
-                               placeholder="Press '/' to search titles, alternate titles, genres, adaptation checkpoints, or personal notes..."
-                               class="w-full pl-10 pr-9 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none text-slate-200">
-                        <button type="button" id="search-clear-btn" data-action="clear-search" class="hidden absolute right-3 top-2.5 text-slate-400 hover:text-white p-0.5 rounded" title="Clear Search">
-                            <i data-lucide="x" class="w-4 h-4"></i>
+
+                    <!-- Compact "..." Overflow Menu (Bulk Edit, Grid/List, Guest, Vault Owner) -->
+                    <div class="relative">
+                        <button type="button" id="more-actions-btn" data-action="toggle-more-menu"
+                                aria-expanded="false" aria-controls="more-actions-menu" aria-label="More view and vault actions"
+                                title="View Mode, Bulk Edit, Guest Mode & Shared Vaults"
+                                class="p-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 hover:text-white transition-all">
+                            <i data-lucide="more-horizontal" class="w-4 h-4"></i>
                         </button>
+
+                        <div id="more-actions-menu" class="mv-popover-menu hidden space-y-2" role="menu">
+                            <!-- View Toggle -->
+                            <div class="flex items-center justify-between px-2 py-1">
+                                <span class="text-[11px] font-semibold text-slate-400">Layout</span>
+                                <div class="flex items-center bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+                                    <button type="button" id="view-mode-grid" data-view-mode="grid" aria-label="Grid view" class="px-2 py-1 rounded text-xs text-slate-300 hover:text-white transition-all" title="Grid View">
+                                        <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
+                                    </button>
+                                    <button type="button" id="view-mode-list" data-view-mode="list" aria-label="List view" class="px-2 py-1 rounded text-xs text-slate-300 hover:text-white transition-all" title="List View">
+                                        <i data-lucide="list" class="w-3.5 h-3.5"></i>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="border-t border-slate-800/80 pt-1 space-y-0.5">
+                                <button type="button" id="bulk-mode-toggle-btn" data-action="toggle-bulk-mode" class="mv-menu-item" role="menuitem">
+                                    <span class="flex items-center gap-2"><i data-lucide="check-square" class="w-3.5 h-3.5 text-amber-400"></i> Bulk Edit</span>
+                                    <span id="bulk-mode-state-pill" class="text-[10px] text-slate-500">OFF</span>
+                                </button>
+                                <button type="button" id="guest-mode-btn" data-action="toggle-guest-mode" class="mv-menu-item" role="menuitem">
+                                    <span class="flex items-center gap-2"><i data-lucide="eye-off" class="w-3.5 h-3.5 text-emerald-400"></i> Guest Mode (G)</span>
+                                    <span id="guest-mode-state-pill" class="text-[10px] text-slate-500">OFF</span>
+                                </button>
+                            </div>
+
+                            <div class="border-t border-slate-800/80 pt-2 px-1 space-y-1">
+                                <label for="vault-owner-select" class="block text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1">Active Vault</label>
+                                <select id="vault-owner-select" aria-label="Select vault owner" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-indigo-300 font-semibold focus:outline-none focus:border-indigo-500">
+                                    <option value="me">My Vault</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Collapsible Filters Panel (Closed by Default so Covers Take Center Stage) -->
+            <div id="filters-panel" class="hidden bg-slate-900/75 border border-slate-800 rounded-2xl p-3.5 sm:p-4 space-y-3 shadow-lg">
+                <!-- Row 1: Sort, Group, Site, Hide Hiatus & Reset -->
+                <div class="flex flex-wrap items-center gap-2.5">
+                    <div class="flex items-center gap-1.5">
+                        <label for="sort-by-select" class="text-[11px] font-semibold text-slate-400">Sort:</label>
+                        <select id="sort-by-select" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-emerald-300 font-semibold focus:outline-none focus:border-indigo-500">
+                            <option value="default">Default Order</option>
+                            <option value="updated_desc">🕒 Last Active / Consumed</option>
+                            <option value="unread_desc">🆕 Most Unread Chapters</option>
+                            <option value="hiatus_first">⏸️ Hiatus First</option>
+                            <option value="season_desc">🗓️ Season & Year (Newest)</option>
+                            <option value="season_asc">🗓️ Season & Year (Oldest)</option>
+                            <option value="score_desc">★ My Score (High → Low)</option>
+                            <option value="progress_desc">📈 Progress (High → Low)</option>
+                            <option value="title_asc">🔤 Title (A → Z)</option>
+                            <option value="website_asc">🌐 Primary Website (A → Z)</option>
+                            <option value="site_count_desc">🔗 Most Sites → Fewest</option>
+                        </select>
+                    </div>
+
+                    <div class="flex items-center gap-1.5">
+                        <label for="group-by-select" class="text-[11px] font-semibold text-slate-400">Group:</label>
+                        <select id="group-by-select" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                            <option value="status">By Status</option>
+                            <option value="none">Flat (No Grouping)</option>
+                            <option value="hiatus">⏸️ By Hiatus Status</option>
+                            <option value="season">🗓️ By Release Season</option>
+                            <option value="franchise">By Franchise / Series</option>
+                            <option value="genre">By Genre</option>
+                            <option value="website">🌐 By Website</option>
+                        </select>
+                    </div>
+
+                    <div class="flex items-center gap-1.5">
+                        <label for="site-filter-select" class="text-[11px] font-semibold text-slate-400">Site:</label>
+                        <select id="site-filter-select" aria-label="Filter by Website" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-cyan-300 font-semibold focus:outline-none focus:border-indigo-500 max-w-[190px]">
+                            <option value="ALL">All Websites</option>
+                        </select>
+                    </div>
+
+                    <button type="button" id="hide-hiatus-btn" data-action="toggle-hide-hiatus"
+                            class="px-2.5 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5">
+                        <i data-lucide="pause-circle" class="w-3.5 h-3.5 text-amber-400"></i>
+                        <span>Hide Hiatus</span>
+                    </button>
+
+                    <button type="button" id="reset-all-filters-btn" data-action="reset-all-filters"
+                            class="ml-auto px-2.5 py-1.5 bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 rounded-xl text-[11px] font-semibold">
+                        Reset Filters
+                    </button>
+                </div>
+
+                <!-- Row 2: Origin Format Filter (Manga/Manhwa/Manhua) & Quick Tag Filters -->
+                <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/70">
+                    <div id="format-filters-wrapper" class="hidden flex items-center gap-1.5 mr-2">
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 shrink-0">Format:</span>
+                        <div id="format-filters-container" class="flex items-center gap-1"></div>
+                    </div>
+
+                    <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1 min-w-0">
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 shrink-0">Quick:</span>
+                        <div class="flex items-center space-x-1.5" id="tag-filters-container"></div>
                     </div>
                 </div>
 
-                <!-- LINE 2: Quick Action Buttons (incl. Dedicated Unread + Hide Hiatus) & Filters -->
-                <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-800/70">
-                    <div class="flex flex-wrap items-center gap-2">
-                        <button type="button" data-action="quick-capture-inbox" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-teal-300 text-xs font-semibold flex items-center gap-1.5" title="Quickly save a recommendation to your 'To Review' Inbox">
-                            <i data-lucide="bookmark-plus" class="w-4 h-4"></i>
-                            <span>📥 Inbox</span>
-                        </button>
+                <!-- Row 3: Smart Lists Bar (Populated in Step 4) -->
+                <div id="smart-lists-bar" class="hidden flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/70"></div>
 
-                        <button type="button" id="bulk-mode-toggle-btn" data-action="toggle-bulk-mode" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5" title="Select multiple cards for atomic bulk editing">
-                            <i data-lucide="check-square" class="w-4 h-4 text-amber-400"></i>
-                            <span>Bulk Edit</span>
-                        </button>
-
-                        <button type="button" id="guest-mode-btn" data-action="toggle-guest-mode" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5" title="Guest Mode (Shortcut: G) — Hides personal notes & ratings">
-                            <i data-lucide="eye-off" class="w-4 h-4 text-emerald-400"></i>
-                            <span>Guest</span>
-                        </button>
-
-                        <button type="button" id="hide-hiatus-btn" data-action="toggle-hide-hiatus" class="px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5" title="Temporarily hide Hiatus titles from the current view">
-                            <i data-lucide="pause-circle" class="w-4 h-4 text-amber-400"></i>
-                            <span>Hide Hiatus</span>
-                        </button>
-
-                        <!-- Dedicated Unread Chapters Notification Panel (Separate from Reminders & Activity) -->
-                        <button type="button" data-action="open-notifications" data-notif-tab="unread" class="relative px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5" title="Dedicated Unread / New Chapters Notification Panel">
-                            <i data-lucide="sparkles" class="w-4 h-4 text-cyan-400"></i>
-                            <span class="text-[11px] font-semibold text-cyan-300">Unread</span>
-                            <span id="unread-badge-count" class="px-1.5 py-0.2 bg-cyan-500 text-[9px] font-bold !text-slate-950 rounded-full hidden">0</span>
-                        </button>
-
-                        <button type="button" data-action="open-notifications" data-notif-tab="reminders" class="relative px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5" title="Season, Airing & Stalled Reminders">
-                            <i data-lucide="bell-ring" class="w-4 h-4 text-amber-400"></i>
-                            <span class="text-[11px] font-semibold text-amber-300">Reminders</span>
-                            <span id="reminder-badge-count" class="px-1.5 py-0.2 bg-amber-500 text-[9px] font-bold text-slate-950 rounded-full hidden">0</span>
-                        </button>
-
-                        <button type="button" data-action="open-notifications" data-notif-tab="system" class="relative px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 flex items-center gap-1.5" title="App & Sync Activity Notifications">
-                            <i data-lucide="inbox" class="w-4 h-4 text-indigo-400"></i>
-                            <span class="text-[11px] font-semibold text-indigo-300">Activity</span>
-                            <span id="notif-badge-count" class="px-1.5 py-0.2 bg-indigo-600 text-[9px] font-bold !text-white rounded-full hidden">0</span>
-                        </button>
-                    </div>
-
-                    <div class="flex flex-wrap items-center gap-2">
-                        <div class="flex items-center space-x-1.5">
-                            <span class="text-xs text-slate-400 font-medium uppercase tracking-wider hidden sm:inline">Vault:</span>
-                            <select id="vault-owner-select" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-indigo-300 font-semibold focus:outline-none focus:border-indigo-500">
-                                <option value="me">My Vault</option>
-                            </select>
+                <!-- Row 4: Multi-Genre Filter Bar -->
+                <div class="pt-2 border-t border-slate-800/70 space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                                <i data-lucide="filter" class="w-3.5 h-3.5 text-indigo-400"></i>
+                                Genres:
+                            </span>
+                            <span id="selected-genres-summary" class="text-[11px] text-slate-400 font-medium">All Genres</span>
                         </div>
-
-                        <div class="flex items-center space-x-1.5">
-                            <span class="text-xs text-slate-400 font-medium uppercase tracking-wider hidden sm:inline">Site:</span>
-                            <select id="site-filter-select" aria-label="Filter by Website" title="Filter titles by saved reading or streaming website" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-cyan-300 font-semibold focus:outline-none focus:border-indigo-500 max-w-[190px]">
-                                <option value="ALL">All Websites</option>
-                            </select>
-                        </div>
-
-                        <div class="flex items-center space-x-1.5">
-                            <span class="text-xs text-slate-400 font-medium uppercase tracking-wider hidden sm:inline">Sort:</span>
-                            <select id="sort-by-select" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-emerald-300 font-semibold focus:outline-none focus:border-indigo-500">
-                                <option value="default">Default Order</option>
-                                <option value="unread_desc">🆕 Most Unread Chapters</option>
-                                <option value="hiatus_first">⏸️ Hiatus First</option>
-                                <option value="season_desc">🗓️ Season & Year (Newest)</option>
-                                <option value="season_asc">🗓️ Season & Year (Oldest)</option>
-                                <option value="score_desc">★ My Score (High → Low)</option>
-                                <option value="progress_desc">📈 Progress (High → Low)</option>
-                                <option value="updated_desc">🕒 Last Active / Consumed</option>
-                                <option value="title_asc">🔤 Title (A → Z)</option>
-                                <option value="website_asc">🌐 Primary Website (A → Z)</option>
-                                <option value="site_count_desc">🔗 Most Sites → Fewest</option>
-                            </select>
-                        </div>
-
-                        <div class="flex items-center space-x-1.5">
-                            <span class="text-xs text-slate-400 font-medium uppercase tracking-wider hidden sm:inline">Group:</span>
-                            <select id="group-by-select" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
-                                <option value="status">By Status</option>
-                                <option value="hiatus">⏸️ By Hiatus Status</option>
-                                <option value="season">🗓️ By Release Season</option>
-                                <option value="franchise">By Franchise / Series</option>
-                                <option value="genre">By Genre</option>
-                                <option value="website">🌐 By Website</option>
-                                <option value="none">Flat (No Grouping)</option>
-                            </select>
-                        </div>
-
-                        <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
-                            <button type="button" id="view-mode-grid" data-view-mode="grid" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition-all" title="Grid View">
-                                <i data-lucide="layout-grid" class="w-4 h-4"></i>
+                        <div class="flex items-center gap-1.5">
+                            <button type="button" id="genre-match-mode-btn" data-action="toggle-genre-match-mode" class="px-2.5 py-1 bg-slate-950 hover:bg-slate-800 text-indigo-300 border border-slate-800 rounded-lg text-[10px] font-semibold transition-all">
+                                Mode: Match ALL (AND)
                             </button>
-                            <button type="button" id="view-mode-list" data-view-mode="list" class="p-1.5 rounded-lg text-slate-400 hover:text-white transition-all" title="List View">
-                                <i data-lucide="list" class="w-4 h-4"></i>
+                            <button type="button" id="clear-genres-btn" data-action="clear-genres" class="hidden px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg text-[10px] font-semibold transition-all">
+                                Clear Genres ✕
                             </button>
                         </div>
                     </div>
+                    <div id="genre-pills-container" class="flex items-center gap-1.5 overflow-x-auto pb-1 pt-0.5"></div>
                 </div>
             </div>
 
@@ -437,57 +467,89 @@
                     <button type="button" data-action="toggle-bulk-mode" class="px-2.5 py-1.5 bg-slate-900 text-slate-400 hover:text-white rounded-lg text-xs">Cancel ✕</button>
                 </div>
             </div>
-
-            <!-- Separated Two-Line Scrollable Status Tabs & Smart Tag Filter Pills -->
-            <div class="space-y-2 pb-2 border-b border-slate-800/80">
-                <div class="flex items-center space-x-1.5 overflow-x-auto pb-1 w-full" id="status-tabs-container"></div>
-
-                <div class="flex items-center gap-1.5 overflow-x-auto pb-1 w-full">
-                    <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 shrink-0 mr-1">Quick Filters:</span>
-                    <div class="flex items-center space-x-1.5" id="tag-filters-container"></div>
-                </div>
-            </div>
-
-            <!-- Interactive Multi-Genre Filter Bar -->
-            <div class="bg-slate-900/50 border border-slate-800/80 rounded-xl px-3 py-2 flex flex-col gap-2">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div class="flex items-center gap-2">
-                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                            <i data-lucide="filter" class="w-3.5 h-3.5 text-indigo-400"></i>
-                            Filter by Genres:
-                        </span>
-                        <span id="selected-genres-summary" class="text-[11px] text-emerald-400 font-semibold">All Genres</span>
-                    </div>
-                    <div class="flex items-center gap-1.5">
-                        <button type="button" id="genre-match-mode-btn" data-action="toggle-genre-match-mode" class="px-2.5 py-1 bg-slate-950 hover:bg-slate-800 text-indigo-300 border border-slate-800 rounded-lg text-[10px] font-semibold transition-all" title="Switch between matching ALL selected genres vs ANY selected genre">
-                            Mode: Match ALL (AND)
-                        </button>
-                        <button type="button" id="clear-genres-btn" data-action="clear-genres" class="hidden px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg text-[10px] font-semibold transition-all">
-                            Clear Genres ✕
-                        </button>
-                    </div>
-                </div>
-                <div id="genre-pills-container" class="flex items-center gap-1.5 overflow-x-auto pb-1 pt-0.5"></div>
-            </div>
         </section>
 
         <!-- Main Content Container -->
         <main class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 flex-1 w-full" id="content-container"></main>
     </div>
 
+    <!-- Grouped Tools Drawer Modal (Sidebar -> Tools) -->
+    <div id="tools-drawer-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="tools-drawer-title">
+        <div class="mv-modal-card bg-slate-900 border border-slate-800 w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden">
+            <div class="bg-slate-950 p-4 border-b border-slate-800 flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="wrench" class="w-5 h-5 text-amber-400"></i>
+                    <h3 id="tools-drawer-title" class="text-base font-bold text-white">Vault Tools & Utilities</h3>
+                </div>
+                <button type="button" data-close-modal="tools-drawer-modal" aria-label="Close tools drawer" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="p-4 sm:p-5 space-y-4">
+                <div class="space-y-2">
+                    <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Daily Discovery & Releases</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <button type="button" data-action="check-releases" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center gap-3 transition-all">
+                            <i data-lucide="sparkles" class="w-4 h-4 text-cyan-400 shrink-0"></i>
+                            <div><p class="text-xs font-bold text-slate-100">Check New Releases</p><p class="text-[10px] text-slate-400">Scan new chapters & episodes</p></div>
+                        </button>
+                        <button type="button" data-action="open-calendar" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center gap-3 transition-all">
+                            <i data-lucide="calendar" class="w-4 h-4 text-amber-400 shrink-0"></i>
+                            <div><p class="text-xs font-bold text-slate-100">Release Calendar</p><p class="text-[10px] text-slate-400">Weekly airing schedule</p></div>
+                        </button>
+                        <button type="button" data-action="spin-wheel" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center gap-3 transition-all">
+                            <i data-lucide="shuffle" class="w-4 h-4 text-purple-400 shrink-0"></i>
+                            <div><p class="text-xs font-bold text-slate-100">Pick For Me</p><p class="text-[10px] text-slate-400">Randomize an active/plan title</p></div>
+                        </button>
+                        <button type="button" data-action="quick-capture-inbox" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center gap-3 transition-all">
+                            <i data-lucide="bookmark-plus" class="w-4 h-4 text-teal-400 shrink-0"></i>
+                            <div><p class="text-xs font-bold text-slate-100">Quick Capture to Inbox</p><p class="text-[10px] text-slate-400">Save a recommendation fast</p></div>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="space-y-2 pt-2 border-t border-slate-800">
+                    <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Analytics, Maintenance & Devices</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <button type="button" data-action="open-stats" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center gap-3 transition-all">
+                            <i data-lucide="bar-chart-2" class="w-4 h-4 text-amber-300 shrink-0"></i>
+                            <div><p class="text-xs font-bold text-slate-100">Stats & Heatmap</p><p class="text-[10px] text-slate-400">Streaks, volume & ratings</p></div>
+                        </button>
+                        <button type="button" data-action="open-data" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center gap-3 transition-all">
+                            <i data-lucide="database" class="w-4 h-4 text-indigo-400 shrink-0"></i>
+                            <div><p class="text-xs font-bold text-slate-100">Data, Bookmarklet & Links</p><p class="text-[10px] text-slate-400">Import, Enricher, Domain Swap, Health</p></div>
+                        </button>
+                        <button type="button" data-action="run-deduplication" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center gap-3 transition-all">
+                            <i data-lucide="shield-check" class="w-4 h-4 text-sky-400 shrink-0"></i>
+                            <div><p class="text-xs font-bold text-slate-100">Consistency & Repair</p><p class="text-[10px] text-slate-400">Merge duplicates & fix bounds</p></div>
+                        </button>
+                        <button type="button" data-action="open-network" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center gap-3 transition-all">
+                            <i data-lucide="smartphone" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+                            <div><p class="text-xs font-bold text-slate-100">Tailscale / Mobile QR</p><p class="text-[10px] text-slate-400">LAN & Tailscale Serve access</p></div>
+                        </button>
+                        <button type="button" data-action="sync-sqlite" class="p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-left flex items-center gap-3 transition-all sm:col-span-2">
+                            <i data-lucide="database-backup" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+                            <div><p class="text-xs font-bold text-slate-100">Refresh Vault from SQLite</p><p class="text-[10px] text-slate-400">Pull latest local DB state or retry offline sync</p></div>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Dynamic Root Container for Split HTML Modals (modals-account.html & modals-vault.html) -->
     <div id="modals-root"></div>
 
-    <!-- Split Modular Frontend Scripts (v7.0) -->
-    <script src="/static/js/offline-store.js?v=7.0"></script>
-    <script src="/static/js/api.js?v=7.0"></script>
-    <script src="/static/js/site-icons.js?v=7.0"></script>
-    <script src="/static/js/site-registry.js?v=7.0"></script>
-    <script src="/static/js/notifications.js?v=7.0"></script>
-    <script src="/static/js/account.js?v=7.0"></script>
-    <script src="/static/js/catalog.js?v=7.0"></script>
-    <script src="/static/js/sync.js?v=7.0"></script>
-    <script src="/static/js/media-data.js?v=7.0"></script>
+    <!-- Split Modular Frontend Scripts (v7.1) -->
+    <script src="/static/js/offline-store.js?v=7.1"></script>
+    <script src="/static/js/api.js?v=7.1"></script>
+    <script src="/static/js/site-icons.js?v=7.1"></script>
+    <script src="/static/js/site-registry.js?v=7.1"></script>
+    <script src="/static/js/notifications.js?v=7.1"></script>
+    <script src="/static/js/account.js?v=7.1"></script>
+    <script src="/static/js/catalog.js?v=7.1"></script>
+    <script src="/static/js/sync.js?v=7.1"></script>
+    <script src="/static/js/media-data.js?v=7.1"></script>
     <script src="/static/js/modal-stats.js?v=7.1"></script>
     <script src="/static/js/modal-detail.js?v=7.1"></script>
     <script src="/static/js/modal-edit.js?v=7.1"></script>

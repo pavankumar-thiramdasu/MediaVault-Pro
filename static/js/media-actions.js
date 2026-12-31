@@ -1,10 +1,60 @@
 // ============================================================================
-// MediaVault Pro v7.1 — Calendar, Inbox/Pick/Bulk Actions, Optimistic Progress,
-// Delegated Event Router & App Bootstrap (static/js/media-actions.js)
+// MediaVault Pro v7.1 — Tools Drawer, More Menu, Calendar, Inbox/Pick/Bulk,
+// Optimistic Progress, Delegated Event Router & App Bootstrap
+// (static/js/media-actions.js)
 // ============================================================================
 
 const progressBaselineMap = {};
 let declarativeEventsBound = false;
+
+// --- TOOLS DRAWER & "..." OVERFLOW MENU CONTROLS ---
+function openToolsDrawer() {
+    const modal = document.getElementById('tools-drawer-modal');
+    const btn = document.getElementById('sidebar-tools-btn');
+    if (modal) modal.classList.remove('hidden');
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function closeToolsDrawer() {
+    closeModalById('tools-drawer-modal');
+}
+
+function toggleToolsDrawer() {
+    const modal = document.getElementById('tools-drawer-modal');
+    if (!modal) return;
+    if (modal.classList.contains('hidden')) openToolsDrawer();
+    else closeToolsDrawer();
+}
+
+function closeMoreMenu() {
+    const menu = document.getElementById('more-actions-menu');
+    const btn = document.getElementById('more-actions-btn');
+    if (menu) menu.classList.add('hidden');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function toggleMoreMenu(forceState = null) {
+    const menu = document.getElementById('more-actions-menu');
+    const btn = document.getElementById('more-actions-btn');
+    if (!menu) return;
+    const shouldOpen = (forceState !== null) ? !!forceState : menu.classList.contains('hidden');
+    menu.classList.toggle('hidden', !shouldOpen);
+    if (btn) btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+    if (shouldOpen && typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+// Lightweight Today shortcut until Step 4 loads the full dedicated Today view
+function openTodayViewEntry() {
+    if (typeof openTodayView === 'function') {
+        openTodayView();
+        return;
+    }
+    changeSortBy('updated_desc');
+    const sortSel = document.getElementById('sort-by-select');
+    if (sortSel) sortSel.value = 'updated_desc';
+    showToast('Sorted by recently active titles — full Today dashboard arrives in Step 4!', 'info');
+}
 
 // --- WEEKLY RELEASE CALENDAR MODAL ---
 function openCalendarModal() {
@@ -128,6 +178,7 @@ function toggleBulkSelectMode() {
     }
     isBulkSelectMode = !isBulkSelectMode;
     selectedBulkIds.clear();
+    closeMoreMenu();
     updateBulkActionBar();
     renderApp();
 }
@@ -148,11 +199,12 @@ function selectAllFilteredForBulk() {
 function updateBulkActionBar() {
     const bar = document.getElementById('bulk-action-bar');
     const cnt = document.getElementById('bulk-selected-count');
-    const toggleBtn = document.getElementById('bulk-mode-toggle-btn');
-    if (toggleBtn) {
-        toggleBtn.className = isBulkSelectMode
-            ? 'px-2.5 py-2 bg-amber-600 !text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow'
-            : 'px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5';
+    const pill = document.getElementById('bulk-mode-state-pill');
+    if (pill) {
+        pill.innerText = isBulkSelectMode ? 'ON' : 'OFF';
+        pill.className = isBulkSelectMode
+            ? 'px-1.5 py-0.5 rounded bg-amber-500 !text-slate-950 text-[10px] font-bold'
+            : 'text-[10px] text-slate-500';
     }
     if (!bar) return;
     if (isBulkSelectMode) {
@@ -281,7 +333,7 @@ async function setProgressDirect(id, newValue) {
     }
 
     const saveRes = (typeof saveProgressWithOfflineFallback === 'function')
-        ? await saveProgressWithOfflineFallback(item, snapBaseProg)
+        ? await saveProgressWithOfflineFallback(item, snapBaseProg, 'direct')
         : { ok: true, offline: false };
 
     if (!saveRes || !saveRes.ok) return;
@@ -297,7 +349,7 @@ async function setProgressDirect(id, newValue) {
         item.last_consumed_at = snapBaseConsumed;
 
         if (typeof saveProgressWithOfflineFallback === 'function') {
-            await saveProgressWithOfflineFallback(item, beforeUndoProg);
+            await saveProgressWithOfflineFallback(item, beforeUndoProg, 'direct');
         } else {
             await saveItemToDB(item);
         }
@@ -343,7 +395,7 @@ function adjustProgress(id, delta) {
         delete progressBaselineMap[id];
 
         const saveRes = (typeof saveProgressWithOfflineFallback === 'function')
-            ? await saveProgressWithOfflineFallback(item, snapBaseProg)
+            ? await saveProgressWithOfflineFallback(item, snapBaseProg, 'delta')
             : { ok: true, offline: false };
 
         if (!saveRes || !saveRes.ok) return;
@@ -359,7 +411,7 @@ function adjustProgress(id, delta) {
             item.last_consumed_at = snapBaseConsumed;
 
             if (typeof saveProgressWithOfflineFallback === 'function') {
-                await saveProgressWithOfflineFallback(item, beforeUndoProg);
+                await saveProgressWithOfflineFallback(item, beforeUndoProg, 'direct');
             } else {
                 await saveItemToDB(item);
             }
@@ -486,7 +538,10 @@ function bindDeclarativeIndexEvents() {
 
     const vaultOwnerSelect = document.getElementById('vault-owner-select');
     if (vaultOwnerSelect) {
-        vaultOwnerSelect.addEventListener('change', (e) => switchVaultOwner(e.target.value));
+        vaultOwnerSelect.addEventListener('change', (e) => {
+            closeMoreMenu();
+            switchVaultOwner(e.target.value);
+        });
     }
 
     const siteFilterSelect = document.getElementById('site-filter-select');
@@ -505,16 +560,28 @@ function bindDeclarativeIndexEvents() {
     }
 
     document.addEventListener('click', (e) => {
+        // Close the "..." overflow menu when clicking outside of it
+        const moreMenu = document.getElementById('more-actions-menu');
+        if (
+            moreMenu &&
+            !moreMenu.classList.contains('hidden') &&
+            !e.target.closest('#more-actions-menu') &&
+            !e.target.closest('#more-actions-btn')
+        ) {
+            closeMoreMenu();
+        }
+
         if (e.target && e.target.id && ALL_MODAL_IDS.includes(e.target.id)) {
             closeModalById(e.target.id);
             return;
         }
 
-        const modalCloseBtn = e.target.closest(
-            '[data-close-modal], button[onclick*="closeNotificationsModal"], button[onclick*="closeUsersModal"], button[onclick*="closeAniListModal"], button[onclick*="closeNetworkModal"], button[onclick*="closeCalendarModal"], button[onclick*="closeStatsModal"], button[onclick*="closeEditModal"], button[onclick*="closeDetailModal"], button[onclick*="closeApiSearchModal"], button[onclick*="closeDataModal"]'
-        );
+        const modalCloseBtn = e.target.closest('[data-close-modal]');
         if (modalCloseBtn) {
-            const parentModal = modalCloseBtn.closest(ALL_MODAL_IDS.map(id => `#${id}`).join(', '));
+            const explicitId = modalCloseBtn.getAttribute('data-close-modal');
+            const parentModal = explicitId
+                ? document.getElementById(explicitId)
+                : modalCloseBtn.closest(ALL_MODAL_IDS.map(id => `#${id}`).join(', '));
             if (parentModal) {
                 e.preventDefault();
                 closeModalById(parentModal.id);
@@ -543,6 +610,13 @@ function bindDeclarativeIndexEvents() {
         if (statusFilterBtn) {
             const st = statusFilterBtn.getAttribute('data-status-filter');
             if (st !== null) setStatusFilter(st);
+            return;
+        }
+
+        const formatFilterBtn = e.target.closest('[data-format-filter]');
+        if (formatFilterBtn) {
+            const fmt = formatFilterBtn.getAttribute('data-format-filter');
+            if (fmt !== null && typeof setFormatFilter === 'function') setFormatFilter(fmt);
             return;
         }
 
@@ -643,11 +717,40 @@ function bindDeclarativeIndexEvents() {
             case 'toggle-sidebar':
                 toggleSidebar();
                 break;
+            case 'toggle-filters-panel':
+                if (typeof toggleFiltersPanel === 'function') toggleFiltersPanel();
+                break;
+            case 'reset-all-filters':
+                if (typeof resetAllFilters === 'function') resetAllFilters();
+                break;
+            case 'toggle-more-menu':
+                toggleMoreMenu();
+                break;
+            case 'toggle-tools-drawer':
+                closeSidebarOnMobile();
+                toggleToolsDrawer();
+                break;
+            case 'open-today':
+                closeSidebarOnMobile();
+                openTodayViewEntry();
+                break;
+            case 'open-command-palette':
+                if (typeof openCommandPalette === 'function') {
+                    openCommandPalette();
+                } else {
+                    const sIn = document.getElementById('search-input');
+                    if (sIn) {
+                        sIn.focus();
+                        sIn.select();
+                    }
+                }
+                break;
             case 'retry-offline-sync':
                 if (typeof attemptReconnectSync === 'function') attemptReconnectSync(true);
                 break;
             case 'check-releases':
                 closeSidebarOnMobile();
+                closeToolsDrawer();
                 if (typeof triggerReleaseCheck === 'function') triggerReleaseCheck(false);
                 break;
             case 'toggle-hide-hiatus':
@@ -658,50 +761,62 @@ function bindDeclarativeIndexEvents() {
                 break;
             case 'open-calendar':
                 closeSidebarOnMobile();
+                closeToolsDrawer();
                 openCalendarModal();
                 break;
             case 'quick-capture-inbox':
                 closeSidebarOnMobile();
+                closeToolsDrawer();
                 quickCaptureToInbox();
                 break;
             case 'spin-wheel':
                 closeSidebarOnMobile();
+                closeToolsDrawer();
                 spinTheWheel();
                 break;
             case 'run-deduplication':
                 closeSidebarOnMobile();
+                closeToolsDrawer();
                 runVaultDeduplication();
                 break;
             case 'open-users':
                 closeSidebarOnMobile();
+                closeToolsDrawer();
                 openUsersModal();
                 break;
             case 'open-api-search':
                 closeSidebarOnMobile();
+                closeToolsDrawer();
                 if (typeof openApiSearchModal === 'function') openApiSearchModal();
                 break;
             case 'open-edit':
                 closeSidebarOnMobile();
+                closeToolsDrawer();
                 openEditModal();
                 break;
             case 'open-sync-settings':
                 closeSidebarOnMobile();
+                closeToolsDrawer();
                 if (typeof openSyncSettingsModal === 'function') openSyncSettingsModal();
                 break;
             case 'sync-sqlite':
                 closeSidebarOnMobile();
+                closeToolsDrawer();
                 syncToSQLite();
                 break;
             case 'open-stats':
                 closeSidebarOnMobile();
+                closeToolsDrawer();
                 openStatsModal();
                 break;
             case 'open-network':
                 closeSidebarOnMobile();
+                closeToolsDrawer();
                 openNetworkModal();
                 break;
             case 'open-data':
                 closeSidebarOnMobile();
+                closeToolsDrawer();
                 openDataModal();
                 break;
             case 'toggle-theme':
@@ -726,7 +841,7 @@ function bindDeclarativeIndexEvents() {
                 toggleGuestMode();
                 break;
             case 'open-notifications':
-                openNotificationsModalView(actionEl.getAttribute('data-notif-tab') || 'all');
+                openNotificationsModalView(actionEl.getAttribute('data-notif-tab') || 'unread');
                 break;
             case 'bulk-select-all':
                 selectAllFilteredForBulk();
@@ -743,15 +858,30 @@ function bindDeclarativeIndexEvents() {
     });
 }
 
-// --- KEYBOARD SHORTCUTS (/, N, G, ESC) ---
+// --- KEYBOARD SHORTCUTS (Ctrl+K, /, N, G, ESC) ---
 window.addEventListener('keydown', (e) => {
     const tag = (e.target.tagName || '').toLowerCase();
     const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable;
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (typeof openCommandPalette === 'function') {
+            openCommandPalette();
+        } else {
+            const sIn = document.getElementById('search-input');
+            if (sIn) {
+                sIn.focus();
+                sIn.select();
+            }
+        }
+        return;
+    }
 
     if (e.key === 'Escape') {
         if (e.target && e.target.classList && e.target.classList.contains('mv-progress-inline-input')) {
             return;
         }
+        closeMoreMenu();
         if (typeof hideSiteLinksPopover === 'function') hideSiteLinksPopover();
         ALL_MODAL_IDS.forEach(mid => closeModalById(mid));
         return;
@@ -773,6 +903,7 @@ window.addEventListener('keydown', (e) => {
 window.onload = async () => {
     initTheme();
     bindDeclarativeIndexEvents();
+    if (typeof updateViewModeButtons === 'function') updateViewModeButtons();
     if (typeof registerOfflineServiceWorker === 'function') {
         await registerOfflineServiceWorker();
     }

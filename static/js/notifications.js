@@ -1,12 +1,14 @@
 // ============================================================================
-// MediaVault Pro v7.0 — Tri-Panel Notifications: Dedicated Unread Chapters,
-// Season Reminders & App Activity (static/js/notifications.js)
+// MediaVault Pro v7.1 — Tri-Panel Notifications: Dedicated Unread Chapters,
+// Season Reminders, App Activity & Unified Header Bell Badge
+// (static/js/notifications.js)
 // ============================================================================
 
 let appSystemNotifications = [];
 let globalReleaseAlerts = [];
 let globalUnreadItems = [];
 let globalCalendarData = {};
+let notificationEventsBound = false;
 
 // Register the versioned PWA Service Worker (/sw.js)
 if ('serviceWorker' in navigator && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
@@ -58,42 +60,53 @@ function refreshSeparateBadgeCounts() {
     const unreadBadge = document.getElementById('unread-badge-count');
     const remBadge = document.getElementById('reminder-badge-count');
     const sysBadge = document.getElementById('notif-badge-count');
+    const headerBellBadge = document.getElementById('header-notif-badge');
+    const headerBellBtn = document.getElementById('header-bell-btn');
 
     const unreadCount = Array.isArray(globalUnreadItems) ? globalUnreadItems.length : 0;
     const remCount = Array.isArray(globalReleaseAlerts) ? globalReleaseAlerts.length : 0;
     const sysCount = Array.isArray(appSystemNotifications) ? appSystemNotifications.length : 0;
+    const totalCount = unreadCount + remCount + sysCount;
 
     if (unreadBadge) {
-        if (unreadCount > 0) {
-            unreadBadge.innerText = unreadCount;
-            unreadBadge.classList.remove('hidden');
-        } else {
-            unreadBadge.classList.add('hidden');
-        }
+        unreadBadge.innerText = unreadCount;
+        unreadBadge.classList.toggle('hidden', unreadCount === 0);
     }
     if (remBadge) {
-        if (remCount > 0) {
-            remBadge.innerText = remCount;
-            remBadge.classList.remove('hidden');
-        } else {
-            remBadge.classList.add('hidden');
-        }
+        remBadge.innerText = remCount;
+        remBadge.classList.toggle('hidden', remCount === 0);
     }
     if (sysBadge) {
-        if (sysCount > 0) {
-            sysBadge.innerText = sysCount;
-            sysBadge.classList.remove('hidden');
+        sysBadge.innerText = sysCount;
+        sysBadge.classList.toggle('hidden', sysCount === 0);
+    }
+
+    if (headerBellBadge) {
+        if (totalCount > 0) {
+            headerBellBadge.innerText = totalCount > 99 ? '99+' : String(totalCount);
+            headerBellBadge.classList.remove('hidden');
         } else {
-            sysBadge.classList.add('hidden');
+            headerBellBadge.classList.add('hidden');
         }
     }
+
+    if (headerBellBtn) {
+        headerBellBtn.title = `Unread: ${unreadCount} • Reminders: ${remCount} • Activity: ${sysCount}`;
+    }
+
+    const tabUnread = document.getElementById('notif-tab-unread');
+    const tabRem = document.getElementById('notif-tab-reminders');
+    const tabSys = document.getElementById('notif-tab-system');
+    if (tabUnread) tabUnread.innerText = unreadCount > 0 ? `🆕 Unread (${unreadCount})` : '🆕 Unread';
+    if (tabRem) tabRem.innerText = remCount > 0 ? `🗓️ Reminders (${remCount})` : '🗓️ Reminders';
+    if (tabSys) tabSys.innerText = sysCount > 0 ? `⚡ Activity (${sysCount})` : '⚡ Activity';
 }
 
 function updateTopBarBadgeCounts() {
     refreshSeparateBadgeCounts();
 }
 
-function openNotificationsModalView(tabMode = 'all') {
+function openNotificationsModalView(tabMode = 'unread') {
     activeNotifTab = tabMode;
     openNotificationsModal();
     switchNotificationsTab(tabMode);
@@ -240,7 +253,7 @@ function renderUnreadNotificationsPanel() {
 
     unreadBox.innerHTML = globalUnreadItems.map((u) => {
         const safeThumb = escapeHtml(sanitizeExternalUrl(u.thumbnail, 'https://placehold.co/100x150'));
-        const safeIdJs = escapeJsString(u.id);
+        const safeIdAttr = escapeHtml(u.id);
         const unit = (u.type === 'manga' || u.type === 'novel') ? 'Ch.' : 'Ep.';
         const fullItem = mediaItems.find((m) => m.id === u.id) || u;
         const siteStrip = (typeof renderCardSiteLinks === 'function') ? renderCardSiteLinks(fullItem) : '';
@@ -250,7 +263,7 @@ function renderUnreadNotificationsPanel() {
 
         return `
             <div class="bg-slate-950 p-3.5 rounded-xl border border-cyan-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div class="flex items-center gap-3 min-w-0 flex-1 cursor-pointer" onclick="closeNotificationsModal(); openDetailModal('${safeIdJs}')">
+                <div class="flex items-center gap-3 min-w-0 flex-1 cursor-pointer" data-notif-action="open-detail" data-item-id="${safeIdAttr}">
                     <img src="${safeThumb}" data-notif-thumb="1" class="w-11 h-16 object-cover rounded border border-slate-800 shrink-0">
                     <div class="min-w-0 flex-1">
                         <div class="flex items-center gap-1.5 mb-0.5 flex-wrap">
@@ -267,8 +280,8 @@ function renderUnreadNotificationsPanel() {
                 <div class="flex items-center justify-end gap-1.5 shrink-0 flex-wrap">
                     ${siteStrip}
                     ${!isReadOnlyVault() ? `
-                        <button type="button" onclick="quickIncrementFromUnread('${safeIdJs}')" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-[11px] font-bold shadow" title="Increment progress by +1">+1</button>
-                        <button type="button" onclick="quickCatchUpFromUnread('${safeIdJs}', ${int(u.latest_released)})" class="px-2.5 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-[11px] font-semibold" title="Set progress to latest released (${int(u.latest_released)})">✓ Catch Up</button>
+                        <button type="button" data-notif-action="unread-increment" data-item-id="${safeIdAttr}" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-[11px] font-bold shadow" title="Increment progress by +1">+1</button>
+                        <button type="button" data-notif-action="unread-catchup" data-item-id="${safeIdAttr}" data-target-progress="${int(u.latest_released)}" class="px-2.5 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-[11px] font-semibold" title="Set progress to latest released (${int(u.latest_released)})">✓ Catch Up</button>
                     ` : ''}
                 </div>
             </div>
@@ -392,6 +405,8 @@ function openNotificationsModal() {
             const safeThumb = escapeHtml(sanitizeExternalUrl(n.thumbnail, 'https://placehold.co/100x150'));
             const safeAniUrl = sanitizeExternalUrl(n.anilistUrl, '');
             const safeMalUrl = sanitizeExternalUrl(n.malUrl, '');
+            const safeItemId = escapeHtml(n.itemId || '');
+            const safeRemKey = escapeHtml(n.reminderKey || '');
 
             return `
                 <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
@@ -412,24 +427,24 @@ function openNotificationsModal() {
                     </div>
                     <div class="flex items-center justify-end gap-1.5 shrink-0 flex-wrap">
                         ${isStalled ? `
-                            <button type="button" onclick="snoozeItemFromReminder('${escapeJsString(n.itemId)}', '${escapeJsString(n.reminderKey)}')" class="px-2.5 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 rounded-lg text-[11px] font-semibold">
+                            <button type="button" data-notif-action="reminder-snooze" data-item-id="${safeItemId}" data-reminder-key="${safeRemKey}" class="px-2.5 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 rounded-lg text-[11px] font-semibold">
                                 💤 Snooze
                             </button>
-                            <button type="button" onclick="moveStalledItemToOnHold('${escapeJsString(n.itemId)}', '${escapeJsString(n.reminderKey)}')" class="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 rounded-lg text-[11px] font-semibold">
+                            <button type="button" data-notif-action="reminder-onhold" data-item-id="${safeItemId}" data-reminder-key="${safeRemKey}" class="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 rounded-lg text-[11px] font-semibold">
                                 ⏸️ On Hold
                             </button>
                         ` : ''}
                         ${canAdd ? `
-                            <button type="button" onclick="importSequelFromNotification(${parseInt(n.anilistId, 10) || 'null'}, ${parseInt(n.malId, 10) || 'null'}, '${escapeJsString(n.title)}', '${escapeJsString(n.type)}', '${escapeJsString(n.reminderKey)}')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shadow">
+                            <button type="button" data-notif-action="reminder-import-sequel" data-anilist-id="${parseInt(n.anilistId, 10) || ''}" data-mal-id="${parseInt(n.malId, 10) || ''}" data-title="${escapeHtml(n.title || '')}" data-media-type="${escapeHtml(n.type || '')}" data-reminder-key="${safeRemKey}" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 !text-white rounded-lg text-xs font-semibold shadow">
                                 + Add to List
                             </button>
                         ` : ''}
                         ${!isChecked && !isStalled ? `
-                            <button type="button" onclick="handleReminderAction('${escapeJsString(n.reminderKey)}', 'checked')" class="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-emerald-400 border border-slate-800 rounded-lg text-[11px] font-semibold" title="Mark Checked">
+                            <button type="button" data-notif-action="reminder-action" data-reminder-key="${safeRemKey}" data-reminder-op="checked" class="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-emerald-400 border border-slate-800 rounded-lg text-[11px] font-semibold" title="Mark Checked">
                                 ✓ Checked
                             </button>
                         ` : (!isStalled ? `<span class="text-[10px] text-emerald-400 font-bold px-1.5">✓ Checked</span>` : '')}
-                        <button type="button" onclick="handleReminderAction('${escapeJsString(n.reminderKey)}', 'dismissed')" class="p-1.5 text-slate-500 hover:text-red-400 rounded-lg hover:bg-slate-900" title="Close / Dismiss reminder">
+                        <button type="button" data-notif-action="reminder-action" data-reminder-key="${safeRemKey}" data-reminder-op="dismissed" class="p-1.5 text-slate-500 hover:text-red-400 rounded-lg hover:bg-slate-900" title="Close / Dismiss reminder">
                             <i data-lucide="x" class="w-4 h-4"></i>
                         </button>
                     </div>
@@ -455,7 +470,7 @@ function openNotificationsModal() {
                     <h4 class="text-xs font-bold text-white truncate">${escapeHtml(n.title)}</h4>
                     <p class="text-[11px] text-slate-300 mt-0.5">${escapeHtml(n.message)}</p>
                 </div>
-                <button type="button" onclick="removeAppNotification('${escapeJsString(n.id)}')" class="p-1.5 text-slate-500 hover:text-red-400 rounded-lg hover:bg-slate-900 shrink-0" title="Delete notification">
+                <button type="button" data-notif-action="remove-app-notif" data-notif-id="${escapeHtml(n.id || '')}" class="p-1.5 text-slate-500 hover:text-red-400 rounded-lg hover:bg-slate-900 shrink-0" title="Delete notification">
                     <i data-lucide="x" class="w-4 h-4"></i>
                 </button>
             </div>
@@ -496,3 +511,71 @@ async function importSequelFromNotification(anilistId, malId, title, mtype, remi
     openNotificationsModal();
     showToast(`Added "${title}" to your list!`, 'success');
 }
+
+// --- DELEGATED EVENT ROUTER FOR NOTIFICATIONS MODAL ---
+function bindNotificationModalEvents() {
+    if (notificationEventsBound) return;
+    notificationEventsBound = true;
+
+    document.addEventListener('click', (e) => {
+        const el = e.target.closest('[data-notif-action]');
+        if (!el) return;
+        const action = el.getAttribute('data-notif-action');
+
+        switch (action) {
+            case 'open-detail': {
+                const itemId = el.getAttribute('data-item-id');
+                closeNotificationsModal();
+                if (itemId && typeof openDetailModal === 'function') openDetailModal(itemId);
+                break;
+            }
+            case 'unread-increment': {
+                const itemId = el.getAttribute('data-item-id');
+                if (itemId) quickIncrementFromUnread(itemId);
+                break;
+            }
+            case 'unread-catchup': {
+                const itemId = el.getAttribute('data-item-id');
+                const targetProg = parseInt(el.getAttribute('data-target-progress'), 10);
+                if (itemId && !Number.isNaN(targetProg)) quickCatchUpFromUnread(itemId, targetProg);
+                break;
+            }
+            case 'reminder-snooze': {
+                const itemId = el.getAttribute('data-item-id');
+                const remKey = el.getAttribute('data-reminder-key') || '';
+                if (itemId) snoozeItemFromReminder(itemId, remKey);
+                break;
+            }
+            case 'reminder-onhold': {
+                const itemId = el.getAttribute('data-item-id');
+                const remKey = el.getAttribute('data-reminder-key') || '';
+                if (itemId) moveStalledItemToOnHold(itemId, remKey);
+                break;
+            }
+            case 'reminder-import-sequel': {
+                const aniId = parseInt(el.getAttribute('data-anilist-id'), 10) || null;
+                const malId = parseInt(el.getAttribute('data-mal-id'), 10) || null;
+                const title = el.getAttribute('data-title') || '';
+                const mtype = el.getAttribute('data-media-type') || 'anime';
+                const remKey = el.getAttribute('data-reminder-key') || '';
+                if (title) importSequelFromNotification(aniId, malId, title, mtype, remKey);
+                break;
+            }
+            case 'reminder-action': {
+                const remKey = el.getAttribute('data-reminder-key');
+                const op = el.getAttribute('data-reminder-op');
+                if (remKey && op) handleReminderAction(remKey, op);
+                break;
+            }
+            case 'remove-app-notif': {
+                const nid = el.getAttribute('data-notif-id');
+                if (nid) removeAppNotification(nid);
+                break;
+            }
+            default:
+                break;
+        }
+    });
+}
+
+bindNotificationModalEvents();

@@ -1,9 +1,145 @@
 // ============================================================================
-// MediaVault Pro v7.1 — Library Switcher, Website/Status/Tag/Genre Filters,
-// Search, Sorting & Grouping Helpers (static/js/media-filters.js)
+// MediaVault Pro v7.1 — Library Switcher, Collapsible Filters Panel, Format
+// Pills (Manga/Manhwa/Manhua), Website/Status/Tag/Genre Filters & Sorting
+// (static/js/media-filters.js)
 // ============================================================================
 
 let currentSiteFilter = 'ALL';
+let isFiltersPanelOpen = false;
+
+// --- COLLAPSIBLE FILTERS PANEL & ACTIVE COUNT BADGE ---
+function toggleFiltersPanel(forceState = null) {
+    const panel = document.getElementById('filters-panel');
+    const btn = document.getElementById('filters-toggle-btn');
+    if (!panel) return;
+    isFiltersPanelOpen = (forceState !== null) ? !!forceState : !isFiltersPanelOpen;
+    panel.classList.toggle('hidden', !isFiltersPanelOpen);
+    if (btn) {
+        btn.setAttribute('aria-expanded', isFiltersPanelOpen ? 'true' : 'false');
+    }
+    updateFiltersActiveBadge();
+    if (isFiltersPanelOpen && typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function getActiveFilterCount() {
+    let cnt = 0;
+    if (currentSiteFilter && currentSiteFilter !== 'ALL') cnt += 1;
+    if (currentSortBy && currentSortBy !== 'default') cnt += 1;
+    if (currentGroupBy && currentGroupBy !== 'status') cnt += 1;
+    if (hideHiatusMode) cnt += 1;
+    if (currentType === 'manga' && currentFormatFilter && currentFormatFilter !== 'ALL') cnt += 1;
+    if (currentTagFilter && currentTagFilter !== 'ALL') cnt += 1;
+    if (selectedGenres && selectedGenres.size > 0) cnt += 1;
+    return cnt;
+}
+
+function updateFiltersActiveBadge() {
+    const badge = document.getElementById('filters-active-count');
+    const btn = document.getElementById('filters-toggle-btn');
+    const count = getActiveFilterCount();
+
+    if (badge) {
+        badge.innerText = String(count);
+        badge.classList.toggle('hidden', count === 0);
+    }
+    if (btn) {
+        const active = isFiltersPanelOpen || count > 0;
+        btn.className = active
+            ? 'px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/45 rounded-xl text-indigo-200 text-xs font-semibold flex items-center gap-1.5 transition-all'
+            : 'px-3 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-all';
+    }
+}
+
+function resetAllFilters() {
+    currentStatusFilter = 'ALL';
+    currentSiteFilter = 'ALL';
+    currentSortBy = 'default';
+    currentGroupBy = 'status';
+    currentFormatFilter = 'ALL';
+    currentTagFilter = 'ALL';
+    hideHiatusMode = false;
+    selectedGenres.clear();
+
+    const siteSel = document.getElementById('site-filter-select');
+    if (siteSel) siteSel.value = 'ALL';
+    const sortSel = document.getElementById('sort-by-select');
+    if (sortSel) sortSel.value = 'default';
+    const grpSel = document.getElementById('group-by-select');
+    if (grpSel) grpSel.value = 'status';
+    const hiatusBtn = document.getElementById('hide-hiatus-btn');
+    if (hiatusBtn) {
+        hiatusBtn.className = 'px-2.5 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5';
+    }
+
+    renderStatusTabs();
+    renderSiteFilterDropdown();
+    renderFormatFilterPills();
+    renderTagFilterPills();
+    renderGenreFilterBar();
+    updateFiltersActiveBadge();
+    renderApp();
+    showToast('Filters reset to default', 'info');
+}
+
+// --- ORIGIN FORMAT DETECTION (MANGA / MANHWA / MANHUA) ---
+function detectItemOriginFormat(item) {
+    if (!item) return 'Manga';
+    const explicit = String(item.origin_format || '').toLowerCase();
+    if (explicit.includes('manhwa')) return 'Manhwa';
+    if (explicit.includes('manhua')) return 'Manhua';
+    if (explicit.includes('manga')) return 'Manga';
+
+    const cc = String(item.country_code || '').toUpperCase();
+    if (cc === 'KR') return 'Manhwa';
+    if (cc === 'CN' || cc === 'TW') return 'Manhua';
+    if (cc === 'JP') return 'Manga';
+
+    const blob = `${item.title || ''} ${item.altTitles || ''} ${(item.genres || []).join(' ')} ${(item.custom_tags || []).join(' ')} ${item.links || ''}`.toLowerCase();
+    if (/\bmanhwa\b|\bwebtoon\b|asurascans|vortexscans|qimanga|harimanga|arenascan|thunderscans|elftoon|kaynscans/.test(blob)) {
+        return 'Manhwa';
+    }
+    if (/\bmanhua\b|manhuaus|topmanhua/.test(blob)) {
+        return 'Manhua';
+    }
+    if (/[\uac00-\ud7af]/.test(String(item.altTitles || ''))) return 'Manhwa';
+    return 'Manga';
+}
+
+function renderFormatFilterPills() {
+    const wrap = document.getElementById('format-filters-wrapper');
+    const container = document.getElementById('format-filters-container');
+    if (!wrap || !container) return;
+
+    if (currentType !== 'manga') {
+        wrap.classList.add('hidden');
+        return;
+    }
+    wrap.classList.remove('hidden');
+
+    const activeManga = mediaItems.filter((i) => i.type === 'manga' && !i.is_trashed && !i.is_archived);
+    const counts = { ALL: activeManga.length, Manga: 0, Manhwa: 0, Manhua: 0 };
+    activeManga.forEach((it) => {
+        const fmt = detectItemOriginFormat(it);
+        if (fmt in counts) counts[fmt] += 1;
+    });
+
+    const opts = ['ALL', 'Manga', 'Manhwa', 'Manhua'];
+    container.innerHTML = opts.map((opt) => {
+        const isActive = currentFormatFilter === opt;
+        const cls = isActive
+            ? 'bg-indigo-600 !text-white font-bold shadow'
+            : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800';
+        const lbl = opt === 'ALL' ? 'All' : `${opt} (${counts[opt]})`;
+        return `<button type="button" data-format-filter="${escapeHtml(opt)}" class="px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap transition-all ${cls}">${escapeHtml(lbl)}</button>`;
+    }).join('');
+}
+
+function setFormatFilter(fmt) {
+    currentFormatFilter = fmt || 'ALL';
+    renderFormatFilterPills();
+    updateFiltersActiveBadge();
+    renderApp();
+}
 
 // --- WEBSITE / SOURCE HELPERS (REUSES site-registry.js) ---
 function getItemNonWikiSiteEntries(item) {
@@ -104,6 +240,7 @@ function renderSiteFilterDropdown() {
 
 function changeSiteFilter(val) {
     currentSiteFilter = val || 'ALL';
+    updateFiltersActiveBadge();
     renderApp();
 }
 
@@ -112,19 +249,32 @@ function toggleHideHiatusMode() {
     const btn = document.getElementById('hide-hiatus-btn');
     if (btn) {
         btn.className = hideHiatusMode
-            ? 'px-2.5 py-2 bg-amber-600 !text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow'
-            : 'px-2.5 py-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5';
+            ? 'px-2.5 py-1.5 bg-amber-600 !text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow'
+            : 'px-2.5 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 text-xs font-semibold flex items-center gap-1.5';
     }
+    updateFiltersActiveBadge();
     renderApp();
     showToast(hideHiatusMode ? '⏸️ Hiding Hiatus titles from view' : 'Showing Hiatus titles again', 'info');
 }
 
 // --- 5-CATEGORY LIBRARY SWITCHER, STATUS TABS & FILTERS ---
+function triggerTabCrossFade() {
+    const container = document.getElementById('content-container');
+    if (!container) return;
+    container.classList.remove('mv-tab-fade-in');
+    void container.offsetWidth;
+    container.classList.add('mv-tab-fade-in');
+}
+
 function switchType(type) {
+    const statusBar = document.getElementById('library-status-bar');
+    if (statusBar) statusBar.classList.remove('hidden');
+
     currentType = type;
     currentStatusFilter = 'ALL';
     currentTagFilter = 'ALL';
     currentSiteFilter = 'ALL';
+    currentFormatFilter = 'ALL';
     selectedGenres.clear();
     const activeColors = {
         anime: 'bg-indigo-600 !text-white shadow-md',
@@ -144,29 +294,53 @@ function switchType(type) {
             btn.className = `type-nav-btn w-full flex items-center ${alignClasses} gap-3 py-2.5 rounded-xl text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-white transition-all relative group`;
         }
     });
+
+    const todayBtn = document.getElementById('nav-btn-today');
+    if (todayBtn) {
+        todayBtn.className = `sidebar-btn w-full flex items-center ${alignClasses} gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group`;
+    }
+
     renderStatusTabs();
     renderSiteFilterDropdown();
+    renderFormatFilterPills();
     renderTagFilterPills();
     renderGenreFilterBar();
+    updateFiltersActiveBadge();
     renderApp();
+    triggerTabCrossFade();
 }
 
 function renderStatusTabs() {
     const container = document.getElementById('status-tabs-container');
     if (!container) return;
     const typeItems = mediaItems.filter(i => i.type === currentType);
+    const activeItems = typeItems.filter(i => !i.is_archived && !i.is_trashed);
     const archivedCnt = typeItems.filter(i => i.is_archived && !i.is_trashed).length;
     const trashedCnt = typeItems.filter(i => i.is_trashed).length;
-    const inboxCnt = typeItems.filter(i => !i.is_archived && !i.is_trashed && i.status === 'To Review').length;
+    const inboxCnt = activeItems.filter(i => i.status === 'To Review').length;
+    const hiatusCnt = activeItems.filter(i => isItemOnHiatus(i)).length;
 
-    const statuses = ['ALL', ...getStatusesForType(currentType)];
-    let html = statuses.map(s => {
-        const isActive = currentStatusFilter === s;
-        const activeClass = isActive
-            ? 'bg-indigo-600 !text-white font-bold shadow'
-            : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800';
-        const label = s === 'ALL' ? 'All Active' : (s === 'To Review' ? `📥 Inbox (${inboxCnt})` : s);
-        return `<button type="button" data-status-filter="${escapeHtml(s)}" class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap ${activeClass}">${escapeHtml(label)}</button>`;
+    const baseStatuses = getStatusesForType(currentType).filter(s => s !== 'To Review');
+    const orderedTabs = [
+        { key: 'ALL', label: 'All Active', kind: 'default' },
+        ...baseStatuses.map(s => ({ key: s, label: s, kind: 'default' })),
+        { key: '__HIATUS__', label: hiatusCnt > 0 ? `⏸️ Hiatus (${hiatusCnt})` : '⏸️ Hiatus', kind: 'hiatus' },
+        { key: 'To Review', label: inboxCnt > 0 ? `📥 Inbox (${inboxCnt})` : '📥 Inbox', kind: 'default' }
+    ];
+
+    let html = orderedTabs.map(tab => {
+        const isActive = currentStatusFilter === tab.key;
+        let cls;
+        if (isActive) {
+            cls = tab.kind === 'hiatus'
+                ? 'bg-amber-500 !text-slate-950 font-bold shadow'
+                : 'bg-indigo-600 !text-white font-bold shadow';
+        } else {
+            cls = tab.kind === 'hiatus'
+                ? 'bg-slate-900 text-amber-300/90 hover:text-amber-200 border border-slate-800'
+                : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800';
+        }
+        return `<button type="button" data-status-filter="${escapeHtml(tab.key)}" class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap transition-all ${cls}">${escapeHtml(tab.label)}</button>`;
     }).join('');
 
     if (archivedCnt > 0 || currentStatusFilter === '__ARCHIVED__') {
@@ -234,7 +408,7 @@ function renderTagFilterPills() {
 
     container.innerHTML = allPills.map(pill => {
         const isActive = currentTagFilter === pill.key;
-        let cls = 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white';
+        let cls = 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-white';
         if (isActive) {
             if (pill.key === '⏸️ Hiatus') cls = 'bg-amber-500 !text-slate-950 font-bold shadow';
             else if (pill.key === '🆕 Unread / New Chapters') cls = 'bg-cyan-500 !text-slate-950 font-bold shadow';
@@ -275,7 +449,7 @@ function renderGenreFilterBar() {
 
     if (summaryEl) {
         if (selectedGenres.size === 0) {
-            summaryEl.innerText = 'All Genres (Click multiple genres below to filter)';
+            summaryEl.innerText = 'All Genres';
             summaryEl.className = 'text-[11px] text-slate-400 font-medium';
         } else {
             const joiner = genreMatchMode === 'ALL' ? ' + ' : ' OR ';
@@ -316,12 +490,14 @@ function toggleGenreSelection(genre) {
     if (selectedGenres.has(genre)) selectedGenres.delete(genre);
     else selectedGenres.add(genre);
     renderGenreFilterBar();
+    updateFiltersActiveBadge();
     renderApp();
 }
 
 function clearGenreFilters() {
     selectedGenres.clear();
     renderGenreFilterBar();
+    updateFiltersActiveBadge();
     renderApp();
 }
 
@@ -331,11 +507,25 @@ function toggleGenreMatchMode() {
     renderApp();
 }
 
+function updateViewModeButtons() {
+    const gridBtn = document.getElementById('view-mode-grid');
+    const listBtn = document.getElementById('view-mode-list');
+    const activeCls = 'px-2 py-1 rounded text-xs bg-indigo-600 !text-white shadow transition-all';
+    const inactiveCls = 'px-2 py-1 rounded text-xs text-slate-400 hover:text-white transition-all';
+    if (gridBtn) gridBtn.className = currentViewMode === 'grid' ? activeCls : inactiveCls;
+    if (listBtn) listBtn.className = currentViewMode === 'list' ? activeCls : inactiveCls;
+}
+
 function setStatusFilter(s) { currentStatusFilter = s; renderStatusTabs(); renderApp(); }
-function setTagFilter(t) { currentTagFilter = t; renderTagFilterPills(); renderApp(); }
-function changeGroupBy(val) { currentGroupBy = val; renderApp(); }
-function changeSortBy(val) { currentSortBy = val; renderApp(); }
-function setViewMode(mode) { currentViewMode = mode; renderApp(); }
+function setTagFilter(t) { currentTagFilter = t; renderTagFilterPills(); updateFiltersActiveBadge(); renderApp(); }
+function changeGroupBy(val) { currentGroupBy = val; updateFiltersActiveBadge(); renderApp(); }
+function changeSortBy(val) { currentSortBy = val; updateFiltersActiveBadge(); renderApp(); }
+function setViewMode(mode) {
+    currentViewMode = mode;
+    updateViewModeButtons();
+    if (typeof closeMoreMenu === 'function') closeMoreMenu();
+    renderApp();
+}
 
 function handleSearch(val) {
     clearTimeout(searchDebounceTimer);
@@ -359,8 +549,10 @@ function updateCounts() {
     });
     renderStatusTabs();
     renderSiteFilterDropdown();
+    renderFormatFilterPills();
     renderGenreFilterBar();
     renderTagFilterPills();
+    updateFiltersActiveBadge();
 }
 
 // --- SEASONAL SORT WEIGHT HELPER ---
@@ -388,13 +580,24 @@ function getFilteredAndSortedItems() {
             if (!i.is_trashed) return false;
         } else if (currentStatusFilter === '__ARCHIVED__') {
             if (i.is_trashed || !i.is_archived) return false;
+        } else if (currentStatusFilter === '__HIATUS__') {
+            if (i.is_trashed || i.is_archived || !isItemOnHiatus(i)) return false;
         } else {
             if (i.is_trashed || i.is_archived) return false;
             if (currentStatusFilter !== 'ALL' && i.status !== currentStatusFilter) return false;
         }
 
-        if (hideHiatusMode && currentTagFilter !== '⏸️ Hiatus' && isItemOnHiatus(i)) {
+        if (
+            hideHiatusMode &&
+            currentStatusFilter !== '__HIATUS__' &&
+            currentTagFilter !== '⏸️ Hiatus' &&
+            isItemOnHiatus(i)
+        ) {
             return false;
+        }
+
+        if (currentType === 'manga' && currentFormatFilter && currentFormatFilter !== 'ALL') {
+            if (detectItemOriginFormat(i) !== currentFormatFilter) return false;
         }
 
         if (currentSiteFilter && currentSiteFilter !== 'ALL') {
