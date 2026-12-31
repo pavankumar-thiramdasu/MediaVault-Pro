@@ -44,7 +44,8 @@ const STATIC_SHELL_ASSETS = [
     '/static/js/palette-smartlists.js',
     '/static/js/today.js',
     '/static/js/collections.js',
-    '/static/js/media-actions.js'
+    '/static/js/media-actions.js',
+    '/static/js/external-share.js'
 ];
 
 const ALLOWLIST_SET = new Set(STATIC_SHELL_ASSETS);
