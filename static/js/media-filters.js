@@ -360,7 +360,7 @@ function renderStatusTabs() {
         let cls;
         if (isActive) {
             cls = tab.kind === 'hiatus'
-                ? 'bg-amber-500 !text-slate-950 font-bold shadow'
+                ? 'mv-pill-active-hiatus'
                 : 'bg-indigo-600 !text-white font-bold shadow';
         } else {
             cls = tab.kind === 'hiatus'
@@ -437,8 +437,8 @@ function renderTagFilterPills() {
         const isActive = currentTagFilter === pill.key;
         let cls = 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-white';
         if (isActive) {
-            if (pill.key === '⏸️ Hiatus') cls = 'bg-amber-500 !text-slate-950 font-bold shadow';
-            else if (pill.key === '🆕 Unread / New Chapters') cls = 'bg-cyan-500 !text-slate-950 font-bold shadow';
+            if (pill.key === '⏸️ Hiatus') cls = 'mv-pill-active-hiatus';
+            else if (pill.key === '🆕 Unread / New Chapters') cls = 'mv-pill-active-unread';
             else cls = 'bg-purple-600 !text-white font-bold shadow';
         }
         return `<button type="button" data-tag-filter="${escapeHtml(pill.key)}" class="px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap transition-all ${cls}">${escapeHtml(pill.label)}</button>`;

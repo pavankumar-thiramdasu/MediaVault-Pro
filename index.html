@@ -25,6 +25,13 @@
     <!-- Always-Visible Toast Container -->
     <div id="toast-container" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 pointer-events-none"></div>
 
+    <!-- Legacy hidden counter hooks (kept outside Bell button so they never bloat header) -->
+    <div class="mv-hidden-counters" aria-hidden="true">
+        <span id="unread-badge-count">0</span>
+        <span id="reminder-badge-count">0</span>
+        <span id="notif-badge-count">0</span>
+    </div>
+
     <!-- Lock Screen / Multi-User Login & First-Run Administrator Setup Overlay -->
     <div id="auth-lock-overlay" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-950/95 backdrop-blur-md p-4">
         <div class="mv-modal-card bg-slate-900 border border-slate-800 w-full max-w-sm rounded-2xl shadow-2xl p-6 space-y-5">
@@ -106,7 +113,7 @@
     <div id="sidebar-backdrop" data-action="toggle-sidebar" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-30 hidden md:hidden transition-opacity"></div>
 
     <!-- Clean Collapsible Left Sidebar -->
-    <aside id="app-sidebar" aria-label="Primary navigation" class="fixed md:sticky top-0 left-0 z-40 h-screen bg-slate-900/95 backdrop-blur-md border-r border-slate-800 flex flex-col justify-between transition-all duration-200 ease-in-out -translate-x-full md:translate-x-0 w-64 md:w-16 shrink-0 select-none">
+    <aside id="app-sidebar" aria-label="Primary navigation" class="mv-sidebar fixed md:sticky top-0 left-0 z-40 h-screen bg-slate-900/95 backdrop-blur-md border-r border-slate-800 flex flex-col justify-between shrink-0 select-none">
         <div class="p-2.5 space-y-4 overflow-y-auto overflow-x-hidden flex-1">
             <!-- Brand & Toggle -->
             <div class="flex items-center gap-3 px-0.5 pt-0.5">
@@ -115,7 +122,7 @@
                 </button>
                 <div class="sidebar-label hidden min-w-0 flex-1">
                     <div class="flex items-center gap-1.5">
-                        <h1 class="text-base font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent truncate leading-tight">
+                        <h1 class="text-sm font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent truncate leading-tight">
                             MediaVault Pro
                         </h1>
                         <span class="text-[10px] font-semibold text-slate-500">v7.1</span>
@@ -128,35 +135,35 @@
             <div class="space-y-1 border-t border-slate-800/80 pt-3">
                 <p class="sidebar-label hidden px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Libraries</p>
 
-                <button type="button" id="tab-btn-anime" data-switch-type="anime" aria-label="Anime library" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-anime" data-switch-type="anime" aria-label="Anime library" class="type-nav-btn w-full flex items-center gap-3 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="tv" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Anime</span>
                     <span id="badge-anime-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Anime</span>
                 </button>
 
-                <button type="button" id="tab-btn-manga" data-switch-type="manga" aria-label="Manga and Manhwa library" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-manga" data-switch-type="manga" aria-label="Manga and Manhwa library" class="type-nav-btn w-full flex items-center gap-3 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="book-open" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Manga & Manhwa</span>
                     <span id="badge-manga-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Manga & Manhwa</span>
                 </button>
 
-                <button type="button" id="tab-btn-novel" data-switch-type="novel" aria-label="Light and Web Novels library" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-novel" data-switch-type="novel" aria-label="Light and Web Novels library" class="type-nav-btn w-full flex items-center gap-3 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="scroll-text" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Novels</span>
                     <span id="badge-novel-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Light & Web Novels</span>
                 </button>
 
-                <button type="button" id="tab-btn-movie" data-switch-type="movie" aria-label="Movies library" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-movie" data-switch-type="movie" aria-label="Movies library" class="type-nav-btn w-full flex items-center gap-3 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="film" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Movies</span>
                     <span id="badge-movie-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Movies</span>
                 </button>
 
-                <button type="button" id="tab-btn-tv" data-switch-type="tv" aria-label="TV Shows library" class="type-nav-btn w-full flex items-center justify-center md:justify-center gap-3 px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="tab-btn-tv" data-switch-type="tv" aria-label="TV Shows library" class="type-nav-btn w-full flex items-center gap-3 py-2.5 rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="clapperboard" class="w-4 h-4 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">TV Shows</span>
                     <span id="badge-tv-count" class="sidebar-label hidden px-1.5 py-0.5 text-[10px] bg-black/20 rounded-full">0</span>
@@ -168,32 +175,32 @@
             <div class="space-y-1 border-t border-slate-800/80 pt-3">
                 <p class="sidebar-label hidden px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Views & Tools</p>
 
-                <button type="button" id="nav-btn-today" data-action="open-today" aria-label="Today view" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="nav-btn-today" data-action="open-today" aria-label="Today view" class="sidebar-btn w-full flex items-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="calendar-check" class="w-4 h-4 text-emerald-400 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Today</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Today (Continue, Unread & Airing)</span>
                 </button>
 
-                <button type="button" data-action="open-api-search" aria-label="Catalog and For You recommendations" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="open-api-search" aria-label="Catalog and For You recommendations" class="sidebar-btn w-full flex items-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="compass" class="w-4 h-4 text-indigo-400 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Catalog</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Catalog & For You (8+)</span>
                 </button>
 
-                <button type="button" data-action="open-sync-settings" aria-label="OAuth and Tracker Sync" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="open-sync-settings" aria-label="OAuth and Tracker Sync" class="sidebar-btn w-full flex items-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="refresh-cw" class="w-4 h-4 text-sky-400 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Sync</span>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">6-Provider OAuth & Sync All</span>
                 </button>
 
-                <button type="button" id="sidebar-tools-btn" data-action="toggle-tools-drawer" aria-expanded="false" aria-controls="tools-drawer-modal" aria-label="Vault Tools menu" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" id="sidebar-tools-btn" data-action="toggle-tools-drawer" aria-expanded="false" aria-controls="tools-drawer-modal" aria-label="Vault Tools menu" class="sidebar-btn w-full flex items-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="wrench" class="w-4 h-4 text-amber-400 shrink-0"></i>
                     <span class="sidebar-label hidden flex-1 text-left truncate">Tools</span>
                     <i data-lucide="chevron-right" class="sidebar-label hidden w-3.5 h-3.5 text-slate-500 shrink-0"></i>
                     <span class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Tools (Releases, Calendar, Repair, Stats, Data)</span>
                 </button>
 
-                <button type="button" data-action="open-users" aria-label="Account and Sharing" class="sidebar-btn w-full flex items-center justify-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
+                <button type="button" data-action="open-users" aria-label="Account and Sharing" class="sidebar-btn w-full flex items-center gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group">
                     <i data-lucide="user-circle" class="w-4 h-4 text-purple-400 shrink-0"></i>
                     <span id="sidebar-users-btn-label" class="sidebar-label hidden flex-1 text-left truncate">Account</span>
                     <span id="sidebar-users-btn-tooltip" class="sidebar-tooltip hidden md:block absolute left-full ml-2 px-2 py-1 bg-slate-900 text-slate-200 text-[10px] font-medium rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-slate-800 z-50">Account, Sharing & Admin</span>
@@ -203,14 +210,16 @@
 
         <!-- Compact Sidebar Footer: Theme & Lock + DB Status -->
         <div class="p-2.5 border-t border-slate-800 bg-slate-950/60 space-y-2">
-            <div class="flex items-center justify-center gap-1.5">
+            <div id="sidebar-footer-actions" class="mv-sidebar-footer-actions mv-sidebar-footer-stacked">
                 <button type="button" id="theme-toggle-btn" data-action="toggle-theme" aria-label="Toggle Dark or Light theme" title="Toggle Dark / Light Mode"
-                        class="flex-1 flex items-center justify-center p-2 bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700/80 rounded-xl transition-all">
+                        class="flex-1 flex items-center justify-center gap-1.5 p-2 bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700/80 rounded-xl transition-all">
                     <i data-lucide="sun" id="theme-icon" class="w-4 h-4 text-amber-400 shrink-0"></i>
+                    <span class="sidebar-label hidden text-xs font-semibold">Theme</span>
                 </button>
                 <button type="button" data-action="lock-session" aria-label="Sign out and lock vault" title="Sign Out / Lock Vault"
-                        class="flex-1 flex items-center justify-center p-2 bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 rounded-xl transition-all">
+                        class="flex-1 flex items-center justify-center gap-1.5 p-2 bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 rounded-xl transition-all">
                     <i data-lucide="lock" class="w-4 h-4 shrink-0"></i>
+                    <span class="sidebar-label hidden text-xs font-semibold">Lock</span>
                 </button>
             </div>
             <div class="sidebar-label hidden flex items-center justify-between gap-2 pt-1">
@@ -255,9 +264,6 @@
                             class="relative p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 hover:text-white transition-all">
                         <i data-lucide="bell" class="w-4 h-4"></i>
                         <span id="header-notif-badge" class="mv-header-bell-badge hidden">0</span>
-                        <span id="unread-badge-count" class="hidden">0</span>
-                        <span id="reminder-badge-count" class="hidden">0</span>
-                        <span id="notif-badge-count" class="hidden">0</span>
                     </button>
 
                     <button type="button" data-action="open-edit" aria-label="Add new title" title="Add New Entry (Shortcut: N)"

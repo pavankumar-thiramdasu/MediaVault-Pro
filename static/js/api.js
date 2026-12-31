@@ -278,37 +278,92 @@ function closeSidebarOnMobile() {
     }
 }
 
+// function applySidebarState() {
+//     const sidebar = document.getElementById('app-sidebar');
+//     const backdrop = document.getElementById('sidebar-backdrop');
+//     const labels = document.querySelectorAll('.sidebar-label');
+//     const tooltips = document.querySelectorAll('.sidebar-tooltip');
+//     const buttons = document.querySelectorAll('.sidebar-btn, .type-nav-btn');
+//     const footerActions = document.getElementById('sidebar-footer-actions');
+//     if (footerActions) {
+//         footerActions.classList.toggle('mv-sidebar-footer-stacked', !isSidebarExpanded);
+//     }
+
+//     if (!sidebar) return;
+
+//     if (isSidebarExpanded) {
+//         sidebar.classList.remove('-translate-x-full', 'md:w-16');
+//         sidebar.classList.add('translate-x-0', 'w-64', 'md:w-64');
+//         if (backdrop) backdrop.classList.remove('hidden');
+
+//         labels.forEach(el => el.classList.remove('hidden'));
+//         tooltips.forEach(el => el.classList.add('!hidden'));
+//         buttons.forEach(btn => {
+//             btn.classList.remove('justify-center', 'md:justify-center');
+//             btn.classList.add('justify-start', 'px-3');
+//         });
+//     } else {
+//         sidebar.classList.add('-translate-x-full', 'md:w-16');
+//         sidebar.classList.remove('translate-x-0', 'md:w-64');
+//         if (backdrop) backdrop.classList.add('hidden');
+
+//         labels.forEach(el => el.classList.add('hidden'));
+//         tooltips.forEach(el => el.classList.remove('!hidden'));
+//         buttons.forEach(btn => {
+//             btn.classList.add('justify-center', 'md:justify-center');
+//             btn.classList.remove('justify-start', 'px-3');
+//         });
+//     }
+// }
+
+// function applySidebarState() {
+//     const sidebar = document.getElementById('app-sidebar');
+//     const backdrop = document.getElementById('sidebar-backdrop');
+//     const labels = document.querySelectorAll('.sidebar-label');
+//     const tooltips = document.querySelectorAll('.sidebar-tooltip');
+//     const footerActions = document.getElementById('sidebar-footer-actions');
+
+//     if (!sidebar) return;
+
+//     sidebar.classList.toggle('mv-sidebar-expanded', isSidebarExpanded);
+//     if (footerActions) {
+//         footerActions.classList.toggle('mv-sidebar-footer-stacked', !isSidebarExpanded);
+//     }
+
+//     if (isSidebarExpanded) {
+//         if (backdrop) backdrop.classList.remove('hidden');
+//         labels.forEach(el => el.classList.remove('hidden'));
+//         tooltips.forEach(el => el.classList.add('!hidden'));
+//     } else {
+//         if (backdrop) backdrop.classList.add('hidden');
+//         labels.forEach(el => el.classList.add('hidden'));
+//         tooltips.forEach(el => el.classList.remove('!hidden'));
+//     }
+// }
+
 function applySidebarState() {
     const sidebar = document.getElementById('app-sidebar');
     const backdrop = document.getElementById('sidebar-backdrop');
-    const labels = document.querySelectorAll('.sidebar-label');
-    const tooltips = document.querySelectorAll('.sidebar-tooltip');
-    const buttons = document.querySelectorAll('.sidebar-btn, .type-nav-btn');
+    const labels = document.querySelectorAll('#app-sidebar .sidebar-label');
+    const tooltips = document.querySelectorAll('#app-sidebar .sidebar-tooltip');
+    const footerActions = document.getElementById('sidebar-footer-actions');
 
     if (!sidebar) return;
 
+    // Let CSS handle smooth fade/slide transitions instead of display:none snapping
+    labels.forEach(el => el.classList.remove('hidden'));
+
+    sidebar.classList.toggle('mv-sidebar-expanded', isSidebarExpanded);
+    if (footerActions) {
+        footerActions.classList.toggle('mv-sidebar-footer-stacked', !isSidebarExpanded);
+    }
+
     if (isSidebarExpanded) {
-        sidebar.classList.remove('-translate-x-full', 'md:w-16');
-        sidebar.classList.add('translate-x-0', 'w-64', 'md:w-64');
         if (backdrop) backdrop.classList.remove('hidden');
-
-        labels.forEach(el => el.classList.remove('hidden'));
         tooltips.forEach(el => el.classList.add('!hidden'));
-        buttons.forEach(btn => {
-            btn.classList.remove('justify-center', 'md:justify-center');
-            btn.classList.add('justify-start', 'px-3');
-        });
     } else {
-        sidebar.classList.add('-translate-x-full', 'md:w-16');
-        sidebar.classList.remove('translate-x-0', 'md:w-64');
         if (backdrop) backdrop.classList.add('hidden');
-
-        labels.forEach(el => el.classList.add('hidden'));
         tooltips.forEach(el => el.classList.remove('!hidden'));
-        buttons.forEach(btn => {
-            btn.classList.add('justify-center', 'md:justify-center');
-            btn.classList.remove('justify-start', 'px-3');
-        });
     }
 }
 
