@@ -1,5 +1,8 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 
+/* ==========================================================================
+   1. Base, Theme Transition, Scrollbar & Utilities
+   ========================================================================== */
 body {
     font-family: 'Inter', sans-serif;
     background-color: #0b0f19;
@@ -7,7 +10,6 @@ body {
     transition: background-color 0.28s ease, color 0.28s ease;
 }
 
-/* Smooth Dark <-> Light Theme Cross-Fade (Applied Briefly During Toggle) */
 html.mv-theme-transitioning,
 html.mv-theme-transitioning *,
 html.mv-theme-transitioning *::before,
@@ -18,27 +20,40 @@ html.mv-theme-transitioning *::after {
                 box-shadow 0.28s ease !important;
 }
 
-/* Guarantee .hidden always overrides .flex / .grid on modal overlays */
-.hidden {
+.hidden,
+.mv-hidden-counters {
     display: none !important;
 }
 
-/* ==========================================================================
-   Light Mode Overrides (High-Contrast Text, Badges, Inputs & Hover States)
-   ========================================================================== */
-html:not(.dark) body {
-    background-color: #f1f5f9;
-    color: #0f172a;
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #0f172a; }
+html:not(.dark) ::-webkit-scrollbar-track { background: #e2e8f0; }
+::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+.line-clamp-1,
+.line-clamp-2 {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
 }
+.line-clamp-1 { line-clamp: 1; -webkit-line-clamp: 1; }
+.line-clamp-2 { line-clamp: 2; -webkit-line-clamp: 2; }
+
+@keyframes pulse-subtle { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+.animate-pulse-subtle { animation: pulse-subtle 2.5s infinite ease-in-out; }
+
+/* ==========================================================================
+   2. Light Mode Overrides (High-Contrast Text, Surfaces & Inputs)
+   ========================================================================== */
+html:not(.dark) body { background-color: #f1f5f9; color: #0f172a; }
 
 html:not(.dark) .bg-slate-900,
 html:not(.dark) .bg-slate-900\/95,
 html:not(.dark) .bg-slate-900\/90,
 html:not(.dark) .bg-slate-900\/80,
 html:not(.dark) .bg-slate-900\/60,
-html:not(.dark) .bg-slate-900\/50 {
-    background-color: #ffffff !important;
-}
+html:not(.dark) .bg-slate-900\/50 { background-color: #ffffff !important; }
 
 html:not(.dark) .bg-slate-950,
 html:not(.dark) .bg-slate-950\/95,
@@ -46,107 +61,38 @@ html:not(.dark) .bg-slate-950\/90,
 html:not(.dark) .bg-slate-950\/85,
 html:not(.dark) .bg-slate-950\/80,
 html:not(.dark) .bg-slate-950\/70,
-html:not(.dark) .bg-slate-950\/60 {
-    background-color: #f8fafc !important;
-}
+html:not(.dark) .bg-slate-950\/60 { background-color: #f8fafc !important; }
 
-html:not(.dark) .bg-slate-800 {
-    background-color: #e2e8f0 !important;
-    color: #0f172a !important;
-}
-
+html:not(.dark) .bg-slate-800 { background-color: #e2e8f0 !important; color: #0f172a !important; }
 html:not(.dark) .bg-black\/20,
-html:not(.dark) .bg-black\/30 {
-    background-color: rgba(15, 23, 42, 0.12) !important;
-}
+html:not(.dark) .bg-black\/30 { background-color: rgba(15, 23, 42, 0.12) !important; }
 
 html:not(.dark) .border-slate-800,
 html:not(.dark) .border-slate-800\/80,
 html:not(.dark) .border-slate-800\/70,
 html:not(.dark) .border-slate-700,
-html:not(.dark) .border-slate-700\/50 {
-    border-color: #cbd5e1 !important;
-}
+html:not(.dark) .border-slate-700\/50 { border-color: #cbd5e1 !important; }
 
 html:not(.dark) .text-white,
 html:not(.dark) .text-slate-100,
-html:not(.dark) .text-slate-200 {
-    color: #0f172a !important;
-}
+html:not(.dark) .text-slate-200,
+html:not(.dark) .hover\:text-white:hover { color: #0f172a !important; }
+html:not(.dark) .text-slate-300 { color: #334155 !important; }
+html:not(.dark) .text-slate-400 { color: #475569 !important; }
+html:not(.dark) .text-slate-500 { color: #64748b !important; }
 
-html:not(.dark) .text-slate-300 {
-    color: #334155 !important;
-}
+html:not(.dark) .text-indigo-300, html:not(.dark) .text-indigo-400 { color: #4338ca !important; }
+html:not(.dark) .text-purple-300, html:not(.dark) .text-purple-400 { color: #6d28d9 !important; }
+html:not(.dark) .text-emerald-300, html:not(.dark) .text-emerald-400, html:not(.dark) .text-emerald-400\/80 { color: #047857 !important; }
+html:not(.dark) .text-amber-300, html:not(.dark) .text-amber-400, html:not(.dark) .text-amber-400\/90, html:not(.dark) .text-amber-400\/80 { color: #b45309 !important; }
+html:not(.dark) .text-teal-300, html:not(.dark) .text-teal-400 { color: #0f766e !important; }
+html:not(.dark) .text-cyan-300, html:not(.dark) .text-cyan-400 { color: #0e7490 !important; }
+html:not(.dark) .text-sky-300, html:not(.dark) .text-sky-400 { color: #0369a1 !important; }
+html:not(.dark) .text-blue-400 { color: #1d4ed8 !important; }
+html:not(.dark) .text-rose-300, html:not(.dark) .text-rose-400, html:not(.dark) .text-rose-400\/80, html:not(.dark) .text-red-300, html:not(.dark) .text-red-400 { color: #be123c !important; }
 
-html:not(.dark) .text-slate-400 {
-    color: #475569 !important;
-}
-
-html:not(.dark) .text-slate-500 {
-    color: #64748b !important;
-}
-
-html:not(.dark) .text-indigo-300,
-html:not(.dark) .text-indigo-400 {
-    color: #4338ca !important;
-}
-
-html:not(.dark) .text-purple-300,
-html:not(.dark) .text-purple-400 {
-    color: #6d28d9 !important;
-}
-
-html:not(.dark) .text-emerald-300,
-html:not(.dark) .text-emerald-400,
-html:not(.dark) .text-emerald-400\/80 {
-    color: #047857 !important;
-}
-
-html:not(.dark) .text-amber-300,
-html:not(.dark) .text-amber-400,
-html:not(.dark) .text-amber-400\/90,
-html:not(.dark) .text-amber-400\/80 {
-    color: #b45309 !important;
-}
-
-html:not(.dark) .text-teal-300,
-html:not(.dark) .text-teal-400 {
-    color: #0f766e !important;
-}
-
-html:not(.dark) .text-cyan-300,
-html:not(.dark) .text-cyan-400 {
-    color: #0e7490 !important;
-}
-
-html:not(.dark) .text-sky-300,
-html:not(.dark) .text-sky-400 {
-    color: #0369a1 !important;
-}
-
-html:not(.dark) .text-blue-400 {
-    color: #1d4ed8 !important;
-}
-
-html:not(.dark) .text-rose-300,
-html:not(.dark) .text-rose-400,
-html:not(.dark) .text-rose-400\/80,
-html:not(.dark) .text-red-300,
-html:not(.dark) .text-red-400 {
-    color: #be123c !important;
-}
-
-html:not(.dark) .hover\:text-white:hover {
-    color: #0f172a !important;
-}
-
-html:not(.dark) .hover\:bg-slate-800:hover {
-    background-color: #e2e8f0 !important;
-}
-
-html:not(.dark) .hover\:bg-slate-700:hover {
-    background-color: #cbd5e1 !important;
-}
+html:not(.dark) .hover\:bg-slate-800:hover { background-color: #e2e8f0 !important; }
+html:not(.dark) .hover\:bg-slate-700:hover { background-color: #cbd5e1 !important; }
 
 html:not(.dark) input:not([type="checkbox"]),
 html:not(.dark) select,
@@ -155,1595 +101,13 @@ html:not(.dark) textarea {
     border-color: #cbd5e1 !important;
     color: #0f172a !important;
 }
-
 html:not(.dark) input::placeholder,
-html:not(.dark) textarea::placeholder {
-    color: #64748b !important;
-}
-
-html:not(.dark) #detail-header-bg {
-    background: linear-gradient(to right, #e0e7ff, #ede9fe, #e0e7ff) !important;
-}
-
-html:not(.dark) [data-spoiler-toggle] {
-    background-color: #cbd5e1 !important;
-    color: #0f172a !important;
-}
-
-::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-}
-::-webkit-scrollbar-track {
-    background: #0f172a;
-}
-html:not(.dark) ::-webkit-scrollbar-track {
-    background: #e2e8f0;
-}
-::-webkit-scrollbar-thumb {
-    background: #334155;
-    border-radius: 4px;
-}
-::-webkit-scrollbar-thumb:hover {
-    background: #475569;
-}
-
-.line-clamp-1 {
-    display: -webkit-box;
-    line-clamp: 1;
-    -webkit-line-clamp: 1;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-}
-.line-clamp-2 {
-    display: -webkit-box;
-    line-clamp: 2;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-}
-
-@keyframes pulse-subtle {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.6; }
-}
-.animate-pulse-subtle {
-    animation: pulse-subtle 2.5s infinite ease-in-out;
-}
+html:not(.dark) textarea::placeholder { color: #64748b !important; }
+html:not(.dark) #detail-header-bg { background: linear-gradient(to right, #e0e7ff, #ede9fe, #e0e7ff) !important; }
+html:not(.dark) [data-spoiler-toggle] { background-color: #cbd5e1 !important; color: #0f172a !important; }
 
 /* ==========================================================================
-   MediaVault v7.1 — Explicit Cover Corner Overlays & Weekly Trend Grid
-   ========================================================================== */
-.mv-card-cover-sheen {
-    position: relative;
-    width: 100%;
-    aspect-ratio: 2 / 3;
-    overflow: hidden;
-    background-color: #020617;
-}
-
-.mv-cover-top-right {
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    z-index: 15;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 4px;
-    pointer-events: none;
-}
-
-.mv-cover-top-left {
-    position: absolute;
-    top: 6px;
-    left: 6px;
-    z-index: 15;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-}
-
-.mv-cover-bulk-check {
-    width: 20px;
-    height: 20px;
-    justify-content: center;
-}
-
-.mv-cover-bottom-left {
-    position: absolute;
-    bottom: 8px;
-    left: 6px;
-    z-index: 15;
-    pointer-events: none;
-}
-
-.mv-cover-bottom-right {
-    position: absolute;
-    bottom: 8px;
-    right: 6px;
-    z-index: 15;
-    pointer-events: none;
-}
-
-.mv-cover-progress-track {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: 4px;
-    background: rgba(2, 6, 23, 0.9);
-    z-index: 15;
-}
-
-.mv-weekly-trend-grid {
-    display: grid;
-    grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 6px;
-    align-items: end;
-    height: 4rem;
-}
-
-#unread-badge-count {
-    background-color: #06b6d4;
-    color: #020617 !important;
-}
-
-/* ==========================================================================
-   MediaVault v7.1 — Clean Card Lift (No 3D Tilt), Tab Cross-Fade & Modal Spring
-   ========================================================================== */
-.mv-card-3d {
-    transform: translateZ(0);
-    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-                box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-                border-color 0.18s ease;
-}
-
-@media (hover: hover) {
-    .mv-card-3d:hover {
-        transform: translateY(-3px);
-        box-shadow: 0 12px 26px -10px rgba(79, 70, 229, 0.32),
-                    0 4px 12px -4px rgba(2, 6, 23, 0.6);
-    }
-
-    html:not(.dark) .mv-card-3d:hover {
-        box-shadow: 0 12px 24px -8px rgba(79, 70, 229, 0.18),
-                    0 4px 10px -4px rgba(15, 23, 42, 0.12);
-    }
-}
-
-@keyframes mvTabCrossFade {
-    0% {
-        opacity: 0;
-        transform: translateY(4px);
-    }
-    100% {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-.mv-tab-fade-in {
-    animation: mvTabCrossFade 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@keyframes mvModalSpringIn {
-    0% {
-        opacity: 0;
-        transform: translateY(10px) scale(0.975);
-    }
-    100% {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-    }
-}
-
-.mv-modal-card {
-    animation: mvModalSpringIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.mv-theme-spin {
-    animation: mvThemeSpin 0.36s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes mvThemeSpin {
-    0% { transform: rotate(-75deg) scale(0.8); opacity: 0.5; }
-    100% { transform: rotate(0deg) scale(1); opacity: 1; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .mv-card-3d,
-    .mv-card-3d:hover,
-    .mv-tab-fade-in,
-    .mv-modal-card,
-    .mv-theme-spin,
-    .mv-progress-active::after {
-        animation: none !important;
-        transition: none !important;
-        transform: none !important;
-    }
-}
-
-/* ==========================================================================
-   MediaVault v7.1 — Quiet Header, Popover Menus, Tools Drawer & Filters Panel
-   ========================================================================== */
-.mv-kbd-hint {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 6px;
-    border-radius: 6px;
-    font-size: 10px;
-    font-weight: 700;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    background: rgba(30, 41, 59, 0.85);
-    color: #94a3b8;
-    border: 1px solid #334155;
-    line-height: 1.2;
-}
-
-html:not(.dark) .mv-kbd-hint {
-    background: #f1f5f9;
-    color: #475569;
-    border-color: #cbd5e1;
-}
-
-.mv-popover-menu {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 6px);
-    z-index: 60;
-    min-width: 225px;
-    background: rgba(15, 23, 42, 0.98);
-    border: 1px solid #334155;
-    border-radius: 14px;
-    padding: 8px;
-    box-shadow: 0 18px 36px rgba(2, 6, 23, 0.72);
-    backdrop-filter: blur(10px);
-}
-
-html:not(.dark) .mv-popover-menu {
-    background: rgba(255, 255, 255, 0.98);
-    border-color: #cbd5e1;
-    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16);
-}
-
-.mv-menu-item {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 7px 10px;
-    border-radius: 9px;
-    font-size: 12px;
-    font-weight: 600;
-    color: #e2e8f0;
-    background: transparent;
-    border: none;
-    cursor: pointer;
-    text-align: left;
-    transition: background-color 0.14s ease, color 0.14s ease;
-}
-
-.mv-menu-item:hover {
-    background: #1e293b;
-    color: #ffffff;
-}
-
-html:not(.dark) .mv-menu-item {
-    color: #1e293b;
-}
-
-html:not(.dark) .mv-menu-item:hover {
-    background: #f1f5f9;
-    color: #0f172a;
-}
-
-.mv-header-bell-badge {
-    position: absolute;
-    top: -4px;
-    right: -4px;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    border-radius: 999px;
-    font-size: 10px;
-    font-weight: 800;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: #e11d48;
-    color: #ffffff !important;
-    border: 2px solid #0b0f19;
-    box-shadow: 0 2px 8px rgba(225, 29, 72, 0.45);
-}
-
-html:not(.dark) .mv-header-bell-badge {
-    border-color: #f1f5f9;
-}
-
-/* ==========================================================================
-   MediaVault v7.1 — Ctrl+K Command Palette & Saved Smart Lists
-   ========================================================================== */
-.mv-smartlist-chip {
-    display: inline-flex;
-    align-items: center;
-    border-radius: 8px;
-    background: #020617;
-    border: 1px solid #1e293b;
-    overflow: hidden;
-    transition: border-color 0.14s ease, background-color 0.14s ease;
-}
-
-.mv-smartlist-chip:hover {
-    border-color: #6366f1;
-}
-
-.mv-smartlist-pill-active {
-    background: rgba(79, 70, 229, 0.25) !important;
-    border-color: #6366f1 !important;
-}
-
-.mv-smartlist-btn {
-    padding: 4px 9px;
-    font-size: 11px;
-    font-weight: 600;
-    color: #cbd5e1;
-    background: transparent;
-    border: none;
-    cursor: pointer;
-    white-space: nowrap;
-}
-
-.mv-smartlist-pill-active .mv-smartlist-btn {
-    color: #ffffff !important;
-    font-weight: 700;
-}
-
-.mv-smartlist-del {
-    padding: 4px 6px 4px 2px;
-    font-size: 12px;
-    font-weight: 700;
-    color: #64748b;
-    background: transparent;
-    border: none;
-    cursor: pointer;
-}
-
-.mv-smartlist-del:hover {
-    color: #fb7185;
-}
-
-.mv-smartlist-save-btn {
-    padding: 4px 10px;
-    border-radius: 8px;
-    font-size: 11px;
-    font-weight: 700;
-    color: #a5b4fc;
-    background: rgba(79, 70, 229, 0.14);
-    border: 1px dashed rgba(99, 102, 241, 0.55);
-    cursor: pointer;
-    white-space: nowrap;
-    transition: background-color 0.14s ease, color 0.14s ease;
-}
-
-.mv-smartlist-save-btn:hover {
-    background: rgba(79, 70, 229, 0.28);
-    color: #ffffff;
-}
-
-html:not(.dark) .mv-smartlist-chip {
-    background: #f8fafc;
-    border-color: #cbd5e1;
-}
-
-html:not(.dark) .mv-smartlist-btn {
-    color: #334155;
-}
-
-html:not(.dark) .mv-smartlist-pill-active {
-    background: #4f46e5 !important;
-    border-color: #4f46e5 !important;
-}
-
-html:not(.dark) .mv-smartlist-save-btn {
-    background: #eef2ff;
-    color: #4338ca;
-    border-color: #818cf8;
-}
-
-.mv-cmdk-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 90;
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding: 10vh 1rem 1rem;
-    background: rgba(2, 6, 23, 0.72);
-    backdrop-filter: blur(6px);
-}
-
-.mv-cmdk-card {
-    width: 100%;
-    max-width: 38rem;
-    background: #0f172a;
-    border: 1px solid #334155;
-    border-radius: 16px;
-    box-shadow: 0 24px 56px rgba(2, 6, 23, 0.85);
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-}
-
-.mv-cmdk-input-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 16px;
-    background: #020617;
-    border-bottom: 1px solid #1e293b;
-}
-
-.mv-cmdk-input {
-    flex: 1;
-    min-width: 0;
-    background: transparent !important;
-    border: none !important;
-    outline: none;
-    color: #f8fafc;
-    font-size: 14px;
-    font-weight: 500;
-}
-
-.mv-cmdk-results {
-    max-height: 54vh;
-    overflow-y: auto;
-    padding: 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-}
-
-.mv-cmdk-group-label {
-    padding: 6px 10px 4px;
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: #64748b;
-}
-
-.mv-cmdk-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 8px 10px;
-    border-radius: 10px;
-    cursor: pointer;
-    border: 1px solid transparent;
-    transition: background-color 0.12s ease, border-color 0.12s ease;
-}
-
-.mv-cmdk-row:hover,
-.mv-cmdk-row-active {
-    background: rgba(79, 70, 229, 0.2);
-    border-color: rgba(99, 102, 241, 0.45);
-}
-
-.mv-cmdk-thumb {
-    width: 30px;
-    height: 42px;
-    object-fit: cover;
-    border-radius: 6px;
-    border: 1px solid #334155;
-    flex-shrink: 0;
-}
-
-.mv-cmdk-icon-box {
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
-    background: #1e293b;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-}
-
-.mv-cmdk-plus-btn {
-    padding: 4px 10px;
-    border-radius: 8px;
-    font-size: 11px;
-    font-weight: 700;
-    background: #4f46e5;
-    color: #ffffff !important;
-    border: none;
-    cursor: pointer;
-    flex-shrink: 0;
-}
-
-.mv-cmdk-plus-btn:hover {
-    background: #6366f1;
-}
-
-.mv-cmdk-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 8px 14px;
-    background: #020617;
-    border-top: 1px solid #1e293b;
-    font-size: 11px;
-    color: #64748b;
-}
-
-html:not(.dark) .mv-cmdk-card {
-    background: #ffffff;
-    border-color: #cbd5e1;
-    box-shadow: 0 24px 48px rgba(15, 23, 42, 0.22);
-}
-
-html:not(.dark) .mv-cmdk-input-row,
-html:not(.dark) .mv-cmdk-footer {
-    background: #f8fafc;
-    border-color: #e2e8f0;
-}
-
-html:not(.dark) .mv-cmdk-input {
-    color: #0f172a !important;
-}
-
-html:not(.dark) .mv-cmdk-icon-box {
-    background: #e2e8f0;
-}
-
-html:not(.dark) .mv-cmdk-row:hover,
-html:not(.dark) .mv-cmdk-row-active {
-    background: #eef2ff;
-    border-color: #a5b4fc;
-}
-
-/* ==========================================================================
-   MediaVault v7.1 — Sleek Detail Modal (Compact Cover, 4-Card Metadata & Tabs)
-   ========================================================================== */
-#detail-img {
-    width: 76px !important;
-    height: 112px !important;
-    min-width: 76px;
-    max-width: 76px;
-    object-fit: cover;
-    flex-shrink: 0;
-}
-
-@media (min-width: 640px) {
-    #detail-img {
-        width: 88px !important;
-        height: 128px !important;
-        min-width: 88px;
-        max-width: 88px;
-    }
-}
-
-.mv-detail-meta-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.65rem;
-}
-
-@media (min-width: 640px) {
-    .mv-detail-meta-grid {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-    }
-}
-
-.mv-detail-meta-card {
-    background: #020617;
-    border: 1px solid #1e293b;
-    border-radius: 12px;
-    padding: 10px 12px;
-    min-width: 0;
-}
-
-html:not(.dark) .mv-detail-meta-card {
-    background: #f8fafc;
-    border-color: #cbd5e1;
-}
-
-.mv-detail-synopsis-body {
-    background: rgba(2, 6, 23, 0.55);
-    border: 1px solid #1e293b;
-    border-radius: 12px;
-    padding: 12px 14px;
-    font-size: 13px;
-    line-height: 1.65;
-    color: #cbd5e1;
-    white-space: pre-line;
-}
-
-html:not(.dark) .mv-detail-synopsis-body {
-    background: #f8fafc;
-    border-color: #cbd5e1;
-    color: #334155;
-}
-
-.mv-sync-dropdown {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + 6px);
-    z-index: 65;
-    min-width: 190px;
-    background: rgba(15, 23, 42, 0.98);
-    border: 1px solid #334155;
-    border-radius: 12px;
-    padding: 6px;
-    box-shadow: 0 14px 32px rgba(2, 6, 23, 0.78);
-}
-
-html:not(.dark) .mv-sync-dropdown {
-    background: #ffffff;
-    border-color: #cbd5e1;
-    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
-}
-
-/* ==========================================================================
-   MediaVault v7.0 — Top-Right High-Contrast Cover Status Badges & +N New Pill
-   ========================================================================== */
-.mv-status-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    padding: 2px 7px;
-    border-radius: 6px;
-    font-size: 9px;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    line-height: 1.25;
-    box-shadow: 0 3px 10px rgba(2, 6, 23, 0.55);
-    backdrop-filter: blur(6px);
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    white-space: nowrap;
-}
-
-.mv-status-hiatus {
-    background: linear-gradient(135deg, #f59e0b, #ea580c) !important;
-    color: #0f172a !important;
-    border-color: rgba(254, 243, 199, 0.7) !important;
-    box-shadow: 0 0 12px rgba(245, 158, 11, 0.55);
-}
-
-.mv-status-reading {
-    background: rgba(79, 70, 229, 0.92) !important;
-    color: #ffffff !important;
-    border-color: rgba(165, 180, 252, 0.5) !important;
-}
-
-.mv-status-caughtup {
-    background: rgba(8, 145, 178, 0.94) !important;
-    color: #ffffff !important;
-    border-color: rgba(165, 243, 252, 0.55) !important;
-}
-
-.mv-status-completed {
-    background: rgba(5, 150, 105, 0.94) !important;
-    color: #ffffff !important;
-    border-color: rgba(167, 243, 208, 0.55) !important;
-}
-
-.mv-status-onhold {
-    background: rgba(71, 85, 105, 0.92) !important;
-    color: #f8fafc !important;
-    border-color: rgba(203, 213, 225, 0.4) !important;
-}
-
-.mv-status-dropped {
-    background: rgba(225, 29, 72, 0.92) !important;
-    color: #ffffff !important;
-    border-color: rgba(254, 205, 211, 0.5) !important;
-}
-
-.mv-status-plan {
-    background: rgba(13, 148, 136, 0.92) !important;
-    color: #ffffff !important;
-    border-color: rgba(153, 246, 228, 0.5) !important;
-}
-
-.mv-status-review {
-    background: rgba(124, 58, 237, 0.92) !important;
-    color: #ffffff !important;
-    border-color: rgba(221, 214, 254, 0.5) !important;
-}
-
-/* +N New Unread Chapters / Episodes Badge */
-.mv-unread-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    padding: 2px 7px;
-    border-radius: 999px;
-    font-size: 9px;
-    font-weight: 800;
-    background: linear-gradient(135deg, #06b6d4, #10b981) !important;
-    color: #022c22 !important;
-    border: 1px solid rgba(207, 250, 254, 0.75);
-    box-shadow: 0 3px 10px rgba(6, 182, 212, 0.45);
-    white-space: nowrap;
-}
-
-/* ==========================================================================
-   MediaVault v7.0 — Linked-ID Pill Strip (Detail Modal)
-   ========================================================================== */
-.mv-id-strip {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 5px;
-}
-
-.mv-id-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    padding: 2px 7px;
-    border-radius: 6px;
-    font-size: 10px;
-    font-weight: 800;
-    letter-spacing: 0.03em;
-    text-decoration: none;
-    transition: transform 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
-}
-
-.mv-id-pill-linked {
-    background: rgba(79, 70, 229, 0.22);
-    color: #c7d2fe !important;
-    border: 1px solid rgba(99, 102, 241, 0.5);
-}
-
-.mv-id-pill-linked:hover {
-    transform: translateY(-1px);
-    background: rgba(79, 70, 229, 0.36);
-    border-color: #818cf8;
-}
-
-.mv-id-pill-unlinked {
-    background: rgba(15, 23, 42, 0.55);
-    color: #64748b !important;
-    border: 1px dashed #334155;
-    opacity: 0.55;
-    cursor: default;
-}
-
-html:not(.dark) .mv-id-pill-linked {
-    background: #eef2ff;
-    color: #3730a3 !important;
-    border-color: #a5b4fc;
-}
-
-html:not(.dark) .mv-id-pill-unlinked {
-    background: #f1f5f9;
-    color: #94a3b8 !important;
-    border-color: #cbd5e1;
-}
-
-/* ==========================================================================
-   MediaVault v7.0 — Sync Progress Bar & Per-Provider Checklist
-   ========================================================================== */
-.mv-progress-track {
-    position: relative;
-    width: 100%;
-    height: 10px;
-    border-radius: 999px;
-    background: #020617;
-    border: 1px solid #1e293b;
-    overflow: hidden;
-}
-
-html:not(.dark) .mv-progress-track {
-    background: #e2e8f0;
-    border-color: #cbd5e1;
-}
-
-.mv-progress-fill {
-    position: relative;
-    height: 100%;
-    border-radius: 999px;
-    background: linear-gradient(90deg, #4f46e5, #06b6d4, #10b981);
-    transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-    overflow: hidden;
-}
-
-.mv-progress-active::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(
-        90deg,
-        rgba(255, 255, 255, 0) 0%,
-        rgba(255, 255, 255, 0.35) 50%,
-        rgba(255, 255, 255, 0) 100%
-    );
-    animation: mvProgressShimmer 1.3s infinite linear;
-}
-
-@keyframes mvProgressShimmer {
-    0% { transform: translateX(-100%); }
-    100% { transform: translateX(100%); }
-}
-
-/* ==========================================================================
-   MediaVault v7.0 — GitHub-Style Activity Heatmap & Weekly Trend Bars
-   ========================================================================== */
-.mv-heatmap-scroll {
-    overflow-x: auto;
-    padding-bottom: 4px;
-}
-
-.mv-heatmap-grid {
-    display: grid;
-    grid-auto-flow: column;
-    grid-template-rows: repeat(7, 11px);
-    grid-auto-columns: 11px;
-    gap: 3px;
-    width: max-content;
-}
-
-.mv-heatmap-cell {
-    width: 11px;
-    height: 11px;
-    border-radius: 2px;
-    transition: transform 0.12s ease;
-}
-
-.mv-heatmap-cell:hover {
-    transform: scale(1.25);
-}
-
-.mv-hm-0 { background: #1e293b; }
-.mv-hm-1 { background: #064e3b; }
-.mv-hm-2 { background: #047857; }
-.mv-hm-3 { background: #10b981; }
-.mv-hm-4 { background: #34d399; box-shadow: 0 0 6px rgba(52, 211, 153, 0.45); }
-
-html:not(.dark) .mv-hm-0 { background: #e2e8f0; }
-html:not(.dark) .mv-hm-1 { background: #a7f3d0; }
-html:not(.dark) .mv-hm-2 { background: #34d399; }
-html:not(.dark) .mv-hm-3 { background: #059669; }
-html:not(.dark) .mv-hm-4 { background: #047857; }
-
-/* === MediaVault v6.0 UI Additions === */
-.mv-toast-container {
-    position: fixed;
-    bottom: 1.25rem;
-    right: 1.25rem;
-    z-index: 9999;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-}
-
-.mv-undo-toast {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    background: #1e293b;
-    color: #f8fafc;
-    border: 1px solid #38bdf8;
-    border-radius: 0.5rem;
-    padding: 0.75rem 1rem;
-    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
-}
-
-.mv-undo-btn {
-    background: #38bdf8;
-    color: #0f172a;
-    font-weight: 700;
-    padding: 0.25rem 0.65rem;
-    border-radius: 0.375rem;
-    cursor: pointer;
-    border: none;
-}
-
-.mv-badge-permission-view {
-    background: rgba(148, 163, 184, 0.2);
-    color: #cbd5e1;
-    border: 1px solid #64748b;
-}
-
-.mv-badge-permission-edit {
-    background: rgba(56, 189, 248, 0.2);
-    color: #38bdf8;
-    border: 1px solid #0284c7;
-}
-
-/* ==========================================================================
-   MediaVault v6.3 — Larger Responsive Card Grid (2 -> 3 -> 4 Columns)
-   ========================================================================== */
-.mv-card-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.75rem;
-}
-
-@media (min-width: 640px) {
-    .mv-card-grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 1rem;
-    }
-}
-
-@media (min-width: 1024px) {
-    .mv-card-grid {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 1.15rem;
-    }
-}
-
-.mv-card-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: nowrap;
-    gap: 6px;
-    padding-top: 6px;
-    border-top: 1px solid #1e293b;
-}
-
-html:not(.dark) .mv-card-footer {
-    border-top-color: #cbd5e1;
-}
-
-/* ==========================================================================
-   MediaVault v6.3 — Direct Card Site Icons, Floating Popover & Detail Extras
-   ========================================================================== */
-.mv-card-links {
-    display: inline-flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 4px;
-    margin-left: auto;
-    flex-shrink: 0;
-}
-
-.mv-site-pill {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
-    background: #020617;
-    border: 1px solid #1e293b;
-    color: #cbd5e1;
-    text-decoration: none;
-    transition: transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
-    cursor: pointer;
-    padding: 0;
-    flex-shrink: 0;
-}
-
-.mv-site-pill:hover {
-    transform: translateY(-1px);
-    border-color: #6366f1;
-    background: #1e293b;
-}
-
-.mv-site-pill-jump {
-    border-color: rgba(99, 102, 241, 0.55);
-    box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.18);
-}
-
-.mv-site-icon-img {
-    width: 15px;
-    height: 15px;
-    object-fit: contain;
-    border-radius: 2px;
-    display: block;
-}
-
-.mv-site-icon-fallback {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 17px;
-    height: 17px;
-    border-radius: 4px;
-    font-size: 9px;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    line-height: 1;
-    color: #ffffff !important;
-    background: #475569;
-}
-
-.mv-site-icon-wiki {
-    background: #059669 !important;
-    color: #ffffff !important;
-}
-
-.mv-site-more-btn {
-    width: auto;
-    min-width: 25px;
-    padding: 0 5px;
-    font-size: 10px;
-    font-weight: 700;
-    color: #a5b4fc;
-}
-
-.mv-site-popover {
-    position: fixed;
-    z-index: 120;
-    min-width: 205px;
-    max-width: 260px;
-    background: rgba(15, 23, 42, 0.98);
-    border: 1px solid #334155;
-    border-radius: 10px;
-    box-shadow: 0 14px 32px rgba(2, 6, 23, 0.72);
-    padding: 6px;
-    backdrop-filter: blur(8px);
-}
-
-.mv-site-popover-header {
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: #94a3b8;
-    padding: 3px 6px 5px;
-    border-bottom: 1px solid #1e293b;
-    margin-bottom: 4px;
-}
-
-.mv-site-popover-list {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    max-height: 230px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding-right: 2px;
-}
-
-.mv-site-popover-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 5px 7px;
-    border-radius: 7px;
-    font-size: 12px;
-    font-weight: 500;
-    color: #e2e8f0;
-    text-decoration: none;
-    transition: background-color 0.12s ease;
-}
-
-.mv-site-popover-row:hover {
-    background: #1e293b;
-    color: #ffffff;
-}
-
-.mv-site-popover-left {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    min-width: 0;
-}
-
-.mv-site-popover-ch {
-    font-size: 10px;
-    font-weight: 700;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: rgba(79, 70, 229, 0.28);
-    color: #a5b4fc;
-    border: 1px solid rgba(99, 102, 241, 0.45);
-    flex-shrink: 0;
-}
-
-.mv-site-popover-main {
-    font-size: 10px;
-    font-weight: 600;
-    color: #94a3b8;
-    flex-shrink: 0;
-}
-
-.mv-detail-alt-scroll {
-    max-height: 2.3rem;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-}
-
-.mv-detail-desc-scroll {
-    max-height: 5.5rem;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding-right: 6px;
-    background: rgba(2, 6, 23, 0.35);
-    border: 1px solid rgba(51, 65, 85, 0.55);
-    border-radius: 8px;
-    padding: 7px 10px;
-    white-space: pre-line;
-}
-
-html:not(.dark) .mv-detail-desc-scroll {
-    background: rgba(255, 255, 255, 0.7);
-    border-color: #cbd5e1;
-}
-
-.mv-pw-wrap {
-    position: relative;
-    display: flex;
-    align-items: center;
-}
-
-.mv-pw-input {
-    padding-right: 2.5rem !important;
-}
-
-.mv-pw-toggle {
-    position: absolute;
-    right: 0.45rem;
-    top: 50%;
-    transform: translateY(-50%);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2rem;
-    height: 2rem;
-    border-radius: 0.5rem;
-    border: none;
-    background: transparent;
-    color: #94a3b8;
-    cursor: pointer;
-    transition: color 0.15s ease, background-color 0.15s ease;
-}
-
-.mv-pw-toggle:hover {
-    color: #f8fafc;
-    background: rgba(148, 163, 184, 0.15);
-}
-
-html:not(.dark) .mv-pw-toggle {
-    color: #64748b;
-}
-
-html:not(.dark) .mv-pw-toggle:hover {
-    color: #0f172a;
-    background: rgba(15, 23, 42, 0.08);
-}
-
-html:not(.dark) .mv-site-pill {
-    background: #f8fafc;
-    border-color: #cbd5e1;
-    color: #334155;
-}
-
-html:not(.dark) .mv-site-pill:hover {
-    background: #e2e8f0;
-    border-color: #4f46e5;
-}
-
-html:not(.dark) .mv-site-more-btn {
-    color: #4338ca;
-}
-
-html:not(.dark) .mv-site-popover {
-    background: rgba(255, 255, 255, 0.98);
-    border-color: #cbd5e1;
-    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
-}
-
-html:not(.dark) .mv-site-popover-header {
-    color: #475569;
-    border-bottom-color: #e2e8f0;
-}
-
-html:not(.dark) .mv-site-popover-row {
-    color: #0f172a;
-}
-
-html:not(.dark) .mv-site-popover-row:hover {
-    background: #f1f5f9;
-    color: #0f172a;
-}
-
-html:not(.dark) .mv-site-popover-ch {
-    background: #e0e7ff;
-    color: #3730a3;
-    border-color: #a5b4fc;
-}
-
-.mv-wiki-link-pill {
-    border-color: rgba(16, 185, 129, 0.45) !important;
-    color: #34d399 !important;
-}
-
-html:not(.dark) .mv-wiki-link-pill {
-    border-color: #6ee7b7 !important;
-    color: #047857 !important;
-}
-
-.mv-adaptation-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 8px 12px;
-    border-radius: 10px;
-    background: rgba(79, 70, 229, 0.12);
-    border: 1px solid rgba(99, 102, 241, 0.35);
-    font-size: 12px;
-}
-
-html:not(.dark) .mv-adaptation-banner {
-    background: #eef2ff;
-    border-color: #a5b4fc;
-}
-
-/* ==========================================================================
-   MediaVault v6.3 — Subtle Offline Mode Pill & Tailscale Auto-Sync Bar
-   ========================================================================== */
-.mv-offline-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 7px 12px;
-    border-radius: 12px;
-    background: rgba(245, 158, 11, 0.12);
-    border: 1px solid rgba(245, 158, 11, 0.32);
-    color: #fcd34d;
-    font-size: 12px;
-    font-weight: 600;
-}
-
-.mv-offline-banner-left {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-}
-
-.mv-offline-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 999px;
-    background: #f59e0b;
-    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22);
-    flex-shrink: 0;
-}
-
-.mv-offline-sync-btn {
-    padding: 4px 10px;
-    border-radius: 8px;
-    background: rgba(245, 158, 11, 0.22);
-    border: 1px solid rgba(245, 158, 11, 0.42);
-    color: #fef3c7;
-    font-size: 11px;
-    font-weight: 700;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background-color 0.15s ease, opacity 0.15s ease;
-}
-
-.mv-offline-sync-btn:hover:not(:disabled) {
-    background: rgba(245, 158, 11, 0.34);
-}
-
-.mv-offline-sync-btn:disabled {
-    opacity: 0.55;
-    cursor: default;
-}
-
-html:not(.dark) .mv-offline-banner {
-    background: #fffbeb;
-    border-color: #fcd34d;
-    color: #92400e;
-}
-
-html:not(.dark) .mv-offline-sync-btn {
-    background: #fef3c7;
-    border-color: #f59e0b;
-    color: #78350f;
-}
-
-html:not(.dark) .mv-offline-sync-btn:hover:not(:disabled) {
-    background: #fde68a;
-}
-
-/* ==========================================================================
-   MediaVault v6.3 — Click-to-Type Inline Chapter / Episode Editor
-   ========================================================================== */
-.mv-progress-editable {
-    cursor: text;
-    border-radius: 4px;
-    border: none;
-    background: transparent;
-    transition: background-color 0.14s ease, color 0.14s ease;
-}
-
-.mv-progress-editable:hover {
-    background: rgba(99, 102, 241, 0.18);
-    text-decoration: underline;
-    text-decoration-style: dotted;
-    text-underline-offset: 2px;
-}
-
-.mv-progress-inline-input {
-    width: 3.4rem;
-    padding: 1px 4px;
-    border-radius: 5px;
-    border: 1px solid #6366f1;
-    background: #0f172a;
-    color: #f8fafc;
-    font-size: 11px;
-    font-weight: 700;
-    text-align: center;
-    outline: none;
-    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.28);
-}
-
-.mv-progress-inline-input-detail {
-    width: 4.5rem;
-    padding: 2px 6px;
-    font-size: 15px;
-}
-
-html:not(.dark) .mv-progress-editable:hover {
-    background: rgba(79, 70, 229, 0.12);
-}
-
-html:not(.dark) .mv-progress-inline-input {
-    background: #ffffff !important;
-    color: #0f172a !important;
-    border-color: #4f46e5 !important;
-}
-
-/* ==========================================================================
-   MediaVault v7.1 — Dedicated Today View & Cadence / Catch-Up Cards
-   ========================================================================== */
-.mv-today-card {
-    background: rgba(15, 23, 42, 0.78);
-    border: 1px solid #1e293b;
-    border-radius: 16px;
-    padding: 14px 16px;
-    box-shadow: 0 8px 24px -12px rgba(2, 6, 23, 0.55);
-}
-
-.mv-today-card-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding-bottom: 10px;
-    margin-bottom: 8px;
-    border-bottom: 1px solid #1e293b;
-}
-
-.mv-today-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 10px 6px;
-    border-radius: 10px;
-    transition: background-color 0.14s ease;
-}
-
-.mv-today-row + .mv-today-row {
-    border-top: 1px solid rgba(30, 41, 59, 0.85);
-}
-
-.mv-today-row:hover {
-    background: rgba(30, 41, 59, 0.45);
-}
-
-.mv-today-thumb {
-    width: 38px;
-    height: 54px;
-    min-width: 38px;
-    object-fit: cover;
-    border-radius: 8px;
-    border: 1px solid #334155;
-    flex-shrink: 0;
-}
-
-.mv-today-mini-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 8px 10px;
-    border-radius: 10px;
-    background: #020617;
-    border: 1px solid #1e293b;
-    transition: border-color 0.14s ease, background-color 0.14s ease;
-}
-
-.mv-today-mini-row:hover {
-    border-color: #4f46e5;
-}
-
-@media (min-width: 1024px) {
-    .lg\:grid-cols-2 {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
-
-html:not(.dark) .mv-today-card {
-    background: #ffffff;
-    border-color: #cbd5e1;
-    box-shadow: 0 8px 20px -10px rgba(15, 23, 42, 0.12);
-}
-
-html:not(.dark) .mv-today-card-header,
-html:not(.dark) .mv-today-row + .mv-today-row {
-    border-color: #e2e8f0;
-}
-
-html:not(.dark) .mv-today-row:hover {
-    background: #f8fafc;
-}
-
-html:not(.dark) .mv-today-mini-row {
-    background: #f8fafc;
-    border-color: #cbd5e1;
-}
-/* ==========================================================================
-   MediaVault v7.1 — Yearly Wrapped Hero & 12-Month Pace Chart
-   ========================================================================== */
-.mv-wrapped-hero {
-    background: linear-gradient(135deg, rgba(49, 46, 129, 0.55), rgba(15, 23, 42, 0.92), rgba(88, 28, 135, 0.45));
-    border: 1px solid rgba(99, 102, 241, 0.4);
-    border-radius: 16px;
-    padding: 18px;
-}
-
-html:not(.dark) .mv-wrapped-hero {
-    background: linear-gradient(135deg, #eef2ff, #ffffff, #faf5ff);
-    border-color: #a5b4fc;
-}
-
-.mv-wrapped-monthly-grid {
-    display: grid;
-    grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 6px;
-    align-items: end;
-    height: 8rem;
-    padding-top: 8px;
-}
-
-/* ==========================================================================
-   MediaVault v7.1 — High-Contrast Active Filter Pills & Collapsible Sidebar Footer
-   ========================================================================== */
-.mv-pill-active-unread {
-    background: #0891b2 !important;
-    color: #ffffff !important;
-    border: 1px solid #22d3ee !important;
-    font-weight: 700;
-    box-shadow: 0 2px 10px rgba(6, 182, 212, 0.35);
-}
-
-.mv-pill-active-hiatus {
-    background: #f59e0b !important;
-    color: #0f172a !important;
-    border: 1px solid #fcd34d !important;
-    font-weight: 700;
-    box-shadow: 0 2px 10px rgba(245, 158, 11, 0.35);
-}
-
-.mv-sidebar-footer-actions {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-}
-
-.mv-sidebar-footer-actions.mv-sidebar-footer-stacked {
-    flex-direction: column;
-}
-
-.mv-sidebar-footer-actions.mv-sidebar-footer-stacked > button {
-    width: 100%;
-    flex: none;
-}
-
-/* ==========================================================================
-   MediaVault v7.1 — Smooth Slim Sidebar (64px <-> 224px), Bell Badge & Cover Polish
-   ========================================================================== */
-.mv-hidden-counters {
-    display: none !important;
-}
-
-.mv-sidebar {
-    width: 224px;
-    transform: translateX(-100%);
-    transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-                transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-    will-change: width, transform;
-}
-
-.mv-sidebar.mv-sidebar-expanded {
-    transform: translateX(0);
-}
-
-@media (min-width: 768px) {
-    .mv-sidebar {
-        width: 64px;
-        transform: translateX(0);
-    }
-
-    .mv-sidebar.mv-sidebar-expanded {
-        width: 224px;
-    }
-}
-
-/* Lock nav icons at a steady 14px left inset so they center cleanly at 64px and never jump on open */
-#app-sidebar .sidebar-btn,
-#app-sidebar .type-nav-btn {
-    justify-content: flex-start !important;
-    padding-left: 14px !important;
-    padding-right: 12px !important;
-}
-
-@keyframes mvSidebarLabelIn {
-    0% {
-        opacity: 0;
-        transform: translateX(-6px);
-    }
-    100% {
-        opacity: 1;
-        transform: translateX(0);
-    }
-}
-
-#app-sidebar.mv-sidebar-expanded .sidebar-label:not(.hidden) {
-    animation: mvSidebarLabelIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-/* Compact Bell Corner Badge */
-.mv-header-bell-badge {
-    top: -4px;
-    right: -4px;
-    min-width: 16px;
-    height: 16px;
-    padding: 0 4px;
-    font-size: 9px;
-}
-
-/* Balanced Detail Modal Cover Size */
-#detail-img {
-    width: 76px !important;
-    height: 110px !important;
-    min-width: 76px;
-    max-width: 76px;
-}
-
-@media (min-width: 640px) {
-    #detail-img {
-        width: 96px !important;
-        height: 140px !important;
-        min-width: 96px;
-        max-width: 96px;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .mv-sidebar,
-    #app-sidebar.mv-sidebar-expanded .sidebar-label:not(.hidden) {
-        animation: none !important;
-        transition: none !important;
-    }
-}
-
-/* ==========================================================================
-   MediaVault v7.1 — Solid Frosted Sticky Header & Fluid Sidebar Glide
+   3. Frosted Sticky Header & Floating Sidebar (Touch-Safe, Zero Reflow)
    ========================================================================== */
 body > div > header {
     position: sticky;
@@ -1760,202 +124,46 @@ html:not(.dark) body > div > header {
     box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
 }
 
-.mv-sidebar {
-    z-index: 40;
-    transition: width 0.3s cubic-bezier(0.22, 1, 0.36, 1),
-                transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+.mv-header-bell-badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    font-size: 9px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #e11d48;
+    color: #ffffff !important;
+    border: 2px solid #0b0f19;
+    box-shadow: 0 2px 8px rgba(225, 29, 72, 0.45);
 }
+html:not(.dark) .mv-header-bell-badge { border-color: #f1f5f9; }
 
-/* Fluid text/badge reveal on open & smooth collapse on close */
-#app-sidebar .sidebar-btn,
-#app-sidebar .type-nav-btn {
-    gap: 0 !important;
-    transition: gap 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-                background-color 0.16s ease,
-                color 0.16s ease !important;
-}
-
-#app-sidebar.mv-sidebar-expanded .sidebar-btn,
-#app-sidebar.mv-sidebar-expanded .type-nav-btn {
-    gap: 12px !important;
-}
-
-#app-sidebar span.sidebar-label,
-#app-sidebar svg.sidebar-label,
-#app-sidebar i.sidebar-label {
-    max-width: 0;
-    opacity: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    transform: translateX(-8px);
-    pointer-events: none;
-    transition: max-width 0.3s cubic-bezier(0.22, 1, 0.36, 1),
-                opacity 0.2s ease,
-                transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-#app-sidebar.mv-sidebar-expanded span.sidebar-label,
-#app-sidebar.mv-sidebar-expanded svg.sidebar-label,
-#app-sidebar.mv-sidebar-expanded i.sidebar-label {
-    max-width: 165px;
-    opacity: 1;
-    transform: translateX(0);
-    pointer-events: auto;
-    transition-delay: 0.04s;
-}
-
-#app-sidebar p.sidebar-label,
-#app-sidebar div.sidebar-label {
-    max-height: 0;
-    opacity: 0;
-    margin-top: 0;
-    margin-bottom: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    transform: translateX(-6px);
-    pointer-events: none;
-    transition: max-height 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-                opacity 0.2s ease,
-                transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-#app-sidebar.mv-sidebar-expanded p.sidebar-label,
-#app-sidebar.mv-sidebar-expanded div.sidebar-label {
-    max-height: 44px;
-    opacity: 1;
-    transform: translateX(0);
-    pointer-events: auto;
-    transition-delay: 0.04s;
-}
-
-/* Remove old abrupt animation so both open and close use the same smooth curve */
-#app-sidebar.mv-sidebar-expanded .sidebar-label:not(.hidden) {
-    animation: none !important;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    #app-sidebar .sidebar-btn,
-    #app-sidebar .type-nav-btn,
-    #app-sidebar .sidebar-label {
-        transition: none !important;
-    }
-}
-
-/* ==========================================================================
-   MediaVault v7.1 — Floating Hover-to-Expand Sidebar (Zero Content Reflow)
-   ========================================================================== */
-@media (min-width: 768px) {
-    /* Pin sidebar out of document flow so expanding NEVER resizes the card grid */
-    #app-sidebar.mv-sidebar {
-        position: fixed !important;
-        top: 0;
-        left: 0;
-        bottom: 0;
-        width: 64px;
-        z-index: 45;
-        transform: translateX(0);
-        transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-                    box-shadow 0.24s ease;
-    }
-
-    /* Reserve a static 64px gutter for the collapsed icon rail */
-    #app-sidebar + div {
-        margin-left: 64px;
-    }
-
-    /* Expand smoothly on click-pin OR desktop hover */
-    #app-sidebar.mv-sidebar.mv-sidebar-expanded,
-    #app-sidebar.mv-sidebar:hover {
-        width: 224px;
-        box-shadow: 12px 0 36px rgba(2, 6, 23, 0.65);
-    }
-
-    html:not(.dark) #app-sidebar.mv-sidebar.mv-sidebar-expanded,
-    html:not(.dark) #app-sidebar.mv-sidebar:hover {
-        box-shadow: 10px 0 28px rgba(15, 23, 42, 0.14);
-    }
-
-    /* Reveal labels, badges & hide tooltips on hover just like click-pin */
-    #app-sidebar:hover .sidebar-btn,
-    #app-sidebar:hover .type-nav-btn {
-        gap: 12px !important;
-    }
-
-    #app-sidebar:hover span.sidebar-label,
-    #app-sidebar:hover svg.sidebar-label,
-    #app-sidebar:hover i.sidebar-label {
-        max-width: 165px;
-        opacity: 1;
-        transform: translateX(0);
-        pointer-events: auto;
-        transition-delay: 0.03s;
-    }
-
-    #app-sidebar:hover p.sidebar-label,
-    #app-sidebar:hover div.sidebar-label {
-        max-height: 44px;
-        opacity: 1;
-        transform: translateX(0);
-        pointer-events: auto;
-        transition-delay: 0.03s;
-    }
-
-    #app-sidebar:hover .sidebar-tooltip {
-        display: none !important;
-    }
-
-    /* Unstack Theme & Lock side-by-side when hovered */
-    #app-sidebar:hover #sidebar-footer-actions.mv-sidebar-footer-stacked {
-        flex-direction: row;
-    }
-
-    #app-sidebar:hover #sidebar-footer-actions.mv-sidebar-footer-stacked > button {
-        width: auto;
-        flex: 1;
-    }
-}
-
-/* ==========================================================================
-   MediaVault v7.1 — Tablet Click-Toggle Fix (Prevent Sticky :hover)
-   ========================================================================== */
-
-/* Only allow hover-expand on true mouse/trackpad desktops, not touch tablets */
-@media (hover: none), (pointer: coarse) {
-    #app-sidebar.mv-sidebar:not(.mv-sidebar-expanded) {
-        width: 64px !important;
-        box-shadow: none !important;
-    }
-}
-
-/* Tablet (768px - 1023px): show backdrop when expanded so tapping empty space closes it */
-@media (min-width: 768px) and (max-width: 1023px) {
-    #sidebar-backdrop:not(.hidden) {
-        display: block !important;
-        z-index: 40;
-    }
-}
-
-/* Keep desktop hover-expand strictly on wide fine-pointer screens */
-@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
-    #app-sidebar.mv-sidebar:hover {
-        width: 224px;
-        box-shadow: 12px 0 36px rgba(2, 6, 23, 0.65);
-    }
-}
-/* ==========================================================================
-   MediaVault v7.1 — Tablet Sidebar Footer Visibility & Spacing Fix
-   ========================================================================== */
+/* Sidebar Shell */
 #app-sidebar.mv-sidebar {
     display: flex !important;
     flex-direction: column !important;
     height: 100dvh !important;
     max-height: 100dvh !important;
+    width: 224px;
+    z-index: 45;
     overflow: hidden !important;
+    transform: translateX(-100%);
+    transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+                transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+                box-shadow 0.24s ease;
+    will-change: width, transform;
 }
 
-/* Keep the nav list scrollable while pinning the Theme/Lock footer in view */
+#app-sidebar.mv-sidebar.mv-sidebar-expanded {
+    transform: translateX(0);
+}
+
 #app-sidebar.mv-sidebar > div:first-child {
     flex: 1 1 auto !important;
     min-height: 0 !important;
@@ -1965,135 +173,583 @@ html:not(.dark) body > div > header {
 
 #app-sidebar.mv-sidebar > div:last-child {
     flex-shrink: 0 !important;
+    padding-top: 8px !important;
     padding-bottom: max(10px, env(safe-area-inset-bottom)) !important;
 }
 
-/* Keep Theme and Lock cleanly stacked when collapsed, and side-by-side when expanded */
-#app-sidebar.mv-sidebar:not(.mv-sidebar-expanded):not(:hover) #sidebar-footer-actions {
-    display: flex !important;
-    flex-direction: column !important;
-    gap: 6px !important;
+/* Lock nav icons at a steady 14px left inset so they never jump sideways */
+#app-sidebar .sidebar-btn,
+#app-sidebar .type-nav-btn {
+    justify-content: flex-start !important;
+    padding-left: 14px !important;
+    padding-right: 12px !important;
+    gap: 0 !important;
+    transition: gap 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+                background-color 0.16s ease,
+                color 0.16s ease !important;
 }
 
-#app-sidebar.mv-sidebar.mv-sidebar-expanded #sidebar-footer-actions,
-#app-sidebar.mv-sidebar:hover #sidebar-footer-actions {
-    display: flex !important;
-    flex-direction: row !important;
-    gap: 6px !important;
-}
-
-#app-sidebar.mv-sidebar #sidebar-footer-actions > button {
-    min-width: 0 !important;
-    flex: 1 1 0 !important;
-}
-
-/* Prevent clipped "LIBRAF" / "VIEWS" headings during expand/collapse */
-#app-sidebar.mv-sidebar:not(.mv-sidebar-expanded):not(:hover) p.sidebar-label {
-    display: none !important;
-}
-/* ==========================================================================
-   MediaVault v7.1.1 — Vertical Theme/Lock Footer & External Share Popover
-   ========================================================================== */
-#app-sidebar.mv-sidebar #sidebar-footer-actions,
-#app-sidebar.mv-sidebar.mv-sidebar-expanded #sidebar-footer-actions {
+/* Footer Theme & Lock: always cleanly stacked so buttons never clip */
+#sidebar-footer-actions {
     display: flex !important;
     flex-direction: column !important;
     align-items: stretch !important;
     gap: 6px !important;
 }
 
-@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
-    #app-sidebar.mv-sidebar.mv-sidebar-expanded #sidebar-footer-actions {
-        flex-direction: row !important;
-        align-items: center !important;
+#sidebar-footer-actions > button {
+    width: 100% !important;
+    min-width: 0 !important;
+    flex: none !important;
+    gap: 0 !important;
+    transition: gap 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+                background-color 0.16s ease !important;
+}
+
+/* Collapsed labels (hidden cleanly at 0 width / 0 height) */
+#app-sidebar span.sidebar-label,
+#app-sidebar svg.sidebar-label,
+#app-sidebar i.sidebar-label {
+    max-width: 0;
+    opacity: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    transform: translateX(-6px);
+    pointer-events: none;
+    transition: max-width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+                opacity 0.18s ease,
+                transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#app-sidebar p.sidebar-label,
+#app-sidebar div.sidebar-label {
+    max-height: 0;
+    opacity: 0;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    overflow: hidden;
+    white-space: nowrap;
+    transform: translateX(-6px);
+    pointer-events: none;
+    transition: max-height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+                opacity 0.18s ease,
+                transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Expanded state via click-toggle (works on Mobile, Tablet & Desktop) */
+#app-sidebar.mv-sidebar-expanded .sidebar-btn,
+#app-sidebar.mv-sidebar-expanded .type-nav-btn { gap: 12px !important; }
+#app-sidebar.mv-sidebar-expanded #sidebar-footer-actions > button { gap: 6px !important; }
+
+#app-sidebar.mv-sidebar-expanded span.sidebar-label,
+#app-sidebar.mv-sidebar-expanded svg.sidebar-label,
+#app-sidebar.mv-sidebar-expanded i.sidebar-label {
+    max-width: 165px;
+    opacity: 1;
+    transform: translateX(0);
+    pointer-events: auto;
+}
+
+#app-sidebar.mv-sidebar-expanded p.sidebar-label,
+#app-sidebar.mv-sidebar-expanded div.sidebar-label {
+    max-height: 44px;
+    opacity: 1;
+    transform: translateX(0);
+    pointer-events: auto;
+}
+
+#app-sidebar.mv-sidebar-expanded > div:last-child > div.sidebar-label {
+    margin-top: 8px !important;
+    padding-top: 4px !important;
+}
+
+/* Tablet & Desktop fixed floating rail (64px collapsed, 224px expanded, zero card reflow) */
+@media (min-width: 768px) {
+    #app-sidebar.mv-sidebar {
+        position: fixed !important;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: 64px;
+        transform: translateX(0);
+    }
+
+    #app-sidebar + div {
+        margin-left: 64px;
+    }
+
+    #app-sidebar.mv-sidebar.mv-sidebar-expanded {
+        width: 224px;
+        box-shadow: 12px 0 36px rgba(2, 6, 23, 0.65);
+    }
+
+    html:not(.dark) #app-sidebar.mv-sidebar.mv-sidebar-expanded {
+        box-shadow: 10px 0 28px rgba(15, 23, 42, 0.14);
     }
 }
 
-#app-sidebar.mv-sidebar #sidebar-footer-actions > button {
-    width: 100% !important;
-    flex: none !important;
+/* Touch devices (phones & tablets at ANY width): show backdrop when expanded so outside-tap closes */
+@media (hover: none), (pointer: coarse) {
+    #sidebar-backdrop:not(.hidden) {
+        display: block !important;
+        z-index: 40;
+    }
 }
 
-/* External Share Popover (CSP-safe) */
+/* Hover-to-expand strictly on true mouse/trackpad desktops (NEVER triggers on touch tablets) */
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+    #app-sidebar.mv-sidebar:hover {
+        width: 224px;
+        box-shadow: 12px 0 36px rgba(2, 6, 23, 0.65);
+    }
+    html:not(.dark) #app-sidebar.mv-sidebar:hover {
+        box-shadow: 10px 0 28px rgba(15, 23, 42, 0.14);
+    }
+    #app-sidebar.mv-sidebar:hover .sidebar-btn,
+    #app-sidebar.mv-sidebar:hover .type-nav-btn { gap: 12px !important; }
+    #app-sidebar.mv-sidebar:hover #sidebar-footer-actions > button { gap: 6px !important; }
+
+    #app-sidebar.mv-sidebar:hover span.sidebar-label,
+    #app-sidebar.mv-sidebar:hover svg.sidebar-label,
+    #app-sidebar.mv-sidebar:hover i.sidebar-label {
+        max-width: 165px;
+        opacity: 1;
+        transform: translateX(0);
+        pointer-events: auto;
+        transition-delay: 0.03s;
+    }
+    #app-sidebar.mv-sidebar:hover p.sidebar-label,
+    #app-sidebar.mv-sidebar:hover div.sidebar-label {
+        max-height: 44px;
+        opacity: 1;
+        transform: translateX(0);
+        pointer-events: auto;
+        transition-delay: 0.03s;
+    }
+    #app-sidebar.mv-sidebar:hover > div:last-child > div.sidebar-label {
+        margin-top: 8px !important;
+        padding-top: 4px !important;
+    }
+    #app-sidebar.mv-sidebar:hover .sidebar-tooltip { display: none !important; }
+}
+
+/* ==========================================================================
+   4. Cards, Cover Overlays, Badges, Site Icons & Animations
+   ========================================================================== */
+.mv-card-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+@media (min-width: 640px) {
+    .mv-card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+}
+@media (min-width: 1024px) {
+    .mv-card-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.15rem; }
+}
+
+.mv-card-cover-sheen {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 2 / 3;
+    overflow: hidden;
+    background-color: #020617;
+}
+
+.mv-cover-top-right {
+    position: absolute; top: 6px; right: 6px; z-index: 15;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 4px; pointer-events: none;
+}
+.mv-cover-top-left {
+    position: absolute; top: 6px; left: 6px; z-index: 15;
+    display: flex; align-items: center; gap: 4px;
+}
+.mv-cover-bulk-check { width: 20px; height: 20px; justify-content: center; }
+.mv-cover-bottom-left { position: absolute; bottom: 8px; left: 6px; z-index: 15; pointer-events: none; }
+.mv-cover-bottom-right { position: absolute; bottom: 8px; right: 6px; z-index: 15; pointer-events: none; }
+.mv-cover-progress-track {
+    position: absolute; bottom: 0; left: 0; right: 0; height: 4px;
+    background: rgba(2, 6, 23, 0.9); z-index: 15;
+}
+
+.mv-card-3d {
+    transform: translateZ(0);
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+                box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 0.18s ease;
+}
+@media (hover: hover) {
+    .mv-card-3d:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 12px 26px -10px rgba(79, 70, 229, 0.32), 0 4px 12px -4px rgba(2, 6, 23, 0.6);
+    }
+    html:not(.dark) .mv-card-3d:hover {
+        box-shadow: 0 12px 24px -8px rgba(79, 70, 229, 0.18), 0 4px 10px -4px rgba(15, 23, 42, 0.12);
+    }
+}
+
+.mv-card-footer {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: nowrap; gap: 6px; padding-top: 6px; border-top: 1px solid #1e293b;
+}
+html:not(.dark) .mv-card-footer { border-top-color: #cbd5e1; }
+
+@keyframes mvTabCrossFade { 0% { opacity: 0; transform: translateY(4px); } 100% { opacity: 1; transform: translateY(0); } }
+.mv-tab-fade-in { animation: mvTabCrossFade 0.16s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+@keyframes mvModalSpringIn { 0% { opacity: 0; transform: translateY(10px) scale(0.975); } 100% { opacity: 1; transform: translateY(0) scale(1); } }
+.mv-modal-card { animation: mvModalSpringIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+@keyframes mvThemeSpin { 0% { transform: rotate(-75deg) scale(0.8); opacity: 0.5; } 100% { transform: rotate(0deg) scale(1); opacity: 1; } }
+.mv-theme-spin { animation: mvThemeSpin 0.36s cubic-bezier(0.22, 1, 0.36, 1); }
+
+/* Status & Unread Badges */
+.mv-status-pill {
+    display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 6px;
+    font-size: 9px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.25;
+    box-shadow: 0 3px 10px rgba(2, 6, 23, 0.55); backdrop-filter: blur(6px);
+    border: 1px solid rgba(255, 255, 255, 0.22); white-space: nowrap;
+}
+.mv-status-hiatus { background: linear-gradient(135deg, #f59e0b, #ea580c) !important; color: #0f172a !important; border-color: rgba(254, 243, 199, 0.7) !important; box-shadow: 0 0 12px rgba(245, 158, 11, 0.55); }
+.mv-status-reading { background: rgba(79, 70, 229, 0.92) !important; color: #ffffff !important; border-color: rgba(165, 180, 252, 0.5) !important; }
+.mv-status-caughtup { background: rgba(8, 145, 178, 0.94) !important; color: #ffffff !important; border-color: rgba(165, 243, 252, 0.55) !important; }
+.mv-status-completed { background: rgba(5, 150, 105, 0.94) !important; color: #ffffff !important; border-color: rgba(167, 243, 208, 0.55) !important; }
+.mv-status-onhold { background: rgba(71, 85, 105, 0.92) !important; color: #f8fafc !important; border-color: rgba(203, 213, 225, 0.4) !important; }
+.mv-status-dropped { background: rgba(225, 29, 72, 0.92) !important; color: #ffffff !important; border-color: rgba(254, 205, 211, 0.5) !important; }
+.mv-status-plan { background: rgba(13, 148, 136, 0.92) !important; color: #ffffff !important; border-color: rgba(153, 246, 228, 0.5) !important; }
+.mv-status-review { background: rgba(124, 58, 237, 0.92) !important; color: #ffffff !important; border-color: rgba(221, 214, 254, 0.5) !important; }
+
+.mv-unread-pill {
+    display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 999px;
+    font-size: 9px; font-weight: 800; background: linear-gradient(135deg, #06b6d4, #10b981) !important;
+    color: #022c22 !important; border: 1px solid rgba(207, 250, 254, 0.75);
+    box-shadow: 0 3px 10px rgba(6, 182, 212, 0.45); white-space: nowrap;
+}
+
+.mv-pill-active-unread {
+    background: #0891b2 !important; color: #ffffff !important;
+    border: 1px solid #22d3ee !important; font-weight: 700;
+    box-shadow: 0 2px 10px rgba(6, 182, 212, 0.35);
+}
+.mv-pill-active-hiatus {
+    background: #f59e0b !important; color: #0f172a !important;
+    border: 1px solid #fcd34d !important; font-weight: 700;
+    box-shadow: 0 2px 10px rgba(245, 158, 11, 0.35);
+}
+
+/* Direct Card Site Icons & Floating Popover */
+.mv-card-links { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; margin-left: auto; flex-shrink: 0; }
+.mv-site-pill {
+    display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+    border-radius: 6px; background: #020617; border: 1px solid #1e293b; color: #cbd5e1;
+    text-decoration: none; transition: transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+    cursor: pointer; padding: 0; flex-shrink: 0;
+}
+.mv-site-pill:hover { transform: translateY(-1px); border-color: #6366f1; background: #1e293b; }
+.mv-site-pill-jump { border-color: rgba(99, 102, 241, 0.55); box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.18); }
+.mv-site-icon-img { width: 15px; height: 15px; object-fit: contain; border-radius: 2px; display: block; }
+.mv-site-icon-fallback {
+    display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px;
+    border-radius: 4px; font-size: 9px; font-weight: 800; letter-spacing: -0.02em; line-height: 1;
+    color: #ffffff !important; background: #475569;
+}
+.mv-site-icon-wiki { background: #059669 !important; color: #ffffff !important; }
+.mv-site-more-btn { width: auto; min-width: 25px; padding: 0 5px; font-size: 10px; font-weight: 700; color: #a5b4fc; }
+
+.mv-site-popover {
+    position: fixed; z-index: 120; min-width: 205px; max-width: 260px;
+    background: rgba(15, 23, 42, 0.98); border: 1px solid #334155; border-radius: 10px;
+    box-shadow: 0 14px 32px rgba(2, 6, 23, 0.72); padding: 6px; backdrop-filter: blur(8px);
+}
+.mv-site-popover-header {
+    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+    color: #94a3b8; padding: 3px 6px 5px; border-bottom: 1px solid #1e293b; margin-bottom: 4px;
+}
+.mv-site-popover-list { display: flex; flex-direction: column; gap: 2px; max-height: 230px; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
+.mv-site-popover-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 7px;
+    border-radius: 7px; font-size: 12px; font-weight: 500; color: #e2e8f0; text-decoration: none;
+    transition: background-color 0.12s ease;
+}
+.mv-site-popover-row:hover { background: #1e293b; color: #ffffff; }
+.mv-site-popover-left { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.mv-site-popover-ch {
+    font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+    background: rgba(79, 70, 229, 0.28); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.45); flex-shrink: 0;
+}
+.mv-site-popover-main { font-size: 10px; font-weight: 600; color: #94a3b8; flex-shrink: 0; }
+
+html:not(.dark) .mv-site-pill { background: #f8fafc; border-color: #cbd5e1; color: #334155; }
+html:not(.dark) .mv-site-pill:hover { background: #e2e8f0; border-color: #4f46e5; }
+html:not(.dark) .mv-site-more-btn { color: #4338ca; }
+html:not(.dark) .mv-site-popover { background: rgba(255, 255, 255, 0.98); border-color: #cbd5e1; box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18); }
+html:not(.dark) .mv-site-popover-header { color: #475569; border-bottom-color: #e2e8f0; }
+html:not(.dark) .mv-site-popover-row { color: #0f172a; }
+html:not(.dark) .mv-site-popover-row:hover { background: #f1f5f9; color: #0f172a; }
+html:not(.dark) .mv-site-popover-ch { background: #e0e7ff; color: #3730a3; border-color: #a5b4fc; }
+
+/* ==========================================================================
+   5. Menus, Command Palette (Ctrl+K), Smart Lists & External Share Popover
+   ========================================================================== */
+.mv-kbd-hint {
+    display: inline-flex; align-items: center; padding: 2px 6px; border-radius: 6px;
+    font-size: 10px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: rgba(30, 41, 59, 0.85); color: #94a3b8; border: 1px solid #334155; line-height: 1.2;
+}
+html:not(.dark) .mv-kbd-hint { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+
+.mv-popover-menu,
 .mv-share-popover {
-    position: fixed;
-    z-index: 130;
-    width: 248px;
     background: rgba(15, 23, 42, 0.98);
     border: 1px solid #334155;
     border-radius: 12px;
     padding: 8px;
-    box-shadow: 0 18px 36px rgba(2, 6, 23, 0.82);
+    box-shadow: 0 18px 36px rgba(2, 6, 23, 0.78);
     backdrop-filter: blur(10px);
 }
+.mv-popover-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; min-width: 225px; }
+.mv-share-popover { position: fixed; z-index: 130; width: 248px; }
+html:not(.dark) .mv-popover-menu,
+html:not(.dark) .mv-share-popover { background: #ffffff; border-color: #cbd5e1; box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16); }
 
-html:not(.dark) .mv-share-popover {
-    background: #ffffff;
-    border-color: #cbd5e1;
-    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.18);
-}
-
+.mv-menu-item,
 .mv-share-option {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 7px 10px;
-    border-radius: 8px;
-    font-size: 12px;
-    font-weight: 600;
-    color: #e2e8f0;
-    background: transparent;
-    border: none;
-    cursor: pointer;
-    text-align: left;
-    text-decoration: none;
+    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
+    color: #e2e8f0; background: transparent; border: none; cursor: pointer; text-align: left; text-decoration: none;
+    transition: background-color 0.14s ease, color 0.14s ease;
 }
+.mv-menu-item:hover, .mv-share-option:hover { background: #1e293b; color: #ffffff; }
+html:not(.dark) .mv-menu-item, html:not(.dark) .mv-share-option { color: #0f172a; }
+html:not(.dark) .mv-menu-item:hover, html:not(.dark) .mv-share-option:hover { background: #f1f5f9; color: #0f172a; }
 
-.mv-share-option:hover {
-    background: #1e293b;
-    color: #ffffff;
+/* Smart Lists & Collections Chips */
+.mv-smartlist-chip {
+    display: inline-flex; align-items: center; border-radius: 8px;
+    background: #020617; border: 1px solid #1e293b; overflow: hidden;
+    transition: border-color 0.14s ease, background-color 0.14s ease;
 }
+.mv-smartlist-chip:hover { border-color: #6366f1; }
+.mv-smartlist-pill-active { background: rgba(79, 70, 229, 0.25) !important; border-color: #6366f1 !important; }
+.mv-smartlist-btn { padding: 4px 9px; font-size: 11px; font-weight: 600; color: #cbd5e1; background: transparent; border: none; cursor: pointer; white-space: nowrap; }
+.mv-smartlist-pill-active .mv-smartlist-btn { color: #ffffff !important; font-weight: 700; }
+.mv-smartlist-del { padding: 4px 6px 4px 2px; font-size: 12px; font-weight: 700; color: #64748b; background: transparent; border: none; cursor: pointer; }
+.mv-smartlist-del:hover { color: #fb7185; }
+.mv-smartlist-save-btn {
+    padding: 4px 10px; border-radius: 8px; font-size: 11px; font-weight: 700; color: #a5b4fc;
+    background: rgba(79, 70, 229, 0.14); border: 1px dashed rgba(99, 102, 241, 0.55); cursor: pointer; white-space: nowrap;
+}
+.mv-smartlist-save-btn:hover { background: rgba(79, 70, 229, 0.28); color: #ffffff; }
 
-html:not(.dark) .mv-share-option {
-    color: #0f172a;
-}
+html:not(.dark) .mv-smartlist-chip { background: #f8fafc; border-color: #cbd5e1; }
+html:not(.dark) .mv-smartlist-btn { color: #334155; }
+html:not(.dark) .mv-smartlist-pill-active { background: #4f46e5 !important; border-color: #4f46e5 !important; }
+html:not(.dark) .mv-smartlist-save-btn { background: #eef2ff; color: #4338ca; border-color: #818cf8; }
 
-html:not(.dark) .mv-share-option:hover {
-    background: #f1f5f9;
+/* Ctrl+K Command Palette */
+.mv-cmdk-overlay {
+    position: fixed; inset: 0; z-index: 90; display: flex; align-items: flex-start; justify-content: center;
+    padding: 10vh 1rem 1rem; background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(6px);
 }
+.mv-cmdk-card {
+    width: 100%; max-width: 38rem; background: #0f172a; border: 1px solid #334155;
+    border-radius: 16px; box-shadow: 0 24px 56px rgba(2, 6, 23, 0.85); overflow: hidden; display: flex; flex-direction: column;
+}
+.mv-cmdk-input-row { display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: #020617; border-bottom: 1px solid #1e293b; }
+.mv-cmdk-input { flex: 1; min-width: 0; background: transparent !important; border: none !important; outline: none; color: #f8fafc; font-size: 14px; font-weight: 500; }
+.mv-cmdk-results { max-height: 54vh; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+.mv-cmdk-group-label { padding: 6px 10px 4px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b; }
+.mv-cmdk-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px;
+    border-radius: 10px; cursor: pointer; border: 1px solid transparent; transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.mv-cmdk-row:hover, .mv-cmdk-row-active { background: rgba(79, 70, 229, 0.2); border-color: rgba(99, 102, 241, 0.45); }
+.mv-cmdk-thumb { width: 30px; height: 42px; object-fit: cover; border-radius: 6px; border: 1px solid #334155; flex-shrink: 0; }
+.mv-cmdk-icon-box { width: 30px; height: 30px; border-radius: 8px; background: #1e293b; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.mv-cmdk-plus-btn { padding: 4px 10px; border-radius: 8px; font-size: 11px; font-weight: 700; background: #4f46e5; color: #ffffff !important; border: none; cursor: pointer; flex-shrink: 0; }
+.mv-cmdk-plus-btn:hover { background: #6366f1; }
+.mv-cmdk-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; background: #020617; border-top: 1px solid #1e293b; font-size: 11px; color: #64748b; }
+
+html:not(.dark) .mv-cmdk-card { background: #ffffff; border-color: #cbd5e1; box-shadow: 0 24px 48px rgba(15, 23, 42, 0.22); }
+html:not(.dark) .mv-cmdk-input-row, html:not(.dark) .mv-cmdk-footer { background: #f8fafc; border-color: #e2e8f0; }
+html:not(.dark) .mv-cmdk-input { color: #0f172a !important; }
+html:not(.dark) .mv-cmdk-icon-box { background: #e2e8f0; }
+html:not(.dark) .mv-cmdk-row:hover, html:not(.dark) .mv-cmdk-row-active { background: #eef2ff; border-color: #a5b4fc; }
 
 /* ==========================================================================
-   MediaVault v7.1.2 — Final Laptop & Tablet Footer Containment
+   6. Sleek Detail Modal (Cover, 4-Card Meta, Synopsis, IDs & Sync Menu)
    ========================================================================== */
-#app-sidebar.mv-sidebar #sidebar-footer-actions,
-#app-sidebar.mv-sidebar.mv-sidebar-expanded #sidebar-footer-actions,
-#app-sidebar.mv-sidebar:hover #sidebar-footer-actions {
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: stretch !important;
-    gap: 6px !important;
+#detail-img {
+    width: 76px !important; height: 110px !important;
+    min-width: 76px; max-width: 76px; object-fit: cover; flex-shrink: 0;
+}
+@media (min-width: 640px) {
+    #detail-img { width: 96px !important; height: 140px !important; min-width: 96px; max-width: 96px; }
 }
 
-#app-sidebar.mv-sidebar #sidebar-footer-actions > button {
-    width: 100% !important;
-    min-width: 0 !important;
-    flex: none !important;
-}
+.mv-detail-meta-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; }
+@media (min-width: 640px) { .mv-detail-meta-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.mv-detail-meta-card { background: #020617; border: 1px solid #1e293b; border-radius: 12px; padding: 10px 12px; min-width: 0; }
+html:not(.dark) .mv-detail-meta-card { background: #f8fafc; border-color: #cbd5e1; }
 
-/* Keep the DB row compact so it never clips on tablet landscape */
-#app-sidebar.mv-sidebar > div:last-child {
-    gap: 6px !important;
-    padding-top: 8px !important;
-    padding-bottom: max(8px, env(safe-area-inset-bottom)) !important;
+.mv-detail-synopsis-body {
+    background: rgba(2, 6, 23, 0.55); border: 1px solid #1e293b; border-radius: 12px;
+    padding: 12px 14px; font-size: 13px; line-height: 1.65; color: #cbd5e1; white-space: pre-line;
 }
+html:not(.dark) .mv-detail-synopsis-body { background: #f8fafc; border-color: #cbd5e1; color: #334155; }
 
-#app-sidebar.mv-sidebar.mv-sidebar-expanded > div:last-child > div:last-child,
-#app-sidebar.mv-sidebar:hover > div:last-child > div:last-child {
-    display: flex !important;
-    flex-wrap: wrap !important;
-    align-items: center !important;
-    justify-content: space-between !important;
-    gap: 4px !important;
+.mv-detail-alt-scroll { max-height: 2.3rem; overflow-y: auto; overscroll-behavior: contain; }
+
+.mv-sync-dropdown {
+    position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 65; min-width: 190px;
+    background: rgba(15, 23, 42, 0.98); border: 1px solid #334155; border-radius: 12px;
+    padding: 6px; box-shadow: 0 14px 32px rgba(2, 6, 23, 0.78);
+}
+html:not(.dark) .mv-sync-dropdown { background: #ffffff; border-color: #cbd5e1; box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16); }
+
+.mv-id-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.mv-id-pill {
+    display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 6px;
+    font-size: 10px; font-weight: 800; letter-spacing: 0.03em; text-decoration: none;
+    transition: transform 0.14s ease, border-color 0.14s ease;
+}
+.mv-id-pill-linked { background: rgba(79, 70, 229, 0.22); color: #c7d2fe !important; border: 1px solid rgba(99, 102, 241, 0.5); }
+.mv-id-pill-linked:hover { transform: translateY(-1px); background: rgba(79, 70, 229, 0.36); border-color: #818cf8; }
+.mv-id-pill-unlinked { background: rgba(15, 23, 42, 0.55); color: #64748b !important; border: 1px dashed #334155; opacity: 0.55; cursor: default; }
+html:not(.dark) .mv-id-pill-linked { background: #eef2ff; color: #3730a3 !important; border-color: #a5b4fc; }
+html:not(.dark) .mv-id-pill-unlinked { background: #f1f5f9; color: #94a3b8 !important; border-color: #cbd5e1; }
+
+.mv-wiki-link-pill { border-color: rgba(16, 185, 129, 0.45) !important; color: #34d399 !important; }
+html:not(.dark) .mv-wiki-link-pill { border-color: #6ee7b7 !important; color: #047857 !important; }
+
+.mv-adaptation-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 12px; border-radius: 10px; background: rgba(79, 70, 229, 0.12);
+    border: 1px solid rgba(99, 102, 241, 0.35); font-size: 12px;
+}
+html:not(.dark) .mv-adaptation-banner { background: #eef2ff; border-color: #a5b4fc; }
+
+/* ==========================================================================
+   7. Today View, Sync Progress, Activity Heatmap & Yearly Wrapped
+   ========================================================================== */
+.mv-today-card {
+    background: rgba(15, 23, 42, 0.78); border: 1px solid #1e293b; border-radius: 16px;
+    padding: 14px 16px; box-shadow: 0 8px 24px -12px rgba(2, 6, 23, 0.55);
+}
+.mv-today-card-header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    padding-bottom: 10px; margin-bottom: 8px; border-bottom: 1px solid #1e293b;
+}
+.mv-today-row {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 6px; border-radius: 10px; transition: background-color 0.14s ease;
+}
+.mv-today-row + .mv-today-row { border-top: 1px solid rgba(30, 41, 59, 0.85); }
+.mv-today-row:hover { background: rgba(30, 41, 59, 0.45); }
+.mv-today-thumb { width: 38px; height: 54px; min-width: 38px; object-fit: cover; border-radius: 8px; border: 1px solid #334155; flex-shrink: 0; }
+.mv-today-mini-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px;
+    border-radius: 10px; background: #020617; border: 1px solid #1e293b; transition: border-color 0.14s ease;
+}
+.mv-today-mini-row:hover { border-color: #4f46e5; }
+@media (min-width: 1024px) { .lg\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+html:not(.dark) .mv-today-card { background: #ffffff; border-color: #cbd5e1; box-shadow: 0 8px 20px -10px rgba(15, 23, 42, 0.12); }
+html:not(.dark) .mv-today-card-header, html:not(.dark) .mv-today-row + .mv-today-row { border-color: #e2e8f0; }
+html:not(.dark) .mv-today-row:hover { background: #f8fafc; }
+html:not(.dark) .mv-today-mini-row { background: #f8fafc; border-color: #cbd5e1; }
+
+.mv-progress-track { position: relative; width: 100%; height: 10px; border-radius: 999px; background: #020617; border: 1px solid #1e293b; overflow: hidden; }
+html:not(.dark) .mv-progress-track { background: #e2e8f0; border-color: #cbd5e1; }
+.mv-progress-fill { position: relative; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #4f46e5, #06b6d4, #10b981); transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1); overflow: hidden; }
+.mv-progress-active::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.35) 50%, rgba(255,255,255,0) 100%);
+    animation: mvProgressShimmer 1.3s infinite linear;
+}
+@keyframes mvProgressShimmer { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+
+.mv-heatmap-scroll { overflow-x: auto; padding-bottom: 4px; }
+.mv-heatmap-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 11px); grid-auto-columns: 11px; gap: 3px; width: max-content; }
+.mv-heatmap-cell { width: 11px; height: 11px; border-radius: 2px; transition: transform 0.12s ease; }
+.mv-heatmap-cell:hover { transform: scale(1.25); }
+.mv-hm-0 { background: #1e293b; }
+.mv-hm-1 { background: #064e3b; }
+.mv-hm-2 { background: #047857; }
+.mv-hm-3 { background: #10b981; }
+.mv-hm-4 { background: #34d399; box-shadow: 0 0 6px rgba(52, 211, 153, 0.45); }
+html:not(.dark) .mv-hm-0 { background: #e2e8f0; }
+html:not(.dark) .mv-hm-1 { background: #a7f3d0; }
+html:not(.dark) .mv-hm-2 { background: #34d399; }
+html:not(.dark) .mv-hm-3 { background: #059669; }
+html:not(.dark) .mv-hm-4 { background: #047857; }
+
+.mv-weekly-trend-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; align-items: end; height: 4rem; }
+.mv-wrapped-hero {
+    background: linear-gradient(135deg, rgba(49, 46, 129, 0.55), rgba(15, 23, 42, 0.92), rgba(88, 28, 135, 0.45));
+    border: 1px solid rgba(99, 102, 241, 0.4); border-radius: 16px; padding: 18px;
+}
+html:not(.dark) .mv-wrapped-hero { background: linear-gradient(135deg, #eef2ff, #ffffff, #faf5ff); border-color: #a5b4fc; }
+.mv-wrapped-monthly-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; align-items: end; height: 8rem; padding-top: 8px; }
+
+/* ==========================================================================
+   8. Offline Banner, Inline Progress Editor, Password Toggle & Reduced Motion
+   ========================================================================== */
+.mv-offline-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 7px 12px; border-radius: 12px; background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.32); color: #fcd34d; font-size: 12px; font-weight: 600;
+}
+.mv-offline-banner-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mv-offline-dot { width: 8px; height: 8px; border-radius: 999px; background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22); flex-shrink: 0; }
+.mv-offline-sync-btn {
+    padding: 4px 10px; border-radius: 8px; background: rgba(245, 158, 11, 0.22);
+    border: 1px solid rgba(245, 158, 11, 0.42); color: #fef3c7; font-size: 11px; font-weight: 700;
+    cursor: pointer; flex-shrink: 0; transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+.mv-offline-sync-btn:hover:not(:disabled) { background: rgba(245, 158, 11, 0.34); }
+.mv-offline-sync-btn:disabled { opacity: 0.55; cursor: default; }
+html:not(.dark) .mv-offline-banner { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
+html:not(.dark) .mv-offline-sync-btn { background: #fef3c7; border-color: #f59e0b; color: #78350f; }
+
+.mv-progress-editable { cursor: text; border-radius: 4px; border: none; background: transparent; transition: background-color 0.14s ease; }
+.mv-progress-editable:hover { background: rgba(99, 102, 241, 0.18); text-decoration: underline dotted; text-underline-offset: 2px; }
+.mv-progress-inline-input {
+    width: 3.4rem; padding: 1px 4px; border-radius: 5px; border: 1px solid #6366f1;
+    background: #0f172a; color: #f8fafc; font-size: 11px; font-weight: 700; text-align: center;
+    outline: none; box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.28);
+}
+.mv-progress-inline-input-detail { width: 4.5rem; padding: 2px 6px; font-size: 15px; }
+html:not(.dark) .mv-progress-editable:hover { background: rgba(79, 70, 229, 0.12); }
+html:not(.dark) .mv-progress-inline-input { background: #ffffff !important; color: #0f172a !important; border-color: #4f46e5 !important; }
+
+.mv-pw-wrap { position: relative; display: flex; align-items: center; }
+.mv-pw-input { padding-right: 2.5rem !important; }
+.mv-pw-toggle {
+    position: absolute; right: 0.45rem; top: 50%; transform: translateY(-50%);
+    display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem;
+    border-radius: 0.5rem; border: none; background: transparent; color: #94a3b8; cursor: pointer;
+}
+.mv-pw-toggle:hover { color: #f8fafc; background: rgba(148, 163, 184, 0.15); }
+html:not(.dark) .mv-pw-toggle { color: #64748b; }
+html:not(.dark) .mv-pw-toggle:hover { color: #0f172a; background: rgba(15, 23, 42, 0.08); }
+
+@media (prefers-reduced-motion: reduce) {
+    .mv-card-3d,
+    .mv-card-3d:hover,
+    .mv-tab-fade-in,
+    .mv-modal-card,
+    .mv-theme-spin,
+    .mv-progress-active::after,
+    #app-sidebar.mv-sidebar,
+    #app-sidebar .sidebar-btn,
+    #app-sidebar .type-nav-btn,
+    #app-sidebar .sidebar-label,
+    #sidebar-footer-actions > button {
+        animation: none !important;
+        transition: none !important;
+        transform: none !important;
+    }
 }
