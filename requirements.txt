@@ -7,6 +7,7 @@ argon2-cffi>=25.1.0
 cryptography>=50.0.2
 python-dotenv>=1.0.1
 pytest>=8.3.4
+httpx2
 
 # Optional: enables automatic 32x32 resizing in scripts/build_site_icons.py
 # Install with: pip install --only-binary=:all: pillow>=11.0.0

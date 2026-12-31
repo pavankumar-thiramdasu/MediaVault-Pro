@@ -1,5 +1,5 @@
 // ============================================================================
-// MediaVault Pro v6.4 — Daily Site Registry (30 Sites), Smart Chapter Jump & Cards
+// MediaVault Pro v7.1 — Daily Site Registry (30 Sites), Smart Chapter Jump & Cards
 // (static/js/site-registry.js)
 // ============================================================================
 
@@ -721,7 +721,7 @@
             const jumpClass = target.isChapterJump ? 'mv-site-pill-jump' : '';
             return `<a href="${escapeHtml(target.href)}" target="_blank" rel="noopener noreferrer" ` +
                 `title="${escapeHtml(target.tooltip)}" aria-label="${escapeHtml(target.tooltip)}" ` +
-                `onclick="event.stopPropagation()" class="mv-site-pill ${jumpClass}">` +
+                `class="mv-site-pill ${jumpClass}">` +
                 `${renderIconVisualHtml(entry, 15)}` +
                 `</a>`;
         }).join('');
@@ -730,8 +730,7 @@
             ? `<button type="button" class="mv-site-pill mv-site-more-btn" ` +
               `data-site-popover-item="${safeItemId}" ` +
               `title="Show all ${allEntries.length} site links" ` +
-              `aria-label="Show all ${allEntries.length} site links" ` +
-              `onclick="event.stopPropagation(); window.toggleSiteLinksPopover(this, '${escapeJsString(item.id)}')">+${overflowCount}</button>`
+              `aria-label="Show all ${allEntries.length} site links">+${overflowCount}</button>`
             : '';
 
         return `<div class="mv-card-links no-click" data-card-links-id="${safeItemId}">${pillsHtml}${overflowBtn}</div>`;
@@ -841,7 +840,7 @@
     }
 
     // ------------------------------------------------------------------------
-    // Show / Hide Password Eye Toggle (CSP-Safe Delegated Handler)
+    // Show / Hide Password Eye Toggle & Site Popover (CSP-Safe Delegated Handler)
     // ------------------------------------------------------------------------
     function setPasswordToggleState(btn, reveal) {
         const targetId = btn.getAttribute('data-toggle-password');
@@ -873,6 +872,14 @@
             if (input) {
                 setPasswordToggleState(pwBtn, input.type === 'password');
             }
+            return;
+        }
+
+        const popBtn = e.target.closest('[data-site-popover-item]');
+        if (popBtn) {
+            e.stopPropagation();
+            const itemId = popBtn.getAttribute('data-site-popover-item');
+            if (itemId) toggleSiteLinksPopover(popBtn, itemId);
             return;
         }
 

@@ -106,6 +106,10 @@ function syncProgressUIForItem(item) {
         if (typeof renderDetailLinks === 'function') renderDetailLinks(item);
     }
 
+    if (typeof syncTodayProgressForItem === 'function') {
+        syncTodayProgressForItem(item);
+    }
+
     if (typeof refreshCardSiteLinksForItem === 'function') {
         refreshCardSiteLinksForItem(item);
     }
@@ -116,6 +120,11 @@ function syncProgressUIForItem(item) {
 
 // --- MAIN LIBRARY RENDERER ---
 function renderApp() {
+    if (typeof isTodayViewActive !== 'undefined' && isTodayViewActive && typeof renderTodayView === 'function') {
+        renderTodayView();
+        return;
+    }
+
     if (typeof hideSiteLinksPopover === 'function') hideSiteLinksPopover();
     const container = document.getElementById('content-container');
     if (!container) return;
