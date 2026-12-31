@@ -242,6 +242,28 @@ class CheckLinksHealthRequest(FlexibleModel):
     max_links: int = 60
 
 
+# --- v7.1: Custom Collections Schemas ---
+class CollectionCreateRequest(FlexibleModel):
+    name: str = ""
+    icon: str = "folder"
+    color: str = "indigo"
+
+
+class CollectionUpdateRequest(FlexibleModel):
+    name: Optional[str] = None
+    icon: Optional[str] = None
+    color: Optional[str] = None
+
+
+class CollectionItemToggleRequest(FlexibleModel):
+    item_id: str = ""
+    member: bool = True
+
+
+class ItemCollectionsUpdateRequest(FlexibleModel):
+    collection_ids: List[str] = Field(default_factory=list)
+
+
 # --- Notifications, Reminders & Undo Schemas ---
 class NotificationActionRequest(FlexibleModel):
     action: str = "add"

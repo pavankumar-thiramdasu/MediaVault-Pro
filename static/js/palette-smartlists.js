@@ -151,7 +151,10 @@ function applySmartList(listId) {
     }
 
     const f = target.filters || {};
-    if (f.type && ALL_LIBRARY_TYPES.includes(f.type) && f.type !== currentType) {
+    const targetType = (f.type && ALL_LIBRARY_TYPES.includes(f.type)) ? f.type : currentType;
+    if (typeof isTodayViewActive !== 'undefined' && isTodayViewActive && typeof switchType === 'function') {
+        switchType(targetType, { preserveFilters: true });
+    } else if (f.type && ALL_LIBRARY_TYPES.includes(f.type) && f.type !== currentType) {
         if (typeof switchType === 'function') {
             switchType(f.type, { preserveFilters: true });
         } else {

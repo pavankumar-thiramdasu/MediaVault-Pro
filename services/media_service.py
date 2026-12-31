@@ -3,8 +3,8 @@
 # ==============================================================================
 # Orchestrates CRUD, multi-source enrichment, file-only enrichment (Option B),
 # Auto-Link Finder, 1-Click Bookmarklet Quick-Link, Release Checker, Unread
-# list, Bulk Domain Migration, Broken-Link Health Scanner, Activity Heatmap
-# & Lazy-Loaded SQLite-Cached Rich Media Details.
+# list, Bulk Domain Migration, Broken-Link Health Scanner, Activity Heatmap,
+# Yearly Wrapped, Custom Collections & Lazy-Loaded Rich Media Details.
 # ==============================================================================
 
 import difflib
@@ -26,14 +26,19 @@ from database.repositories.media import (
     preview_domain_migration,
     apply_domain_migration,
     get_consumption_activity,
+    get_yearly_wrapped,
+    get_rich_details_cache,
+    set_rich_details_cache,
+    list_collections,
+    create_collection,
+    update_collection,
+    delete_collection,
+    set_collection_item_membership,
+    set_item_collections,
     _normalize_title,
     _clean_match_title,
     _extract_title_variants,
     _safe_int,
-)
-from database.repositories.media.rich_details import (
-    get_rich_details_cache,
-    set_rich_details_cache,
 )
 from database.repositories.notifications import add_user_notification
 from integrations.enrichment import enrich_items_metadata
@@ -315,7 +320,7 @@ def consistency_check_workflow(user_id: str, auto_repair: bool = True) -> dict:
 
 
 # ==============================================================================
-# v7.1 WORKFLOW: LAZY-LOADED, SQLITE-CACHED RICH MEDIA DETAILS
+# v7.1 WORKFLOWS: LAZY-LOADED RICH DETAILS, YEARLY WRAPPED & CUSTOM COLLECTIONS
 # ==============================================================================
 
 def get_item_rich_details_workflow(user_id: str, item_id: str, force: bool = False) -> tuple:
@@ -351,8 +356,10 @@ def get_item_rich_details_workflow(user_id: str, item_id: str, force: bool = Fal
                 "fetched_at": cached["fetched_at"],
                 "details": cached["details"],
             }, 200
-        
+
+    # Lazy import prevents circular import with integrations.anilist -> services.sync_service
     from integrations.anilist import fetch_media_rich_details
+
     details, source = fetch_media_rich_details(user_id, item)
     if details:
         fetched_at = set_rich_details_cache(user_id, item["id"], details, source=source)
@@ -365,7 +372,6 @@ def get_item_rich_details_workflow(user_id: str, item_id: str, force: bool = Fal
             "details": details,
         }, 200
 
-    # Stale cache fallback if live fetch failed or timed out
     stale = get_rich_details_cache(user_id, item["id"], ttl_days=None)
     if stale and stale.get("details"):
         return True, {
@@ -386,6 +392,104 @@ def get_item_rich_details_workflow(user_id: str, item_id: str, force: bool = Fal
         "fetched_at": "",
         "details": _empty_rich_details(),
         "message": "No rich Characters/Staff/Stats found on AniList or MAL for this title.",
+    }, 200
+
+
+def yearly_wrapped_workflow(user_id: str, year: int = None) -> dict:
+    return {"success": True, **get_yearly_wrapped(user_id, year=year)}
+
+
+def list_collections_workflow(user_id: str) -> dict:
+    cols = list_collections(user_id)
+    return {"success": True, "collections": cols}
+
+
+def create_collection_workflow(
+    user_id: str,
+    name: str,
+    icon: str = "folder",
+    color: str = "indigo",
+) -> tuple:
+    ok, msg, created = create_collection(user_id, name=name, icon=icon, color=color)
+    if not ok:
+        return False, {"success": False, "error": msg}, 400
+    return True, {
+        "success": True,
+        "message": msg,
+        "collection": created,
+        "collections": list_collections(user_id),
+    }, 200
+
+
+def update_collection_workflow(
+    user_id: str,
+    collection_id: str,
+    name: str = None,
+    icon: str = None,
+    color: str = None,
+) -> tuple:
+    ok, msg = update_collection(
+        user_id,
+        collection_id=collection_id,
+        name=name,
+        icon=icon,
+        color=color,
+    )
+    if not ok:
+        status = 404 if "not found" in msg.lower() else 400
+        return False, {"success": False, "error": msg}, status
+    return True, {
+        "success": True,
+        "message": msg,
+        "collections": list_collections(user_id),
+    }, 200
+
+
+def delete_collection_workflow(user_id: str, collection_id: str) -> tuple:
+    ok, msg = delete_collection(user_id, collection_id=collection_id)
+    if not ok:
+        return False, {"success": False, "error": msg}, 404
+    return True, {
+        "success": True,
+        "message": msg,
+        "collections": list_collections(user_id),
+    }, 200
+
+
+def toggle_collection_item_workflow(
+    user_id: str,
+    collection_id: str,
+    item_id: str,
+    member: bool = True,
+) -> tuple:
+    ok, msg = set_collection_item_membership(
+        user_id,
+        collection_id=collection_id,
+        item_id=item_id,
+        member=bool(member),
+    )
+    if not ok:
+        status = 404 if "not found" in msg.lower() else 400
+        return False, {"success": False, "error": msg}, status
+    return True, {
+        "success": True,
+        "message": msg,
+        "collections": list_collections(user_id),
+    }, 200
+
+
+def set_item_collections_workflow(
+    user_id: str,
+    item_id: str,
+    collection_ids: list,
+) -> tuple:
+    ok, msg = set_item_collections(user_id, item_id=item_id, collection_ids=collection_ids or [])
+    if not ok:
+        return False, {"success": False, "error": msg}, 400
+    return True, {
+        "success": True,
+        "message": msg,
+        "collections": list_collections(user_id),
     }, 200
 
 
@@ -498,7 +602,6 @@ def _clean_bookmarklet_title(page_title: str, url: str) -> str:
     if len(clean) >= 3:
         return clean
 
-    # Fallback: extract title from URL slug
     try:
         segs = [s for s in urllib.parse.urlparse(url).path.strip("/").split("/") if s]
         for seg in reversed(segs):
@@ -561,7 +664,6 @@ def quick_link_bookmarklet_workflow(
 
     all_items = get_all_items(user_id, include_archived=True, include_trashed=False)
 
-    # 1. Explicit target item_id selected by user in the popup
     if item_id:
         target = next((i for i in all_items if str(i["id"]) == str(item_id)), None)
         if not target:
@@ -582,7 +684,6 @@ def quick_link_bookmarklet_workflow(
             "snapshot_id": res.get("snapshot_id"),
         }
 
-    # 2. Fuzzy-match against Main + Alt titles across the user's vault
     norm_q = _normalize_title(cleaned_title)
     clean_q = _clean_match_title(cleaned_title)
     scored_candidates = []
@@ -606,7 +707,6 @@ def quick_link_bookmarklet_workflow(
 
     scored_candidates.sort(key=lambda x: x[0], reverse=True)
 
-    # Auto-link immediately on a high-confidence match (>= 0.86)
     if scored_candidates and scored_candidates[0][0] >= 0.86:
         best_score, target = scored_candidates[0]
         res = append_links_to_items(
@@ -626,7 +726,6 @@ def quick_link_bookmarklet_workflow(
             "snapshot_id": res.get("snapshot_id"),
         }
 
-    # 3. Optional 1-click "Add to Inbox (To Review)"
     if add_to_inbox_if_missing:
         resolved_type = media_type if media_type in ("anime", "manga", "novel", "movie", "tv") else inferred_type
         new_item = {
@@ -650,7 +749,6 @@ def quick_link_bookmarklet_workflow(
             "url": series_url,
         }
 
-    # 4. Return close candidates so the bookmarklet popup lets the user pick in 1 click
     return {
         "success": True,
         "matched": False,
@@ -688,7 +786,6 @@ def get_unread_items_workflow(user_id: str) -> dict:
         latest = _safe_int(it.get("latest_released"), 0)
         next_air_ep = _safe_int(it.get("next_airing_ep"), 0)
 
-        # For airing anime, nextAiringEpisode - 1 is also a reliable aired episode count
         if it.get("type") == "anime" and next_air_ep > 1:
             latest = max(latest, next_air_ep - 1)
 
@@ -737,7 +834,6 @@ def check_releases_workflow(
             continue
         targets.append(it)
 
-    # Prioritize Caught Up and actively Reading/Watching titles first
     targets.sort(
         key=lambda x: (
             2 if x.get("status") == "Caught Up" else (1 if x.get("status") in ("Reading", "Watching") else 0),

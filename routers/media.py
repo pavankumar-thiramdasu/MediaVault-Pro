@@ -1,6 +1,7 @@
 # ==============================================================================
 # MediaVault Pro v7.1 (FastAPI) — Media CRUD, Auto-Link Finder, Releases,
-# Unread Feed, Domain Migrator, Link Health, File Enricher, Heatmap & Rich Details
+# Unread Feed, Domain Migrator, Link Health, File Enricher, Heatmap,
+# Yearly Wrapped, Custom Collections & Rich Details Router
 # ==============================================================================
 
 from fastapi import APIRouter, Request, Depends, Body
@@ -22,6 +23,10 @@ from schemas import (
     CheckReleasesRequest,
     DomainMigrateRequest,
     CheckLinksHealthRequest,
+    CollectionCreateRequest,
+    CollectionUpdateRequest,
+    CollectionItemToggleRequest,
+    ItemCollectionsUpdateRequest,
 )
 from dependencies import get_current_user
 from database import (
@@ -55,10 +60,17 @@ from services.media_service import (
     check_links_health_workflow,
     activity_stats_workflow,
     get_item_rich_details_workflow,
+    yearly_wrapped_workflow,
+    list_collections_workflow,
+    create_collection_workflow,
+    update_collection_workflow,
+    delete_collection_workflow,
+    toggle_collection_item_workflow,
+    set_item_collections_workflow,
 )
 from services.sharing_service import get_vault_items_for_viewer
 
-router = APIRouter(tags=["Media Vault CRUD, Links, Releases & Analytics"])
+router = APIRouter(tags=["Media Vault CRUD, Links, Releases, Wrapped & Collections"])
 
 
 @router.get("/api/items")
@@ -171,7 +183,7 @@ def api_vault_consistency(
     return consistency_check_workflow(user["id"], auto_repair=bool(payload.auto_repair))
 
 
-# --- v7.0/v7.1: Auto-Link Finder, Bookmarklet, Releases, Unread, Domain Migrator, Heatmap & Rich Details ---
+# --- v7.0/v7.1: Auto-Link Finder, Bookmarklet, Releases, Unread, Domain Migrator, Rich Details ---
 @router.get("/api/items/probe-sites")
 def api_probe_sites(request: Request, user: dict = Depends(get_current_user)):
     mtype = (request.query_params.get("type") or "").strip().lower() or None
@@ -240,6 +252,18 @@ def api_get_item_rich_details(item_id: str, request: Request, user: dict = Depen
     return JSONResponse(res, status_code=status_code)
 
 
+@router.post("/api/items/{item_id}/collections")
+def api_set_item_collections(
+    item_id: str,
+    payload: ItemCollectionsUpdateRequest = Body(default=ItemCollectionsUpdateRequest()),
+    user: dict = Depends(get_current_user),
+):
+    ok, res, status_code = set_item_collections_workflow(
+        user["id"], item_id=item_id, collection_ids=payload.collection_ids
+    )
+    return JSONResponse(res, status_code=status_code)
+
+
 @router.post("/api/items/check-releases")
 def api_check_releases(
     payload: CheckReleasesRequest = Body(default=CheckReleasesRequest()),
@@ -288,6 +312,75 @@ def api_stats_activity(request: Request, user: dict = Depends(get_current_user))
     except ValueError:
         days = 365
     return activity_stats_workflow(user["id"], days=days)
+
+
+@router.get("/api/stats/wrapped")
+def api_stats_wrapped(request: Request, user: dict = Depends(get_current_user)):
+    raw_year = request.query_params.get("year")
+    year = None
+    if raw_year is not None and str(raw_year).strip():
+        try:
+            year = int(raw_year)
+        except ValueError:
+            year = None
+    return yearly_wrapped_workflow(user["id"], year=year)
+
+
+# --- v7.1: Custom Collections Endpoints ---
+@router.get("/api/collections")
+def api_list_collections(user: dict = Depends(get_current_user)):
+    return list_collections_workflow(user["id"])
+
+
+@router.post("/api/collections")
+def api_create_collection(
+    payload: CollectionCreateRequest = Body(default=CollectionCreateRequest()),
+    user: dict = Depends(get_current_user),
+):
+    ok, res, status_code = create_collection_workflow(
+        user["id"],
+        name=payload.name,
+        icon=payload.icon,
+        color=payload.color,
+    )
+    return JSONResponse(res, status_code=status_code)
+
+
+@router.patch("/api/collections/{collection_id}")
+def api_update_collection(
+    collection_id: str,
+    payload: CollectionUpdateRequest = Body(default=CollectionUpdateRequest()),
+    user: dict = Depends(get_current_user),
+):
+    ok, res, status_code = update_collection_workflow(
+        user["id"],
+        collection_id=collection_id,
+        name=payload.name,
+        icon=payload.icon,
+        color=payload.color,
+    )
+    return JSONResponse(res, status_code=status_code)
+
+
+@router.delete("/api/collections/{collection_id}")
+def api_delete_collection(collection_id: str, user: dict = Depends(get_current_user)):
+    ok, res, status_code = delete_collection_workflow(user["id"], collection_id=collection_id)
+    return JSONResponse(res, status_code=status_code)
+
+
+@router.post("/api/collections/{collection_id}/items")
+def api_toggle_collection_item(
+    collection_id: str,
+    payload: CollectionItemToggleRequest = Body(default=CollectionItemToggleRequest()),
+    user: dict = Depends(get_current_user),
+):
+    ok, res, status_code = toggle_collection_item_workflow(
+        user["id"],
+        collection_id=collection_id,
+        item_id=payload.item_id,
+        member=bool(payload.member),
+    )
+    return JSONResponse(res, status_code=status_code)
 
 
 @router.get("/api/notifications")

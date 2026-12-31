@@ -6,9 +6,10 @@
 #   on an existing database.
 # - Automatically adds v7.0/v7.1 columns and tables via safe idempotent
 #   migrations on startup.
-# - Creates `consumption_log` (Activity Heatmap), `link_discovery_cache`
-#   (Auto-Link Finder cache), and `media_rich_details` (lazy-loaded AniList/MAL
-#   detail cache) with ON DELETE CASCADE foreign keys.
+# - Creates `consumption_log` (Activity Heatmap & Yearly Wrapped),
+#   `link_discovery_cache` (Auto-Link Finder cache), `media_rich_details`
+#   (lazy-loaded AniList/MAL detail cache), and `collections` /
+#   `collection_items` (Custom Collections) with ON DELETE CASCADE foreign keys.
 # - Creates composite B-Tree indexes for fast vault filtering and analytics.
 # ==============================================================================
 
@@ -191,6 +192,29 @@ _V6_USER_FK_TABLE_SCHEMAS = {
             fetched_at TEXT NOT NULL,
             PRIMARY KEY (user_id, item_id),
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """,
+    "collections": """
+        CREATE TABLE collections__v6_new (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            icon TEXT DEFAULT 'folder',
+            color TEXT DEFAULT 'indigo',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """,
+    "collection_items": """
+        CREATE TABLE collection_items__v6_new (
+            user_id TEXT NOT NULL,
+            collection_id TEXT NOT NULL,
+            item_id TEXT NOT NULL,
+            added_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, collection_id, item_id),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE
         )
     """,
 }
@@ -702,6 +726,29 @@ def init_sqlite_db():
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 )
             """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS collections (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    icon TEXT DEFAULT 'folder',
+                    color TEXT DEFAULT 'indigo',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS collection_items (
+                    user_id TEXT NOT NULL,
+                    collection_id TEXT NOT NULL,
+                    item_id TEXT NOT NULL,
+                    added_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, collection_id, item_id),
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                    FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE
+                )
+            """)
 
             _rebuild_v5_tables_without_foreign_keys(conn)
             cur = conn.cursor()
@@ -723,6 +770,9 @@ def init_sqlite_db():
                 "CREATE INDEX IF NOT EXISTS idx_consumption_user_date ON consumption_log (user_id, log_date DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_link_cache_user_item ON link_discovery_cache (user_id, item_id, checked_at)",
                 "CREATE INDEX IF NOT EXISTS idx_rich_details_user_item ON media_rich_details (user_id, item_id, fetched_at)",
+                "CREATE INDEX IF NOT EXISTS idx_collections_user ON collections (user_id, name)",
+                "CREATE INDEX IF NOT EXISTS idx_collection_items_coll ON collection_items (user_id, collection_id)",
+                "CREATE INDEX IF NOT EXISTS idx_collection_items_item ON collection_items (user_id, item_id)",
             ]
             for idx_sql in indexes:
                 cur.execute(idx_sql)

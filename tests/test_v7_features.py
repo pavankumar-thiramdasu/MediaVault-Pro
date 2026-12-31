@@ -1,5 +1,5 @@
 # ==============================================================================
-# MediaVault Pro v7.0 (FastAPI) — Automated Tests for All v7.0 Upgrades
+# MediaVault Pro v7.1 (FastAPI) — Automated Tests for v7.0 & v7.1 Upgrades
 # (tests/test_v7_features.py)
 # ==============================================================================
 # Covers:
@@ -11,6 +11,10 @@
 #   6. Local "For You (8+ Rated)" Recommendations (owned exclusion & dedupe)
 #   7. Reading / Watching Activity Heatmap (consumption_log), streaks & CASCADE
 #   8. Option B Side Tool (/api/items/enrich-file without mutating SQLite)
+#   9. v7.1 Lazy-loaded SQLite-cached /api/items/{id}/rich-details
+#  10. v7.1 Yearly Wrapped (/api/stats/wrapped)
+#  11. v7.1 Custom Collections CRUD, membership & CASCADE deletion
+#  12. v7.1 Strict CSP (no 'unsafe-inline' in script-src on main app routes)
 # ==============================================================================
 
 from datetime import datetime, timedelta
@@ -47,7 +51,6 @@ def test_hiatus_auto_detect_manual_override_and_bulk_toggle(mv_env):
     _, setup_data = mv_env.setup_admin("admin", "AdminPassword9")
     auth_hdrs = {**mv_env.hdrs, "X-CSRF-Token": setup_data["csrf_token"]}
 
-    # 1. Auto-detected hiatus from publication release_status == 'HIATUS'
     mv_env.client.post(
         "/api/items",
         json=[
@@ -77,7 +80,6 @@ def test_hiatus_auto_detect_manual_override_and_bulk_toggle(mv_env):
     assert items["h-1"]["is_hiatus"] is True
     assert items["h-2"]["is_hiatus"] is False
 
-    # 2. Manual clear (-1) overrides API HIATUS; manual force (1) sets hiatus on RELEASING
     r_bulk_clear = mv_env.client.post(
         "/api/items/bulk",
         json={"item_ids": ["h-1"], "updates": {"manual_hiatus": -1}},
@@ -161,7 +163,6 @@ def test_auto_link_finder_two_pass_and_non_destructive_apply(mv_env):
     assert "ManhuaUS" in res["skipped_existing"]
     assert any(b["site_id"] == "harimanga" for b in res["blocked"])
 
-    # Apply discovered links and verify existing ManhuaUS link is preserved untouched
     r_apply = mv_env.client.post(
         "/api/items/discover-links/apply",
         json={
@@ -249,7 +250,6 @@ def test_release_checker_and_dedicated_unread_panel_api(mv_env):
     assert chk_data["with_unread"] == 2
     assert chk_data["hiatus_detected"] == 1
 
-    # Dedicated Unread panel endpoint returns both items with Caught Up prioritized first
     r_unread = mv_env.client.get("/api/items/unread", headers=mv_env.hdrs)
     assert r_unread.status_code == 200
     unread = r_unread.json()
@@ -258,11 +258,10 @@ def test_release_checker_and_dedicated_unread_panel_api(mv_env):
     assert unread["items"][0]["unread_count"] == 5
     assert unread["items"][0]["is_hiatus"] is True
     assert unread["items"][1]["id"] == "rel-anime"
-    assert unread["items"][1]["unread_count"] == 3  # nextEp 8 -> 7 aired - 4 watched = 3
+    assert unread["items"][1]["unread_count"] == 3
 
 
 def test_bookmarklet_quick_link_popup_fuzzy_match_and_inbox_add(mv_env):
-    # Unauthenticated popup shows sign-in message
     r_anon = mv_env.client.get("/quick-link?url=https://qimanga.com/series/test&title=Test")
     assert r_anon.status_code == 200
     assert "Sign In to MediaVault" in r_anon.text
@@ -283,12 +282,10 @@ def test_bookmarklet_quick_link_popup_fuzzy_match_and_inbox_add(mv_env):
         headers=auth_hdrs,
     )
 
-    # Authenticated popup serves CSRF-bound bridge HTML
     r_pop = mv_env.client.get("/quick-link?url=https://qimanga.com/series/enemy-prince/chapter-43&title=Reborn+as+the+Enemy+Prince+-+Chapter+43+-+Qimanga")
     assert r_pop.status_code == 200
     assert "/api/items/quick-link" in r_pop.text
 
-    # POST /api/items/quick-link strips /chapter-43 and matches via alternate title
     r_ql = mv_env.client.post(
         "/api/items/quick-link",
         json={
@@ -304,7 +301,6 @@ def test_bookmarklet_quick_link_popup_fuzzy_match_and_inbox_add(mv_env):
     assert ql_data["item"]["id"] == "ql-1"
     assert ql_data["url"] == "https://qimanga.com/series/enemy-prince/"
 
-    # Unknown title with add_to_inbox_if_missing=True adds cleanly to "To Review"
     r_new = mv_env.client.post(
         "/api/items/quick-link",
         json={
@@ -347,7 +343,6 @@ def test_bulk_domain_migrator_undo_and_broken_link_health_scanner(mv_env):
         headers=auth_hdrs,
     )
 
-    # 1. Preview domain migration
     r_prev = mv_env.client.post(
         "/api/items/domain-migrate",
         json={"old_domain": "asuracomic.net", "new_domain": "asurascans.com", "apply": False},
@@ -357,7 +352,6 @@ def test_bulk_domain_migrator_undo_and_broken_link_health_scanner(mv_env):
     assert r_prev.json()["affected_items"] == 2
     assert r_prev.json()["replaced_urls"] == 2
 
-    # 2. Apply domain migration + verify Undo snapshot restores old domain
     r_app = mv_env.client.post(
         "/api/items/domain-migrate",
         json={"old_domain": "asuracomic.net", "new_domain": "asurascans.com", "apply": True},
@@ -371,7 +365,6 @@ def test_bulk_domain_migrator_undo_and_broken_link_health_scanner(mv_env):
     assert "https://asurascans.com/series/title-one/" in items_after["dm-1"]["links"]
     assert "https://asurascans.com/series/title-two/" in items_after["dm-2"]["links"]
 
-    # 3. Broken-Link Health Scanner classifies 200 vs 404 vs 403 Cloudflare
     def _fake_health(method, url):
         if "dead-example.test" in url:
             return _FakeHttpxResponse(404, "Not Found", url=url)
@@ -395,7 +388,6 @@ def test_bulk_domain_migrator_undo_and_broken_link_health_scanner(mv_env):
     assert scan["counts"]["protected"] == 1
     assert scan["protected"][0]["do_not_auto_delete"] is True
 
-    # 4. Roll back domain swap via Undo snapshot
     r_undo = mv_env.client.post("/api/undo/restore", json={"snapshot_id": snap_id}, headers=auth_hdrs)
     assert r_undo.status_code == 200
     restored = {i["id"]: i for i in mv_env.client.get("/api/items", headers=mv_env.hdrs).json()}
@@ -485,7 +477,7 @@ def test_personalized_for_you_recommendations_filter_owned_and_dedupe(mv_env):
     titles = [x["title"] for x in rec_data["items"]]
     assert "Already Owned Manhwa" not in titles
     assert "Tower of God" in titles
-    assert len(titles) == 1  # Spin-off collapsed into main franchise entry
+    assert len(titles) == 1
 
 
 def test_consumption_log_heatmap_streaks_and_cascade(mv_env):
@@ -496,7 +488,6 @@ def test_consumption_log_heatmap_streaks_and_cascade(mv_env):
     yesterday = (today - timedelta(days=1)).strftime("%Y-%m-%d")
     today_str = today.strftime("%Y-%m-%d")
 
-    # Seed item at progress=10, then increment on yesterday (+3) and today (+2)
     mv_env.client.post(
         "/api/items",
         json={"id": "hm-1", "type": "manga", "title": "The Eternal Supreme", "status": "Reading", "progress": 10},
@@ -576,6 +567,214 @@ def test_enrich_file_only_side_tool_does_not_mutate_vault(mv_env):
     assert data["success"] is True
     assert data["items"][0]["anilistId"] == 105398
 
-    # Confirm the user's actual SQLite vault remains completely untouched (0 items)
     vault_items = mv_env.client.get("/api/items", headers=mv_env.hdrs).json()
     assert len(vault_items) == 0
+
+
+# ==============================================================================
+# v7.1 AUTOMATED TESTS: RICH DETAILS CACHE, WRAPPED, COLLECTIONS & STRICT CSP
+# ==============================================================================
+
+def test_rich_details_endpoint_fetches_caches_and_serves_from_sqlite(mv_env):
+    _, setup_data = mv_env.setup_admin("admin", "AdminPassword9")
+    auth_hdrs = {**mv_env.hdrs, "X-CSRF-Token": setup_data["csrf_token"]}
+
+    mv_env.client.post(
+        "/api/items",
+        json={
+            "id": "rd-1",
+            "type": "manga",
+            "title": "Solo Leveling",
+            "anilistId": 105398,
+            "status": "Reading",
+            "progress": 100,
+        },
+        headers=auth_hdrs,
+    )
+
+    fake_details = {
+        "anilist_id": 105398,
+        "mal_id": 121496,
+        "author": "Chugong",
+        "artist": "DUBU",
+        "studio": "",
+        "country": "South Korea",
+        "country_code": "KR",
+        "origin_format": "Manhwa",
+        "adaptation": "TV 2024",
+        "characters": [{"id": 1, "name": "Sung Jin-Woo", "role": "Main", "image": ""}],
+        "staff": [{"id": 2, "name": "Chugong", "role": "Story", "image": ""}],
+        "studios": [],
+        "stats": {"mean_score": 87, "average_score": 86, "popularity": 400000, "favourites": 50000},
+    }
+
+    # 1. First fetch populates SQLite cache
+    with patch("integrations.anilist.fetch_media_rich_details", return_value=(fake_details, "anilist")) as mock_fetch:
+        r1 = mv_env.client.get("/api/items/rd-1/rich-details", headers=mv_env.hdrs)
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["available"] is True
+    assert d1["cached"] is False
+    assert d1["details"]["author"] == "Chugong"
+    assert mock_fetch.call_count == 1
+
+    # 2. Second fetch hits SQLite cache without calling AniList
+    with patch("integrations.anilist.fetch_media_rich_details", side_effect=AssertionError("Should use cache")):
+        r2 = mv_env.client.get("/api/items/rd-1/rich-details", headers=mv_env.hdrs)
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["cached"] is True
+    assert d2["details"]["artist"] == "DUBU"
+
+    # 3. Force refresh bypasses cache
+    refreshed_details = {**fake_details, "adaptation": "TV 2025"}
+    with patch("integrations.anilist.fetch_media_rich_details", return_value=(refreshed_details, "anilist")):
+        r3 = mv_env.client.get("/api/items/rd-1/rich-details?force=true", headers=mv_env.hdrs)
+    assert r3.status_code == 200
+    assert r3.json()["cached"] is False
+    assert r3.json()["details"]["adaptation"] == "TV 2025"
+
+
+def test_yearly_wrapped_endpoint_aggregates_consumption_and_milestones(mv_env):
+    _, setup_data = mv_env.setup_admin("admin", "AdminPassword9")
+    auth_hdrs = {**mv_env.hdrs, "X-CSRF-Token": setup_data["csrf_token"]}
+
+    target_yr = datetime.now().year
+    day1 = f"{target_yr}-06-15"
+    day2 = f"{target_yr}-06-16"
+
+    mv_env.client.post(
+        "/api/items",
+        json={
+            "id": "wr-1",
+            "type": "manga",
+            "title": "Solo Leveling",
+            "status": "Reading",
+            "progress": 10,
+            "score": 10,
+            "genres": ["Action", "Fantasy"],
+            "started_at": day1,
+        },
+        headers=auth_hdrs,
+    )
+    mv_env.client.post(
+        "/api/items",
+        json={
+            "id": "wr-1",
+            "type": "manga",
+            "title": "Solo Leveling",
+            "status": "Reading",
+            "progress": 14,
+            "score": 10,
+            "genres": ["Action", "Fantasy"],
+            "last_consumed_at": day1,
+        },
+        headers=auth_hdrs,
+    )
+    mv_env.client.post(
+        "/api/items",
+        json={
+            "id": "wr-1",
+            "type": "manga",
+            "title": "Solo Leveling",
+            "status": "Completed",
+            "progress": 20,
+            "score": 10,
+            "genres": ["Action", "Fantasy"],
+            "completed_at": day2,
+            "last_consumed_at": day2,
+        },
+        headers=auth_hdrs,
+    )
+
+    r_wrap = mv_env.client.get(f"/api/stats/wrapped?year={target_yr}", headers=mv_env.hdrs)
+    assert r_wrap.status_code == 200
+    w = r_wrap.json()
+    assert w["success"] is True
+    assert w["year"] == target_yr
+    assert w["total_units"] == 10
+    assert w["chapters_total"] == 10
+    assert w["active_days"] == 2
+    assert w["longest_streak"] == 2
+    assert w["completed_count"] == 1
+    assert w["busiest_month"]["month"] == "Jun"
+    assert any(g["genre"] == "Action" for g in w["top_genres"])
+    assert w["top_rated"][0]["title"] == "Solo Leveling"
+
+
+def test_custom_collections_crud_membership_and_cascade(mv_env):
+    _, setup_data = mv_env.setup_admin("admin", "AdminPassword9")
+    auth_hdrs = {**mv_env.hdrs, "X-CSRF-Token": setup_data["csrf_token"]}
+
+    mv_env.client.post(
+        "/api/items",
+        json={"id": "col-item-1", "type": "manga", "title": "Tower of God", "status": "Reading", "progress": 50},
+        headers=auth_hdrs,
+    )
+
+    # 1. Create collection & verify duplicate name is rejected
+    r_create = mv_env.client.post(
+        "/api/collections",
+        json={"name": "Peak Manhwa", "icon": "flame", "color": "amber"},
+        headers=auth_hdrs,
+    )
+    assert r_create.status_code == 200
+    cid = r_create.json()["collection"]["id"]
+
+    r_dup = mv_env.client.post(
+        "/api/collections",
+        json={"name": "peak manhwa"},
+        headers=auth_hdrs,
+    )
+    assert r_dup.status_code == 400
+
+    # 2. Add item to collection
+    r_add = mv_env.client.post(
+        f"/api/collections/{cid}/items",
+        json={"item_id": "col-item-1", "member": True},
+        headers=auth_hdrs,
+    )
+    assert r_add.status_code == 200
+    cols = mv_env.client.get("/api/collections", headers=mv_env.hdrs).json()["collections"]
+    assert len(cols) == 1
+    assert cols[0]["item_ids"] == ["col-item-1"]
+
+    # 3. Rename collection via PATCH
+    r_ren = mv_env.client.patch(
+        f"/api/collections/{cid}",
+        json={"name": "All-Time Peak", "color": "purple"},
+        headers=auth_hdrs,
+    )
+    assert r_ren.status_code == 200
+    assert r_ren.json()["collections"][0]["name"] == "All-Time Peak"
+
+    # 4. Sync item collections via /api/items/{id}/collections
+    r_clear = mv_env.client.post(
+        "/api/items/col-item-1/collections",
+        json={"collection_ids": []},
+        headers=auth_hdrs,
+    )
+    assert r_clear.status_code == 200
+    assert r_clear.json()["collections"][0]["item_count"] == 0
+
+    # 5. Re-add and delete collection (verifying clean CASCADE)
+    mv_env.client.post(
+        f"/api/collections/{cid}/items",
+        json={"item_id": "col-item-1", "member": True},
+        headers=auth_hdrs,
+    )
+    r_del = mv_env.client.delete(f"/api/collections/{cid}", headers=auth_hdrs)
+    assert r_del.status_code == 200
+    assert r_del.json()["collections"] == []
+
+
+def test_v71_strict_csp_blocks_unsafe_inline_on_main_app(mv_env):
+    r_main = mv_env.client.get("/")
+    assert r_main.status_code == 200
+    csp = r_main.headers.get("content-security-policy", "")
+    assert "script-src 'self';" in csp
+    assert "script-src 'self' 'unsafe-inline'" not in csp
+
+    r_ql = mv_env.client.get("/quick-link?url=https://qimanga.com/series/test&title=Test")
+    assert r_ql.status_code == 200
+    assert "script-src 'self' 'unsafe-inline'" in r_ql.headers.get("content-security-policy", "")

@@ -3,12 +3,23 @@
 # (database/repositories/media/__init__.py)
 # ==============================================================================
 
-from database.repositories.media.analytics import get_consumption_activity
+from database.repositories.media.analytics import (
+    get_consumption_activity,
+    get_yearly_wrapped,
+)
 from database.repositories.media.bulk import (
     apply_import_batch,
     deduplicate_user_vault,
     preview_import_batch,
     run_library_consistency_check,
+)
+from database.repositories.media.collections import (
+    create_collection,
+    delete_collection,
+    list_collections,
+    set_collection_item_membership,
+    set_item_collections,
+    update_collection,
 )
 from database.repositories.media.helpers import (
     _EXT_ID_KEYS,
@@ -59,6 +70,10 @@ from database.repositories.media.queries import (
     search_local_catalog,
     upsert_catalog_items,
 )
+from database.repositories.media.rich_details import (
+    get_rich_details_cache,
+    set_rich_details_cache,
+)
 
 __all__ = [
     "_EXT_ID_KEYS",
@@ -92,12 +107,17 @@ __all__ = [
     "apply_domain_migration",
     "apply_import_batch",
     "atomic_bulk_update",
+    "create_collection",
     "deduplicate_user_vault",
+    "delete_collection",
     "delete_item",
     "get_all_items",
     "get_catalog_stats",
     "get_consumption_activity",
     "get_link_discovery_cache",
+    "get_rich_details_cache",
+    "get_yearly_wrapped",
+    "list_collections",
     "preview_domain_migration",
     "preview_import_batch",
     "reset_field_to_catalog_default",
@@ -105,6 +125,10 @@ __all__ = [
     "save_item",
     "save_items_batch",
     "search_local_catalog",
+    "set_collection_item_membership",
+    "set_item_collections",
     "set_link_discovery_cache",
+    "set_rich_details_cache",
+    "update_collection",
     "upsert_catalog_items",
 ]
