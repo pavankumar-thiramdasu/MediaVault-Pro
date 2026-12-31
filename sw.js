@@ -1,5 +1,5 @@
 // ============================================================================
-// MediaVault Pro v7.0 — Network-First PWA Shell + Cover Artwork Cache Worker
+// MediaVault Pro v7.1 — Network-First PWA Shell + Cover Artwork Cache Worker
 // (sw.js)
 // ============================================================================
 // - Shell Assets: Network-First with a 3.5s Tailscale timeout fallback so
@@ -41,6 +41,7 @@ const STATIC_SHELL_ASSETS = [
     '/static/js/modal-edit.js',
     '/static/js/media-filters.js',
     '/static/js/media-cards.js',
+    '/static/js/palette-smartlists.js',
     '/static/js/media-actions.js'
 ];
 

@@ -1,10 +1,11 @@
 // ============================================================================
 // MediaVault Pro v7.1 — Library Switcher, Collapsible Filters Panel, Format
-// Pills (Manga/Manhwa/Manhua), Website/Status/Tag/Genre Filters & Sorting
-// (static/js/media-filters.js)
+// Pills (Manga/Manhwa/Manhua), Smart Lists Hook, Website/Status/Tag/Genre
+// Filters & Sorting (static/js/media-filters.js)
 // ============================================================================
 
 let currentSiteFilter = 'ALL';
+let currentMinScore = 0;
 let isFiltersPanelOpen = false;
 
 // --- COLLAPSIBLE FILTERS PANEL & ACTIVE COUNT BADGE ---
@@ -16,6 +17,9 @@ function toggleFiltersPanel(forceState = null) {
     panel.classList.toggle('hidden', !isFiltersPanelOpen);
     if (btn) {
         btn.setAttribute('aria-expanded', isFiltersPanelOpen ? 'true' : 'false');
+    }
+    if (isFiltersPanelOpen && typeof renderSmartListsBar === 'function') {
+        renderSmartListsBar();
     }
     updateFiltersActiveBadge();
     if (isFiltersPanelOpen && typeof lucide !== 'undefined') lucide.createIcons();
@@ -30,6 +34,7 @@ function getActiveFilterCount() {
     if (currentType === 'manga' && currentFormatFilter && currentFormatFilter !== 'ALL') cnt += 1;
     if (currentTagFilter && currentTagFilter !== 'ALL') cnt += 1;
     if (selectedGenres && selectedGenres.size > 0) cnt += 1;
+    if (int(currentMinScore) > 0) cnt += 1;
     return cnt;
 }
 
@@ -57,8 +62,10 @@ function resetAllFilters() {
     currentGroupBy = 'status';
     currentFormatFilter = 'ALL';
     currentTagFilter = 'ALL';
+    currentMinScore = 0;
     hideHiatusMode = false;
     selectedGenres.clear();
+    if (typeof activeSmartListId !== 'undefined') activeSmartListId = null;
 
     const siteSel = document.getElementById('site-filter-select');
     if (siteSel) siteSel.value = 'ALL';
@@ -76,6 +83,7 @@ function resetAllFilters() {
     renderFormatFilterPills();
     renderTagFilterPills();
     renderGenreFilterBar();
+    if (typeof renderSmartListsBar === 'function') renderSmartListsBar();
     updateFiltersActiveBadge();
     renderApp();
     showToast('Filters reset to default', 'info');
@@ -266,16 +274,21 @@ function triggerTabCrossFade() {
     container.classList.add('mv-tab-fade-in');
 }
 
-function switchType(type) {
+function switchType(type, options = {}) {
     const statusBar = document.getElementById('library-status-bar');
     if (statusBar) statusBar.classList.remove('hidden');
 
     currentType = type;
-    currentStatusFilter = 'ALL';
-    currentTagFilter = 'ALL';
-    currentSiteFilter = 'ALL';
-    currentFormatFilter = 'ALL';
-    selectedGenres.clear();
+    if (!options || !options.preserveFilters) {
+        currentStatusFilter = 'ALL';
+        currentTagFilter = 'ALL';
+        currentSiteFilter = 'ALL';
+        currentFormatFilter = 'ALL';
+        currentMinScore = 0;
+        selectedGenres.clear();
+        if (typeof activeSmartListId !== 'undefined') activeSmartListId = null;
+    }
+
     const activeColors = {
         anime: 'bg-indigo-600 !text-white shadow-md',
         manga: 'bg-purple-600 !text-white shadow-md',
@@ -300,14 +313,17 @@ function switchType(type) {
         todayBtn.className = `sidebar-btn w-full flex items-center ${alignClasses} gap-3 p-2.5 text-slate-300 hover:bg-slate-800 hover:text-white rounded-xl text-xs font-semibold transition-all relative group`;
     }
 
-    renderStatusTabs();
-    renderSiteFilterDropdown();
-    renderFormatFilterPills();
-    renderTagFilterPills();
-    renderGenreFilterBar();
-    updateFiltersActiveBadge();
-    renderApp();
-    triggerTabCrossFade();
+    if (!options || !options.preserveFilters) {
+        renderStatusTabs();
+        renderSiteFilterDropdown();
+        renderFormatFilterPills();
+        renderTagFilterPills();
+        renderGenreFilterBar();
+        if (typeof renderSmartListsBar === 'function') renderSmartListsBar();
+        updateFiltersActiveBadge();
+        renderApp();
+        triggerTabCrossFade();
+    }
 }
 
 function renderStatusTabs() {
@@ -552,6 +568,7 @@ function updateCounts() {
     renderFormatFilterPills();
     renderGenreFilterBar();
     renderTagFilterPills();
+    if (typeof renderSmartListsBar === 'function') renderSmartListsBar();
     updateFiltersActiveBadge();
 }
 
@@ -585,6 +602,10 @@ function getFilteredAndSortedItems() {
         } else {
             if (i.is_trashed || i.is_archived) return false;
             if (currentStatusFilter !== 'ALL' && i.status !== currentStatusFilter) return false;
+        }
+
+        if (int(currentMinScore) > 0 && int(i.score || 0) < int(currentMinScore)) {
+            return false;
         }
 
         if (
